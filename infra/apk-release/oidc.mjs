@@ -1,34 +1,31 @@
+import { validPolicy, audience } from './instance-policy.mjs';
 const ISSUER = 'https://token.actions.githubusercontent.com';
 export const JWKS_URI = ISSUER + '/.well-known/jwks';
 export const JWKS_SNAPSHOT_KEY = '_private/oidc/github-jwks.json';
 export const JWKS_MAX_AGE = 3600;
 export const JWKS_MAX_BYTES = 65536;
-export const AUDIENCE = 'tando-apk-release-v1';
-export const ADMIN_ISSUE_AUDIENCE = 'tando-apk-admin-release-v1';
-const repo = 'doduytan750-arch/tando';
-const ownerId = '362975011', repoId = '1477542537';
-const workflow = repo + '/.github/workflows/apk-release.yml@refs/heads/main';
-const subjects = new Set([
-  'repo:' + repo + ':environment:apk-production',
-  'repo:doduytan750-arch@' + ownerId + '/tando@' + repoId + ':environment:apk-production'
-]);
 export function bytes64(s) {
   const normalized = s.replace(/-/g, '+').replace(/_/g, '/');
   return Uint8Array.from(atob(normalized.padEnd(Math.ceil(normalized.length/4)*4, '=')), c => c.charCodeAt(0));
 }
 const decode = s => JSON.parse(new TextDecoder().decode(bytes64(s)));
 // Only fixed diagnostic field names, never claim values, JWTs or exception text.
-export function claimsFailure(c, now = Math.floor(Date.now()/1000)) {
+export function claimsFailure(c, policy, now = Math.floor(Date.now()/1000)) {
+  if (!validPolicy(policy)) return 'policy';
+  const repo=policy.repository.fullName, ownerId=String(policy.repository.ownerId), repoId=String(policy.repository.id);
+  const [owner,name]=repo.split('/');
+  const workflow=repo+'/.github/workflows/apk-release.yml@refs/heads/main';
+  const subjects=new Set(['repo:'+repo+':environment:'+policy.environment,
+    'repo:'+owner+'@'+ownerId+'/'+name+'@'+repoId+':environment:'+policy.environment]);
   if (!c || typeof c !== 'object' || Array.isArray(c)) return 'claims_shape';
   const checks = {
     iss: c.iss === ISSUER,
-    aud: c.aud === AUDIENCE || (c.aud === ADMIN_ISSUE_AUDIENCE &&
-      c.event_name === 'issue_comment' && c.actor_id === ownerId),
+    aud: typeof c.aud==='string' && c.aud === audience(policy,c.event_name),
     sub: subjects.has(c.sub),
     repository: c.repository === repo,
     repository_id: c.repository_id === repoId,
     repository_owner_id: c.repository_owner_id === ownerId,
-    actor_id: typeof c.actor_id === 'string' && /^[1-9][0-9]*$/.test(c.actor_id),
+    actor_id: c.actor_id === ownerId,
     run_attempt: c.run_attempt === '1',
     runner_environment: c.runner_environment === 'github-hosted',
     ref_type: c.ref_type === 'branch',
@@ -38,7 +35,7 @@ export function claimsFailure(c, now = Math.floor(Date.now()/1000)) {
       (c.event_name === 'issue_comment' && c.actor_id === ownerId),
     workflow_ref: c.workflow_ref === workflow,
     job_workflow_ref: !c.job_workflow_ref || c.job_workflow_ref === workflow,
-    environment: c.environment === 'apk-production',
+    environment: c.environment === policy.environment,
     sha: typeof c.sha === 'string' && /^[a-f0-9]{40}$/.test(c.sha),
     run_id: typeof c.run_id === 'string' && /^[0-9]+$/.test(c.run_id),
     time_type: Number.isInteger(c.exp) && Number.isInteger(c.nbf) && Number.isInteger(c.iat),
@@ -49,8 +46,8 @@ export function claimsFailure(c, now = Math.floor(Date.now()/1000)) {
   };
   return Object.keys(checks).find(k => !checks[k]) ?? null;
 }
-export function claimsAllowed(c, now = Math.floor(Date.now()/1000)) {
-  return claimsFailure(c, now) === null;
+export function claimsAllowed(c, policy, now = Math.floor(Date.now()/1000)) {
+  return claimsFailure(c, policy, now) === null;
 }
 function validPublicKey(k) {
   return k && typeof k === 'object' && k.kty === 'RSA' &&
@@ -86,7 +83,7 @@ async function fetchLiveJwks(fetcher) {
         // (and any unexpectedly followed response) rather than trusting another URL.
         method: 'GET', redirect: 'manual',
         headers: {Accept:'application/json',
-          'User-Agent':'tando-apk-release/1 (+https://github.com/doduytan750-arch/tando)'},
+          'User-Agent':'fbmn-admin-apk-release/1'},
         signal: AbortSignal.timeout(5000)
       });
       if (response.ok && !response.redirected) return response;
@@ -98,17 +95,18 @@ async function fetchLiveJwks(fetcher) {
 }
 
 export async function authorize(request, fetcher = (url, init) => globalThis.fetch(url, init),
-  report = () => {}, {loadSnapshot = async () => null, reportSource = () => {}} = {}) {
+  report = () => {}, {policy, loadSnapshot = async () => null, reportSource = () => {}} = {}) {
   let stage = 'token_format';
   const deny = reason => { report(reason); return null; };
   try {
+    if(!validPolicy(policy)) return deny('policy');
     const auth = request.headers.get('Authorization') || '';
     if (!auth.startsWith('Bearer ') || auth.length > 12000) return deny('token_format');
     const parts = auth.slice(7).split('.');
     if (parts.length !== 3 || parts.some(p => !/^[A-Za-z0-9_-]+$/.test(p))) return deny('token_format');
     const [h,p,s] = parts, header = decode(h), claims = decode(p);
     if (header.alg !== 'RS256' || typeof header.kid !== 'string') return deny('header');
-    const failure = claimsFailure(claims);
+    const failure = claimsFailure(claims,policy);
     if (failure) return deny('claim_' + failure);
     stage = 'jwks_fetch';
     const res = await fetchLiveJwks(fetcher);
@@ -137,7 +135,7 @@ export async function authorize(request, fetcher = (url, init) => globalThis.fet
     stage = 'signature';
     if (!await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, bytes64(s), new TextEncoder().encode(h+'.'+p))) return deny(stage);
     // Recheck time after network I/O.
-    const finalFailure = claimsFailure(claims);
+    const finalFailure = claimsFailure(claims,policy);
     if (finalFailure) return deny('claim_' + finalFailure);
     if (snapshot) {
       const snapshotError = snapshotFailure(snapshot);

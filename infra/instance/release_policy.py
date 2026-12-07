@@ -61,6 +61,16 @@ def inventory(instance):
     }
 
 
+def admin_worker_policy(instance):
+    b, c, a, r = (instance[k] for k in ("backend", "cloudflare", "admin", "repository"))
+    return {"schemaVersion": 1, "productionEnabled": instance["productionEnabled"],
+            "instanceId": instance["instanceId"],
+            "repository": {k: r[k] for k in ("fullName", "id", "ownerId")},
+            "environment": INSTANCE_ENV, "applicationId": a["applicationId"],
+            "signerSha256": a["signerSha256"], "accountId": c["accountId"],
+            "bucket": c["releaseBucket"], "worker": c["releaseWorker"], "origin": c["releaseOrigin"]}
+
+
 def customer_inventory(platform):
     c = platform["customer"]
     return {"play": {"applicationId": c["applicationId"], "distribution": c["distribution"],
@@ -222,6 +232,8 @@ def preflight(kind, instance, platform, env, event, get=api):
                     {"api": ("prisma", "turso", "neon", "images", "adminFirebase"),
                      "database": ("turso",), "web": ("pages", "prisma", "images"),
                      "admin": ("adminRelease", "adminFirebase", "prisma", "images")}[kind]}}
+    if kind == "admin":
+        plan["oidcPolicy"] = admin_worker_policy(instance)
     verify_observed_targets(expected, trusted["inventory"])
     proof = verify_reviewed_main(repo, env, instance["admin"]["applicationId"], get)
     return {"revision": env["GITHUB_SHA"], "policy": name, "plan": plan, **proof,
