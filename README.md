@@ -10,7 +10,7 @@ Flutter/Dart Customer Android (one common Google Play application), per-NPP Admi
 - `backend/`: REST and local migration/test foundation.
 - [Instance and Connector v1 contract](docs/fbmn-instance-contract.md).
 
-Production remains fail-closed pending verified independent infrastructure and migration of legacy release targets. **Do not run the inherited Tân Đô production commands, seeds or deploy recipes.** No live DB or provider secret is needed in CI.
+Production remains fail-closed pending verified independent infrastructure. The API/Turso/PWA/Admin workflows and the separate canonical Customer Play workflow now execute read-only protected-policy preflight only; they cannot deploy, migrate, obtain provider OIDC tokens or release artifacts. See the [release policy contract](docs/fbmn-release-policy.md). **Do not run the inherited Tân Đô production commands, seeds or deploy recipes.** No live DB or provider secret is needed in CI.
 
 ## Local QA
 

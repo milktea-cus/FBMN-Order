@@ -1,96 +1,26 @@
-name: Tân Đô production API (issue command)
+name: FBMN API production preflight
+# LOT 01: read-only; no provider credentials or mutation jobs.
+# Actual provider verification and production enablement are LOT 05/07.
 on:
   issue_comment:
     types: [created]
 permissions:
   contents: read
-concurrency:
-  # Unrelated issue events never enter the production queue. Preserve the
-  # existing gate predicate; the Python gate still authorizes the command.
-  group: ${{ (github.repository == 'doduytan750-arch/tando' && github.event.issue.number == 1 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && github.actor_id == '362975011' && github.event.comment.user.id == 362975011 && github.event.sender.id == 362975011 && github.event.comment.user.type == 'User' && startsWith(github.event.comment.body, '/deploy production') && github.ref == 'refs/heads/main' && github.run_attempt == '1') && 'tando-api-production' || format('tando-nonproduction-{0}', github.run_id) }}
-  queue: max
-  cancel-in-progress: false
+  actions: read
+  checks: read
+  pull-requests: read
+  issues: read
 jobs:
   gate:
-    if: ${{ false }}
-    # LOT 01: inherited production target is not authorized for FBMN.
-    # Previous predicate (historical reference only): github.repository == 'doduytan750-arch/tando' && github.event.issue.number == 1 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && github.actor_id == '362975011' && github.event.comment.user.id == 362975011 && github.event.sender.id == 362975011 && github.event.comment.user.type == 'User' && startsWith(github.event.comment.body, '/deploy production') && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.event.issue.pull_request == null && github.event.issue.state == 'open' && startsWith(github.event.comment.body, '/deploy production ') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-      pull-requests: read
-      issues: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Authorize explicit production command
+      - name: Read-only protected policy and reviewed main preflight
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 infra/compute/gate.py
-  deploy:
-    needs: gate
-    outputs:
-      release_smoke_outcome: ${{ steps.release_smoke.outcome }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-      pull-requests: read
-      issues: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22.22.0'
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version: 1.3.13
-      - name: Build locked production bundle (no live DB)
-        working-directory: infra/compute
-        run: |
-          npm ci
-          npm run build
-      - name: Recheck immediately before production deploy
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 infra/compute/gate.py
-      - name: Deploy only default main via Prisma GitHub OIDC
-        id: prisma
-        uses: prisma/cloud-deploy-action@b1250b462c3005cd545493ee70723fa47127ca6f
-        with:
-          working-directory: infra/compute
-          module: module.mjs
-          install-command: 'true'
-          build-command: none
-      - name: Require actual deployment and read-only smoke
-        id: release_smoke
-        env:
-          OUTCOME: ${{ steps.prisma.outputs.outcome }}
-          TANDO_DEPLOY_URL: ${{ steps.prisma.outputs.url }}
-        run: |
-          test "$OUTCOME" = succeeded
-          python3 infra/compute/smoke.py --catalog --ordering --intake --crm --polish --direct-sales --sales-polish --home --search-index
-          printf 'Production API: %s\n' "$TANDO_DEPLOY_URL" >> "$GITHUB_STEP_SUMMARY"
-  api-release-proof:
-    # Job-level receipt survives missing step metadata in the Actions API.
-    # This job can succeed only after the actual deployment and smoke step.
-    needs: deploy
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions: {}
-    steps:
-      - name: Require successful deployment smoke outcome
-        env:
-          SMOKE_OUTCOME: ${{ needs.deploy.outputs.release_smoke_outcome }}
-        run: test "$SMOKE_OUTCOME" = success
+        run: python3 infra/instance/release_policy.py api

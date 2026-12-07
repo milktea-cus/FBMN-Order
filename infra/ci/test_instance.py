@@ -141,10 +141,19 @@ class InstanceTests(unittest.TestCase):
             validate_platform({**p, "customer": {**p["customer"], "distribution": "r2"}})
 
     def test_legacy_workflows_locked_before_any_credentials(self):
-        for filename, first_job in (("api-production.yml", "gate"), ("turso-production.yml", "gate"),
-                                    ("apk-release.yml", "gate"), ("customer-web-production.yml", "publish")):
+        for filename, kind in (("api-production.yml", "api"), ("turso-production.yml", "database"),
+                               ("apk-release.yml", "admin"), ("customer-web-production.yml", "web"),
+                               ("customer-play-production.yml", "customer")):
             content = (ROOT / ".github/workflows" / filename).read_text()
-            self.assertIn("\n  " + first_job + ":\n    if: ${{ false }}\n", content)
+            self.assertIn("run: python3 infra/instance/release_policy.py " + kind, content)
+            self.assertIn("ref: ${{ github.sha }}", content)
+            self.assertIn("persist-credentials: false", content)
+            self.assertIn("github.ref == 'refs/heads/main'", content)
+            self.assertEqual(content.count("      - uses:"), 1)
+            self.assertEqual(content.count("        run:"), 1)
+            for forbidden in ("secrets.", "id-token: write", "cloud-deploy-action", "wrangler",
+                              "workflow_run:", "TANDO_", "doduytan750-arch", "apk_release.py"):
+                self.assertNotIn(forbidden, content)
         for component in ("catalog-images", "apk-release"):
             contract = load_json(ROOT / "infra" / component / "deploy-contract.json")
             self.assertFalse(contract["productionEnabled"])

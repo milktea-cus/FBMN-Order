@@ -1,4 +1,4 @@
-name: Tân Đô CI
+name: FBMN CI
 on:
   pull_request:
   push:

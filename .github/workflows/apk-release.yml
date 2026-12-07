@@ -1,184 +1,26 @@
-name: Tân Đô APK production release
+name: FBMN Admin R2 APK production preflight
+# LOT 01: read-only; no provider credentials or mutation jobs.
+# Actual provider verification and production enablement are LOT 05/07.
 on:
   issue_comment:
     types: [created]
-  workflow_dispatch:
-    inputs:
-      operation:
-        type: choice
-        options: [verify, bootstrap, publish]
-        required: true
-      channel:
-        type: choice
-        options: [admin, customer]
-        required: true
-      distribution:
-        description: "R2 APK for existing customers; Play AAB for testing only"
-        type: choice
-        options: [r2, play]
-        default: r2
-      confirm:
-        description: "Type VERIFY-admin/customer, BOOTSTRAP-admin/customer or PUBLISH-admin/customer exactly"
-        type: string
-        required: true
-      min_supported_version_code:
-        type: string
-        default: "1"
-      notes:
-        type: string
-        description: "Release notes (required for publish)"
 permissions:
   contents: read
+  actions: read
+  checks: read
+  pull-requests: read
+  issues: read
 jobs:
   gate:
-    if: ${{ false }}
-    # LOT 01: inherited production target is not authorized for FBMN.
-    # Previous predicate (historical reference only): github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.repository == 'doduytan750-arch/tando' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.number == 1 && github.event.issue.pull_request == null && github.event.comment.user.id == 362975011 && (startsWith(github.event.comment.body, '/apk publish customer ') || startsWith(github.event.comment.body, '/apk publish admin '))))
+    if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.event.issue.pull_request == null && github.event.issue.state == 'open' && startsWith(github.event.comment.body, '/apk publish admin ') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Read the existing environment-scoped operation flags before queueing.
-    # No deployment record or OIDC permission for this read-only gate.
-    environment:
-      name: apk-production
-      deployment: false
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-      pull-requests: read
-      issues: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Verify authorized actor and main-only environment before production
+      - name: Read-only protected policy and reviewed main preflight
         env:
           GH_TOKEN: ${{ github.token }}
-          OPERATION: ${{ github.event_name == 'issue_comment' && 'publish' || inputs.operation }}
-          CHANNEL: ${{ inputs.channel }}
-          DISTRIBUTION: ${{ inputs.distribution }}
-          CONFIRM: ${{ inputs.confirm }}
-          MIN_SUPPORTED_VERSION_CODE: ${{ inputs.min_supported_version_code }}
-          RELEASE_NOTES: ${{ inputs.notes }}
-          BOOTSTRAP_ENABLED: ${{ vars.TANDO_APK_BOOTSTRAP_ENABLED }}
-          PUBLISH_ENABLED: ${{ vars.TANDO_APK_PUBLISH_ENABLED }}
-        run: python3 apps/mobile/scripts/check_release_approval.py preflight
-      - name: Verify exact main SHA and all CI jobs
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          PYTHONPATH=infra/compute python3 -c 'import os, gate; gate.verify_main_ci(os.environ["GITHUB_SHA"])'
-  production:
-    needs: gate
-    # Only gated releases enter the shared production queue. The read-only
-    # Worker diagnostic has its own queue; publish and bootstrap stay locked.
-    concurrency:
-      group: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'verify' && 'tando-apk-verify' || 'tando-api-production' }}
-      queue: max
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    environment: apk-production
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-      pull-requests: read
-      issues: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Recheck authorized actor, main-only environment and exact main
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          python3 apps/mobile/scripts/check_release_approval.py authorized
-          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          PYTHONPATH=infra/compute python3 -c 'import os, gate; gate.verify_main_ci(os.environ["GITHUB_SHA"])'
-      - name: Recheck compatible live API and verified schema after queue
-        if: github.event_name == 'issue_comment' || inputs.operation == 'publish'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TANDO_API_ORIGIN: ${{ vars.TANDO_API_ORIGIN }}
-        run: |
-          set -euo pipefail
-          PYTHONPATH=infra/compute python3 -c 'import os, gate; gate.verify_compatible_api(os.environ["GITHUB_SHA"], schema=True)'
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        if: github.event_name == 'issue_comment' || inputs.operation != 'verify'
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
-        if: github.event_name == 'issue_comment' || inputs.operation == 'publish'
-        with:
-          flutter-version: '3.35.7'
-          channel: stable
-          cache: false
-      - name: Install exact APK verification SDK
-        if: github.event_name == 'issue_comment' || inputs.operation == 'publish'
-        run: bash apps/mobile/scripts/ensure_release_sdk.sh
-      - name: Install pinned Play bundle verifier
-        if: github.event_name == 'workflow_dispatch' && inputs.operation == 'publish' && inputs.channel == 'customer' && inputs.distribution == 'play'
-        run: bash apps/mobile/scripts/ensure_bundletool.sh
-      - name: Prepare Android scaffold
-        if: github.event_name == 'issue_comment' || inputs.operation == 'publish'
-        working-directory: apps/mobile
-        run: |
-          bash scripts/bootstrap_android.sh
-          flutter pub get --enforce-lockfile
-      - name: Prepare verified signed customer Play bundle
-        if: github.event_name == 'workflow_dispatch' && inputs.operation == 'publish' && inputs.channel == 'customer' && inputs.distribution == 'play'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          OPERATION: ${{ github.event_name == 'issue_comment' && 'publish' || inputs.operation }}
-          CHANNEL: ${{ github.event_name == 'issue_comment' && (startsWith(github.event.comment.body, '/apk publish admin ') && 'admin' || 'customer') || inputs.channel }}
-          CONFIRM: ${{ github.event_name == 'issue_comment' && (startsWith(github.event.comment.body, '/apk publish admin ') && 'PUBLISH-admin' || 'PUBLISH-customer') || inputs.confirm }}
-          MIN_SUPPORTED_VERSION_CODE: ${{ github.event_name == 'issue_comment' && '1' || inputs.min_supported_version_code }}
-          RELEASE_NOTES: ${{ github.event_name == 'issue_comment' && (startsWith(github.event.comment.body, '/apk publish admin ') && 'Cập nhật Tân Đô Sales' || 'Cập nhật Tân Đô Order') || inputs.notes }}
-          TANDO_APK_RELEASE_URL: ${{ vars.TANDO_APK_RELEASE_URL }}
-          TANDO_API_ORIGIN: ${{ vars.TANDO_API_ORIGIN }}
-          TANDO_FIREBASE_ANDROID_CONFIG: ${{ vars.TANDO_FIREBASE_ANDROID_CONFIG }}
-          BOOTSTRAP_ENABLED: ${{ vars.TANDO_APK_BOOTSTRAP_ENABLED }}
-          PUBLISH_ENABLED: ${{ vars.TANDO_APK_PUBLISH_ENABLED }}
-          RELEASE_PHASE: play
-        run: python3 apps/mobile/scripts/apk_release.py
-      - name: Save signed customer Play bundle (no signing key)
-        if: github.event_name == 'workflow_dispatch' && inputs.operation == 'publish' && inputs.channel == 'customer' && inputs.distribution == 'play'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: tando-order-play-aab
-          path: |
-            apps/mobile/build/play-release/tando-order-play.aab
-            apps/mobile/build/play-release/receipt.json
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
-      - name: Verify OIDC/readiness or perform authorized release
-        if: github.event_name == 'issue_comment' || (github.event_name == 'workflow_dispatch' && inputs.distribution == 'r2')
-        env:
-          RELEASE_PHASE: apk
-          GH_TOKEN: ${{ github.token }}
-          OPERATION: ${{ github.event_name == 'issue_comment' && 'publish' || inputs.operation }}
-          CHANNEL: ${{ github.event_name == 'issue_comment' && (startsWith(github.event.comment.body, '/apk publish admin ') && 'admin' || 'customer') || inputs.channel }}
-          CONFIRM: ${{ github.event_name == 'issue_comment' && (startsWith(github.event.comment.body, '/apk publish admin ') && 'PUBLISH-admin' || 'PUBLISH-customer') || inputs.confirm }}
-          MIN_SUPPORTED_VERSION_CODE: ${{ github.event_name == 'issue_comment' && '1' || inputs.min_supported_version_code }}
-          RELEASE_NOTES: ${{ github.event_name == 'issue_comment' && (startsWith(github.event.comment.body, '/apk publish admin ') && 'Cập nhật Tân Đô Sales' || 'Cập nhật Tân Đô Order') || inputs.notes }}
-          TANDO_APK_RELEASE_URL: ${{ vars.TANDO_APK_RELEASE_URL }}
-          TANDO_API_ORIGIN: ${{ vars.TANDO_API_ORIGIN }}
-          TANDO_FIREBASE_ANDROID_CONFIG: ${{ vars.TANDO_FIREBASE_ANDROID_CONFIG }}
-          BOOTSTRAP_ENABLED: ${{ vars.TANDO_APK_BOOTSTRAP_ENABLED }}
-          PUBLISH_ENABLED: ${{ vars.TANDO_APK_PUBLISH_ENABLED }}
-        run: python3 apps/mobile/scripts/apk_release.py
-      - name: Stop signing daemon
-        if: always() && (github.event_name == 'issue_comment' || inputs.operation == 'publish')
-        working-directory: apps/mobile
-        run: |
-          if [ -f android/gradlew ]; then (cd android && bash gradlew --stop) || true; fi
+        run: python3 infra/instance/release_policy.py admin

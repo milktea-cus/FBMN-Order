@@ -1,105 +1,26 @@
-name: Tân Đô Customer PWA production
+name: FBMN Customer PWA production preflight
+# LOT 01: read-only; no provider credentials or mutation jobs.
+# Actual provider verification and production enablement are LOT 05/07.
 on:
   issue_comment:
     types: [created]
-  workflow_run:
-    workflows: [Tân Đô CI]
-    branches: [main]
-    types: [completed]
 permissions:
   contents: read
+  actions: read
+  checks: read
+  pull-requests: read
+  issues: read
 jobs:
-  publish:
-    if: ${{ false }}
-    # LOT 01: inherited production target is not authorized for FBMN.
-    # Previous predicate (historical reference only): (github.event_name == 'workflow_run' && github.repository == 'doduytan750-arch/tando' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == github.sha && github.actor_id == '362975011') || (github.event_name == 'issue_comment' && github.repository == 'doduytan750-arch/tando' && github.event.issue.number == 1 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && github.event.comment.user.id == 362975011 && github.event.sender.id == 362975011 && github.event.comment.user.type == 'User' && (github.event.comment.body == format('/deploy web production {0}', github.sha) || github.event.comment.body == format('/deploy web production {0} paused', github.sha)) && github.ref == 'refs/heads/main' && github.run_attempt == '1')
-    concurrency:
-      group: tando-api-production
-      queue: max
-      cancel-in-progress: false
+  gate:
+    if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.event.issue.pull_request == null && github.event.issue.state == 'open' && startsWith(github.event.comment.body, '/deploy web production ') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    outputs:
-      smoke: ${{ steps.smoke.outcome }}
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-      pull-requests: read
-      issues: read
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Authorize reviewed main and compatible live API
-        id: authorize
+      - name: Read-only protected policy and reviewed main preflight
         env:
           GH_TOKEN: ${{ github.token }}
-          TANDO_API_ORIGIN: ${{ vars.TANDO_API_ORIGIN }}
-        run: python3 infra/customer-web/production_gate.py
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        if: steps.authorize.outputs.publish == 'true'
-        with:
-          node-version: '22.22.0'
-      - uses: subosito/flutter-action@v2
-        if: steps.authorize.outputs.publish == 'true'
-        with:
-          flutter-version: '3.35.7'
-          channel: stable
-          cache: true
-      - name: Build only Customer PWA (no secrets, no deployment)
-        if: steps.authorize.outputs.publish == 'true'
-        working-directory: apps/mobile
-        run: |
-          flutter pub get --enforce-lockfile
-          flutter build web --release --pwa-strategy=none --no-web-resources-cdn -t lib/main_customer.dart
-          if ! command -v convert >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y imagemagick
-          fi
-          python3 ../../infra/customer-web/package_pwa.py --source build/web --output build/pwa --logo assets/branding/customer.webp
-      - name: Verify rollback-compatible package and browser contracts
-        if: steps.authorize.outputs.publish == 'true'
-        working-directory: infra/customer-web
-        run: |
-          python3 production_check.py package
-          node --test *.test.mjs
-      - name: Reauthorize exact main and live API before production upload
-        if: steps.authorize.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TANDO_API_ORIGIN: ${{ vars.TANDO_API_ORIGIN }}
-        run: python3 infra/customer-web/production_gate.py
-      - name: Confirm exact main and target before production upload
-        if: steps.authorize.outputs.publish == 'true'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          TANDO_API_ORIGIN: ${{ vars.TANDO_API_ORIGIN }}
-        run: python3 infra/customer-web/production_check.py project
-      - name: Upload versioned package with Pages Functions (production only)
-        if: steps.authorize.outputs.publish == 'true'
-        working-directory: infra/customer-web
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: 5ee87140bed4c1c37a2f66dfee6436eb
-          WRANGLER_SEND_METRICS: 'false'
-          CI: 'true'
-        run: |
-          test -n "$CLOUDFLARE_API_TOKEN"
-          npx --yes wrangler@4.169.1 pages deploy ../../apps/mobile/build/pwa --project-name tando-web --branch main --commit-hash "$GITHUB_SHA" --commit-dirty=false
-      - name: Smoke exact production host, routing and asset bytes
-        id: smoke
-        if: steps.authorize.outputs.publish == 'true'
-        run: python3 infra/customer-web/production_check.py smoke
-  publication-proof:
-    needs: publish
-    if: needs.publish.outputs.smoke == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions: {}
-    steps:
-      - name: Record actual successful production smoke
-        env:
-          SMOKE_OUTCOME: ${{ needs.publish.outputs.smoke }}
-        run: test "$SMOKE_OUTCOME" = success
+        run: python3 infra/instance/release_policy.py web

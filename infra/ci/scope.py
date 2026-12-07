@@ -182,7 +182,10 @@ if __name__ == "__main__":
     paths = changed_paths(os.environ)
     selected = set(KEYS) if paths is None else classify(paths)
     selected = carry_pending_ci(selected, os.environ)
-    selected = carry_pending_web(selected, os.environ)
+    # No production PWA receipt exists while the instance is disabled.
+    # Keep exact green-main carry-forward; do not rebuild web on unrelated LOTs.
+    if _instance["productionEnabled"]:
+        selected = carry_pending_web(selected, os.environ)
     values = outputs(selected)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
         for key, value in values.items():
