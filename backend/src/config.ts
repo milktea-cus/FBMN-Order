@@ -29,3 +29,26 @@ export function readConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
   }
   return {port, url, ...(authToken ? {authToken} : {})};
 }
+
+export function parseImageOrigin(value:string|undefined):string|undefined {
+  if (!value || !/^https:\/\/[a-z0-9.-]+$/.test(value) ||
+      /tando|tan-do|ik5uf7pptx22qo81b0vzfr2e/i.test(value)) return undefined;
+  try {
+    const url=new URL(value);
+    const labels=url.hostname.split(".");
+    const label=/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+    if (url.origin!==value || labels.length<2 || labels.some(v=>!label.test(v)) ||
+        !/^[a-z]/.test(labels[labels.length-1]!) ||
+        ["localhost","local","internal"].includes(labels[labels.length-1]!)) return undefined;
+    return url.origin;
+  } catch {return undefined;}
+}
+
+export function readImageOrigin(env:NodeJS.ProcessEnv):string|undefined {
+  const origin=parseImageOrigin(env.FBMN_IMAGE_ORIGIN);
+  if ((env.FBMN_IMAGE_ORIGIN!==undefined && !origin) ||
+      (env.NODE_ENV==="production" && (!origin || origin!==env.FBMN_EXPECTED_IMAGE_ORIGIN))) {
+    throw new Error("Image origin must match the verified FBMN instance");
+  }
+  return origin;
+}
