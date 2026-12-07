@@ -28,7 +28,7 @@ CLOUDFLARE_KEYS = {"accountId", "pagesProject", "pagesOrigin", "imageWorker", "i
                    "releaseWorker", "releaseOrigin", "releaseBucket"}
 ADMIN_KEYS = {"applicationId", "signerSha256", "firebaseProjectId", "firebaseAppId"}
 CONNECTOR_KEYS = {"protocolVersion", "enabled", "origin"}
-CUSTOMER_KEYS = {"applicationId", "releaseRepository", "distribution", "playReleaseEnabled", "signerSha256",
+CUSTOMER_KEYS = {"applicationId", "releaseRepository", "distribution", "playReleaseEnabled", "signerSha256", "uploadSignerSha256",
                  "firebaseProjectId", "firebaseAppId", "resolverOrigin", "relayOrigin"}
 
 
@@ -154,6 +154,7 @@ def validate_platform(p, *, complete=False):
     complete = complete or c["playReleaseEnabled"]
     repository(c["releaseRepository"], True, issue=False)
     string(c["signerSha256"], r"[a-f0-9]{64}", "customer.signerSha256", complete)
+    string(c["uploadSignerSha256"], r"[a-f0-9]{64}", "customer.uploadSignerSha256", complete)
     string(c["firebaseProjectId"], SLUG, "customer.firebaseProjectId", complete)
     string(c["firebaseAppId"], FIREBASE_APP, "customer.firebaseAppId", complete)
     url(c["resolverOrigin"], "https", "customer.resolverOrigin", complete)
@@ -196,6 +197,7 @@ def validate_pair(a, b, platform):
     for m in (a, b):
         for field in ("firebaseProjectId", "firebaseAppId", "signerSha256"):
             require(m["admin"][field] != platform["customer"][field], "admin/customer " + field + " collision")
+        require(m["admin"]["signerSha256"] != platform["customer"]["uploadSignerSha256"], "Admin/Play upload signer collision")
 
 
 def match_trusted_target(manifest, trusted, env):

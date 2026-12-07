@@ -123,7 +123,7 @@ class InstanceTests(unittest.TestCase):
 
     def test_customer_only_canonical_repo_and_no_r2(self):
         p = copy.deepcopy(self.platform)
-        p["customer"].update({"playReleaseEnabled": True, "signerSha256": "c" * 64,
+        p["customer"].update({"playReleaseEnabled": True, "signerSha256": "c" * 64, "uploadSignerSha256": "d" * 64,
                               "firebaseProjectId": "customer-shared",
                               "firebaseAppId": "1:123456:android:123456789abc",
                               "resolverOrigin": "https://routes.example.com",
