@@ -449,16 +449,13 @@ void main() {
     expect(find.byType(LoginBackdrop), findsNothing);
   });
 
-  testWidgets('customer update popup retains account layout and tab state', (tester) async {
+  testWidgets('customer never invokes the APK updater or disrupts account layout', (tester) async {
     const channel=MethodChannel('vn.tando/app_update');
     final messenger=TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    var available=false;
+    final calls=<String>[];
     messenger.setMockMethodCallHandler(channel,(call) async {
-      expect(call.method,'check');
-      if(!available)return {'status':'none'};
-      return {'status':'available','versionCode':99,'versionName':'9.9.9',
-        'sha256':List.filled(64,'a').join(),'size':100,'required':false,
-        'notes':List.filled(20,'Ghi chú bản cập nhật').join(' '),'ready':false};
+      calls.add(call.method);
+      return {'status':'none'};
     });
     addTearDown(()=>messenger.setMockMethodCallHandler(channel,null));
     await tester.binding.setSurfaceSize(const Size(390,720));
@@ -473,18 +470,15 @@ void main() {
     await tester.pumpAndSettle();
     final before=tester.getRect(account);
     final navBefore=tester.getRect(find.byType(NavigationBar));
-    available=true;
+    expect(tester.widget<ListTile>(update).enabled,isFalse);
     await tester.tap(update);
     await tester.pumpAndSettle();
-    expect(find.text('Có bản cập nhật mới'),findsOneWidget);
-    expect(tester.getRect(account),before);
-    expect(tester.getRect(find.byType(NavigationBar)),navBefore);
-    expect(tester.takeException(),isNull);
-    await tap(tester,find.text('Để sau'));
+    expect(calls,isEmpty);
     expect(find.text('Có bản cập nhật mới'),findsNothing);
     expect(tester.getRect(account),before);
+    expect(tester.getRect(find.byType(NavigationBar)),navBefore);
     expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,4);
-    expect(find.byType(LoginBackdrop),findsNothing);
+    expect(tester.takeException(),isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

@@ -52,7 +52,7 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
                 "contact" -> {
                     val phone = call.argument<String>("phone")
                     val kind = call.argument<String>("kind")
-                    if (activity.packageName !in listOf("vn.tando.order", "vn.tando.sales") ||
+                    if (activity.packageName !in listOf("vn.fbmn.order", BuildConfig.FBMN_ADMIN_APPLICATION_ID) ||
                         phone == null || !Regex("^0[0-9]{9,10}$").matches(phone) ||
                         kind !in listOf("call", "zalo")) {
                         result.error("invalid_phone", null, null)
@@ -71,7 +71,7 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
                     val lat = call.argument<Number>("latitude")?.toDouble()
                     val lng = call.argument<Number>("longitude")?.toDouble()
                     val gps = lat != null && lng != null && lat.isFinite() && lng.isFinite() && lat in -90.0..90.0 && lng in -180.0..180.0
-                    if (activity.packageName != "vn.tando.sales" || address.length > 500 ||
+                    if (activity.packageName != BuildConfig.FBMN_ADMIN_APPLICATION_ID || address.length > 500 ||
                         (!gps && address.isBlank()) || (!gps && (lat != null || lng != null))) {
                         result.error("invalid_address", null, null)
                     } else {
@@ -135,7 +135,7 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
                     }
                 }
                 "pickPriceFile" -> {
-                    if (activity.packageName != "vn.tando.sales" || pending != null) {
+                    if (activity.packageName != BuildConfig.FBMN_ADMIN_APPLICATION_ID || pending != null) {
                         result.error("file_unavailable", null, null)
                         return@setMethodCallHandler
                     }

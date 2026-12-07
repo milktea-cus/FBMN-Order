@@ -31,8 +31,8 @@ object OrderExport {
 
     fun allowedFormat(packageName: String, format: String?): Boolean =
         when (packageName) {
-            "vn.tando.sales" -> format == "png" || format == "pdf"
-            "vn.tando.order" -> format == "png"
+            BuildConfig.FBMN_ADMIN_APPLICATION_ID -> format == "png" || format == "pdf"
+            "vn.fbmn.order" -> format == "png"
             else -> false
         }
 

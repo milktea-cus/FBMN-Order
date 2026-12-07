@@ -66,14 +66,17 @@ class OrderExportContractTest {
     }
 
     @Test fun formatIsBoundToApplicationIdentity() {
-        assertTrue(OrderExport.allowedFormat("vn.tando.sales", "png"))
-        assertTrue(OrderExport.allowedFormat("vn.tando.sales", "pdf"))
-        assertTrue(OrderExport.allowedFormat("vn.tando.order", "png"))
-        assertFalse(OrderExport.allowedFormat("vn.tando.order", "pdf"))
+        assertTrue(OrderExport.allowedFormat(BuildConfig.FBMN_ADMIN_APPLICATION_ID, "png"))
+        assertTrue(OrderExport.allowedFormat(BuildConfig.FBMN_ADMIN_APPLICATION_ID, "pdf"))
+        assertTrue(OrderExport.allowedFormat("vn.fbmn.order", "png"))
+        assertFalse(OrderExport.allowedFormat("vn.fbmn.order", "pdf"))
         for (format in listOf(null, "", "PNG", "txt", "../pdf")) {
-            assertFalse(OrderExport.allowedFormat("vn.tando.sales", format))
-            assertFalse(OrderExport.allowedFormat("vn.tando.order", format))
+            assertFalse(OrderExport.allowedFormat(BuildConfig.FBMN_ADMIN_APPLICATION_ID, format))
+            assertFalse(OrderExport.allowedFormat("vn.fbmn.order", format))
         }
-        assertFalse(OrderExport.allowedFormat("unknown", "png"))
+        for (retired in listOf("vn.tando.sales", "vn.tando.order", "vn.fbmn.control", "unknown")) {
+            assertFalse(OrderExport.allowedFormat(retired, "png"))
+            assertFalse(OrderExport.allowedFormat(retired, "pdf"))
+        }
     }
 }

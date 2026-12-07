@@ -66,6 +66,12 @@ class InstanceTests(unittest.TestCase):
             bad[section][field] = self.a[section][field]
             with self.subTest(field=field), self.assertRaises(ValueError):
                 validate_pair(self.a, bad, self.platform)
+        for field, other in (("apiOrigin", "neonAuthUrl"), ("neonAuthUrl", "apiOrigin")):
+            bad = copy.deepcopy(self.b)
+            base = self.a["backend"][other].split("/", 3)[:3]
+            bad["backend"][field] = "/".join(base) + ("/neondb/auth" if field == "neonAuthUrl" else "")
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                validate_pair(self.a, bad, self.platform)
         env, e = event(self.a)
         self.assertEqual(authorize_instance_issue(self.a, self.a, env, e, "/deploy production"), "a" * 40)
         with self.assertRaises(ValueError):
@@ -80,6 +86,8 @@ class InstanceTests(unittest.TestCase):
             ("backend", "tursoUrl", "libsql://user:secret@db.example.turso.io"),
             ("backend", "apiOrigin", "https://api.example.com?token=secret"),
             ("backend", "apiOrigin", "https://127.0.0.1"),
+            ("backend", "apiOrigin", "HTTPS://api.example.com"),
+            ("backend", "tursoUrl", "LIBSQL://db.example.turso.io"),
             ("backend", "apiOrigin", "https://api.example.com:443"),
             ("cloudflare", "accountId", "5ee87140bed4c1c37a2f66dfee6436eb"),
             ("admin", "applicationId", "vn.tando.sales"),

@@ -15,7 +15,7 @@ LEGACY = (
     "tan-do-tando", "tando-9835a", "tando-release-vn",
     "ik5uf7pptx22qo81b0vzfr2e", "5ee87140bed4c1c37a2f66dfee6436eb",
     "vn.tando.", "tando-catalog", "tando-apk", "tando-product",
-    "tando-app", "tando-order", "tando-sales",
+    "tando-app", "tando-order", "tando-sales", "tando-web-4kk",
 )
 PACKAGE = r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){2,}"
 HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -66,7 +66,7 @@ def string(value, pattern, field, complete):
 def url(value, scheme, field, complete, *, allow_path=False):
     if value is None and not complete:
         return
-    require(isinstance(value, str) and len(value) <= 512 and
+    require(isinstance(value, str) and len(value) <= 512 and value.startswith(scheme + "://") and
             not any(old in value.lower() for old in LEGACY), field)
     require(not any(c.isspace() or ord(c) < 32 for c in value) and "\\" not in value, field)
     try:
@@ -181,6 +181,10 @@ def validate_pair(a, b, platform):
     ):
         for field in fields:
             require(a[section][field] != b[section][field], section + "." + field + " collision")
+    # Auth URLs include a path; compare their HTTPS origins across both fields.
+    def backend_origins(instance):
+        return {urlsplit(instance["backend"][field]).netloc for field in ("apiOrigin", "neonAuthUrl")}
+    require(not backend_origins(a) & backend_origins(b), "backend API/auth origin collision")
     ca, cb = a["cloudflare"], b["cloudflare"]
     for field in ("pagesOrigin", "imageOrigin", "releaseOrigin"):
         require(ca[field] != cb[field], "cloudflare." + field + " collision")
