@@ -28,5 +28,5 @@ Customer common Firebase relay: authenticated per-NPP server credentials with na
 
 ## Current safety status
 
-- Legacy release workflows are locked at their first job; Compute runtime refuses production startup before accessing any DB or secret. Legacy scripts are retained for local tests only. The provider-target rewire, dynamic native release configuration, Firebase and Play signing are not yet complete. Never enable a legacy recipe by editing only the workflow condition.
+- Legacy release workflows are locked at their first job; Compute runtime refuses production startup before accessing any DB or secret. Legacy production CLI entrypoints explicitly refuse execution before any credential or network access; exported schema and migration functions are retained for local tests. Direct backend production startup also requires an explicit enable flag, immutable instance ID and independently provisioned exact expected Turso URL, with legacy/credential-bearing URL rejection. This check is not a substitute for the full protected deployment policy. The provider-target rewire, dynamic native release configuration, Firebase and Play signing are not yet complete. Never enable a legacy recipe by editing only the workflow condition.
 - Validate locally: `python3 infra/instance/manifest.py` and `python3 -m unittest discover -s infra/ci -p 'test_*.py'`.

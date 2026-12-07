@@ -10,7 +10,20 @@ test("production config refuses local DB, missing token and invalid port", () =>
   assert.throws(() => readConfig({NODE_ENV:"production",TURSO_DATABASE_URL:"libsql://example.invalid"}));
   assert.throws(() => readConfig({TURSO_DATABASE_URL:"file:local.db",PORT:"0"}));
   assert.throws(() => readConfig({TURSO_DATABASE_URL:"libsql://example.invalid",TURSO_AUTH_TOKEN:"synthetic"}));
-  assert.equal(readConfig({NODE_ENV:"production",TURSO_DATABASE_URL:"libsql://example.invalid",TURSO_AUTH_TOKEN:"synthetic"}).port,8080);
+  const target = "libsql://db-a.example.turso.io";
+  const production = {NODE_ENV:"production", FBMN_INSTANCE_ID:"npp-a",
+    FBMN_PRODUCTION_ENABLED:"true", FBMN_EXPECTED_TURSO_URL:target,
+    TURSO_DATABASE_URL:target, TURSO_AUTH_TOKEN:"synthetic"};
+  assert.equal(readConfig(production).port,8080);
+  assert.throws(() => readConfig({...production,FBMN_PRODUCTION_ENABLED:"false"}));
+  assert.throws(() => readConfig({...production,FBMN_INSTANCE_ID:undefined}));
+  assert.throws(() => readConfig({...production,FBMN_EXPECTED_TURSO_URL:undefined}));
+  assert.throws(() => readConfig({...production,TURSO_DATABASE_URL:"libsql://db-b.example.turso.io"}));
+  for (const unsafe of ["libsql://tan-do-tando.aws-ap-southeast-1.turso.io",
+    "libsql://db-a.example.turso.io?token=synthetic", "libsql://user:pass@db-a.example.turso.io",
+    "libsql://db-a.example.turso.io/", "libsql://localhost"]) {
+    assert.throws(() => readConfig({...production,TURSO_DATABASE_URL:unsafe,FBMN_EXPECTED_TURSO_URL:unsafe}));
+  }
 });
 
 test("HTTP liveness, readiness, closed routes and method guards", async () => {

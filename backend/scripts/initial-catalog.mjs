@@ -216,7 +216,7 @@ async function main() {
     console.log(mode==="seed-catalog"?"Initial catalog commit/readback verified.":"Initial catalog read-only preflight passed.");
   } finally {client.close();}
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(e=>{
-  console.error(e instanceof Refusal?e.message:"Initial catalog operation failed ("+safeDiagnostic(e)+"). Inspect before retry.");
-  process.exitCode=1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  console.error("FBMN legacy production CLI locked; provider target not authorized");
+  process.exitCode = 1;
+}

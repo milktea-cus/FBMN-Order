@@ -45,16 +45,4 @@ def verify_web_release(env, event, get=api):
     return revision
 
 if __name__ == "__main__":
-    try:
-        with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
-            event = json.load(f)
-        revision = verify_web_release(os.environ, event)
-        if revision is not None:
-            with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
-                f.write("TANDO_API_REVISION=" + revision + "\n")
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-            f.write("publish=" + ("true" if revision is not None else "false") + "\n")
-        print("PWA publication authorized" if revision else "No Customer PWA changes; skip publication")
-    except Exception as exc:
-        print("Pages production blocked:", str(exc) if type(exc) is RuntimeError else type(exc).__name__)
-        sys.exit(1)
+    raise SystemExit("FBMN legacy production CLI locked; provider target not authorized")

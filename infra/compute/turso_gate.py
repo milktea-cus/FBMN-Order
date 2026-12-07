@@ -97,16 +97,4 @@ def authorize(env, event):
     return mode, args
 
 if __name__ == "__main__":
-    try:
-        with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
-            event = json.load(f)
-        mode, args = authorize(os.environ, event)
-        gate.verify_release(*args)
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-            f.write("mode=" + mode + "\n")
-        if mode == "migrate-ordering-empty-recovery":
-            print("Empty business-data recovery baseline and rollback must be verified by the database runner.")
-        print("Owner, merged PR and exact main CI verified for Turso " + mode)
-    except Exception as exc:
-        print("Turso maintenance blocked:", str(exc) if type(exc) is RuntimeError else type(exc).__name__)
-        sys.exit(1)
+    raise SystemExit("FBMN legacy production CLI locked; provider target not authorized")

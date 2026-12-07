@@ -156,7 +156,7 @@ async function main(){
     console.log("Catalog audit counts only: "+JSON.stringify(await auditCatalog(client)));
   }finally{client.close();}
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(error=>{
-  console.error("Catalog audit failed ("+safeDiagnostic(error)+"). No catalog writes.");
-  process.exitCode=1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  console.error("FBMN legacy production CLI locked; provider target not authorized");
+  process.exitCode = 1;
+}

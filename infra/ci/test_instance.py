@@ -140,6 +140,11 @@ class InstanceTests(unittest.TestCase):
         runtime = (ROOT / "infra/compute/runtime.mjs").read_text()
         self.assertNotIn("createClient(", runtime)
         self.assertIn("production startup locked", runtime)
+        for p in ("backend/scripts/turso-production.mjs", "backend/scripts/initial-catalog.mjs",
+                  "backend/scripts/catalog-audit.mjs", "apps/mobile/scripts/apk_release.py",
+                  "infra/compute/gate.py", "infra/compute/turso_gate.py",
+                  "infra/customer-web/production_gate.py", "apps/mobile/scripts/check_release_approval.py"):
+            self.assertIn("FBMN legacy production CLI locked", (ROOT / p).read_text(), p)
 
 
 if __name__ == "__main__":

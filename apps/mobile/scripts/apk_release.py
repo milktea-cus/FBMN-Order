@@ -411,13 +411,5 @@ def main():
         else:
             publish(ch,directory)
 
-if __name__=="__main__":
-    try:
-        main()
-    except Exception as exc:
-        # Do not print arbitrary exception text/response content that could contain key material.
-        if type(exc) is RuntimeError:
-            print("Release failed:",str(exc))
-        else:
-            print("Release failed:",type(exc).__name__)
-        raise SystemExit(1)
+if __name__ == "__main__":
+    raise SystemExit("FBMN legacy production CLI locked; provider target not authorized")
