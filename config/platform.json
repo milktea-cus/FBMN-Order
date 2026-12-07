@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "customer": {
+    "applicationId": "vn.fbmn.order",
+    "releaseRepository": {
+      "fullName": "milktea-cus/FBMN-Order",
+      "id": 1487165614,
+      "ownerId": 301684921
+    },
+    "distribution": "google-play",
+    "playReleaseEnabled": false,
+    "signerSha256": null,
+    "firebaseProjectId": null,
+    "firebaseAppId": null,
+    "resolverOrigin": null,
+    "relayOrigin": null
+  },
+  "control": {
+    "applicationId": "vn.fbmn.control",
+    "origin": null
+  }
+}

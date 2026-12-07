@@ -1,0 +1,146 @@
+import copy
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "infra/instance"))
+from manifest import (load_json, validate_instance, validate_platform, validate_pair,
+                      match_trusted_target, authorize_instance_issue, authorize_customer_repository)
+
+
+def fixture(suffix, number):
+    return {
+        "schemaVersion": 1, "instanceId": "npp-" + suffix, "displayName": "NPP " + suffix,
+        "productionEnabled": True,
+        "repository": {"fullName": "example/fbmn-" + suffix, "id": number,
+                       "ownerId": 301684921, "issue": number + 1},
+        "backend": {"prismaProjectId": "prisma-" + suffix, "prismaServiceId": "api-" + suffix,
+                    "apiOrigin": "https://api-" + suffix + ".example.com",
+                    "tursoUrl": "libsql://db-" + suffix + ".example.turso.io",
+                    "neonAuthUrl": "https://auth-" + suffix + ".example.com/neondb/auth"},
+        "cloudflare": {"accountId": "a" * 32, "pagesProject": "pages-" + suffix,
+                       "pagesOrigin": "https://pages-" + suffix + ".example.com",
+                       "imageWorker": "images-" + suffix, "imageOrigin": "https://images-" + suffix + ".example.com",
+                       "imageBucket": "images-" + suffix, "releaseWorker": "apk-" + suffix,
+                       "releaseOrigin": "https://apk-" + suffix + ".example.com", "releaseBucket": "apk-" + suffix},
+        "admin": {"applicationId": "vn.fbmn.sales." + suffix, "signerSha256": suffix * 64,
+                  "firebaseProjectId": "admin-" + suffix, "firebaseAppId": "1:123456:android:" + suffix * 12},
+        "connector": {"protocolVersion": 1, "enabled": True, "origin": "https://control.example.com"}
+    }
+
+
+def event(m):
+    r = m["repository"]
+    env = {"GITHUB_REPOSITORY": r["fullName"], "GITHUB_REPOSITORY_ID": str(r["id"]),
+           "GITHUB_REPOSITORY_OWNER_ID": str(r["ownerId"]), "GITHUB_ACTOR_ID": str(r["ownerId"]),
+           "GITHUB_ACTOR": "owner", "GITHUB_EVENT_NAME": "issue_comment",
+           "GITHUB_REF": "refs/heads/main", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": "a" * 40}
+    user = {"id": r["ownerId"], "login": "owner", "type": "User"}
+    e = {"action": "created", "repository": {"id": r["id"], "full_name": r["fullName"],
+         "owner": {"id": r["ownerId"]}, "default_branch": "main"},
+         "issue": {"number": r["issue"], "state": "open"},
+         "comment": {"body": "/deploy production " + env["GITHUB_SHA"], "user": user}, "sender": user}
+    return env, e
+
+
+class InstanceTests(unittest.TestCase):
+    def setUp(self):
+        self.a, self.b = fixture("a", 101), fixture("b", 102)
+        self.platform = load_json(ROOT / "config/platform.json")
+
+    def test_current_manifest_and_blank_template_are_locked(self):
+        for filename in ("instance.json", "instance.example.json"):
+            m = validate_instance(load_json(ROOT / "config" / filename))
+            self.assertFalse(m["productionEnabled"])
+            with self.assertRaises(ValueError):
+                validate_instance(m, complete=True)
+        self.assertFalse(validate_platform(self.platform)["customer"]["playReleaseEnabled"])
+
+    def test_two_instances_and_no_cross_target(self):
+        validate_pair(self.a, self.b, self.platform)
+        for section, field in (("backend", "tursoUrl"), ("backend", "apiOrigin"),
+                               ("cloudflare", "imageBucket"), ("admin", "applicationId"),
+                               ("admin", "signerSha256"), ("admin", "firebaseProjectId")):
+            bad = copy.deepcopy(self.b)
+            bad[section][field] = self.a[section][field]
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                validate_pair(self.a, bad, self.platform)
+        env, e = event(self.a)
+        self.assertEqual(authorize_instance_issue(self.a, self.a, env, e, "/deploy production"), "a" * 40)
+        with self.assertRaises(ValueError):
+            authorize_instance_issue(self.b, self.a, env, e, "/deploy production")
+
+    def test_reject_legacy_malformed_and_secret_bearing_values(self):
+        for section, field, value in (
+            ("repository", "fullName", "doduytan750-arch/tando"),
+            ("repository", "id", 1477542537),
+            ("repository", "ownerId", 362975011),
+            ("backend", "tursoUrl", "libsql://tan-do-tando.aws-ap-southeast-1.turso.io"),
+            ("backend", "tursoUrl", "libsql://user:secret@db.example.turso.io"),
+            ("backend", "apiOrigin", "https://api.example.com?token=secret"),
+            ("backend", "apiOrigin", "https://127.0.0.1"),
+            ("backend", "apiOrigin", "https://api.example.com:443"),
+            ("cloudflare", "accountId", "5ee87140bed4c1c37a2f66dfee6436eb"),
+            ("admin", "applicationId", "vn.tando.sales"),
+            ("admin", "applicationId", "vn.fbmn.order"),
+        ):
+            m = copy.deepcopy(self.a)
+            m[section][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                validate_instance(m)
+        m = copy.deepcopy(self.a)
+        m["backend"]["token"] = "not allowed"
+        with self.assertRaises(ValueError):
+            validate_instance(m)
+
+    def test_owner_issue_sha_and_fresh_main_are_required(self):
+        env, e = event(self.a)
+        for key, value in (("GITHUB_REPOSITORY_ID", "999"), ("GITHUB_REPOSITORY_OWNER_ID", "999"),
+                           ("GITHUB_REF", "refs/heads/pr"), ("GITHUB_RUN_ATTEMPT", "2"),
+                           ("GITHUB_ACTOR_ID", "123"), ("GITHUB_HEAD_REF", "fork")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                authorize_instance_issue(self.a, self.a, {**env, key: value}, e, "/deploy production")
+        for field, value in (("number", 1), ("state", "closed"), ("pull_request", {})):
+            bad = copy.deepcopy(e)
+            bad["issue"][field] = value
+            with self.assertRaises(ValueError):
+                authorize_instance_issue(self.a, self.a, env, bad, "/deploy production")
+        with self.assertRaises(ValueError):
+            authorize_instance_issue(self.a, self.a, env, e, "/apk publish customer")
+        bad = copy.deepcopy(self.a)
+        bad["productionEnabled"] = False
+        with self.assertRaises(ValueError):
+            match_trusted_target(bad, bad, env)
+
+    def test_customer_only_canonical_repo_and_no_r2(self):
+        p = copy.deepcopy(self.platform)
+        p["customer"].update({"playReleaseEnabled": True, "signerSha256": "c" * 64,
+                              "firebaseProjectId": "customer-shared",
+                              "firebaseAppId": "1:123456:android:123456789abc",
+                              "resolverOrigin": "https://routes.example.com",
+                              "relayOrigin": "https://relay.example.com"})
+        p["control"]["origin"] = "https://control.example.com"
+        r = p["customer"]["releaseRepository"]
+        env = {"GITHUB_REPOSITORY": r["fullName"], "GITHUB_REPOSITORY_ID": str(r["id"]),
+               "GITHUB_REPOSITORY_OWNER_ID": str(r["ownerId"]), "GITHUB_ACTOR_ID": str(r["ownerId"]),
+               "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+               "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": "a" * 40}
+        authorize_customer_repository(p, p, env)
+        with self.assertRaises(ValueError):
+            authorize_customer_repository(p, p, {**env, "GITHUB_REPOSITORY_ID": "102"})
+        with self.assertRaises(ValueError):
+            validate_platform({**p, "customer": {**p["customer"], "distribution": "r2"}})
+
+    def test_legacy_workflows_locked_before_any_credentials(self):
+        for filename, first_job in (("api-production.yml", "gate"), ("turso-production.yml", "gate"),
+                                    ("apk-release.yml", "gate"), ("customer-web-production.yml", "publish")):
+            content = (ROOT / ".github/workflows" / filename).read_text()
+            self.assertIn("\n  " + first_job + ":\n    if: ${{ false }}\n", content)
+        runtime = (ROOT / "infra/compute/runtime.mjs").read_text()
+        self.assertNotIn("createClient(", runtime)
+        self.assertIn("production startup locked", runtime)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,13 +1,9 @@
-# Tân Đô engineering contract
+# FBMN Order engineering contract
 
-Follow Issue #1 and its LOT sequence. Open a PR for each LOT; link Issue #1 without automatically closing it. Require exact-head PR CI green and review before merge. CodeRabbit and Codex are advisory tools for PR review only; the repository owner decides which findings require a fix and authorizes merge. Ignore non-blocking findings when accepted by the owner. Never make bot approval, a clean-review receipt, or a review status a production gate. Do not invent additional approval stages. Main CI must pass before production changes; no preview deployments. Do not claim completion without evidence.
+Follow [Issue #2](https://github.com/milktea-cus/FBMN-Order/issues/2) and the current LOT sequence. Link PRs without closing the master issue. Require exact-head PR CI and review before merge; CodeRabbit/Codex advisory, fix substantive code/security/data failures, not unrelated stylistic suggestions. Verify exact-main CI before production; no cloud preview. Record evidence and blockers, never claim unsupported completion.
 
-- Flutter/Dart, one codebase, two separate Android app IDs. Do not change application IDs or release signing identities after first release.
-- Backend owns auth, roles, pricing, order totals, status transitions and reports. Never trust client-supplied role or totals.
-- Never manage inventory. Preserve historical SKU/price snapshots; use idempotency for order intake. VND integers and explicit quantity rules; business dates Asia/Ho_Chi_Minh.
-- No secrets, live customer data, tokens or keystores in code, commits, logs or build artifacts. No real data in CI. Use isolated local SQLite tests.
-- Never apply a migration to production without verifying the target, reviewing SQL and backup/recovery plan. Prisma local migrate is not a remote Turso migration tool.
-- LOT 01–02: independently signed APK release channels via private R2 and shared updater; no public V1.0 or debug signing. Require native verification and real-device update acceptance.
-- Add tests, document decisions and blockers; record PR/CI/deploy/release evidence in Issue #1.
-
-- LOT 11C onward: after publishing an IndexedDB-capable Customer Web build, never roll back production Pages to cookie-only/pre-11C assets on the same origin. Preserve generation fencing, orphan cleanup and draft claims; use a compatible forward-built rollback or explicit cleanup maintenance release. Validate this gate and iPhone acceptance in LOT 11F (docs/lot11c-indexeddb.md).
+- One canonical Customer Play application, separate per-NPP Admin APK/PWA/backend/database/auth/provider resources; one independent Control APK/backend. Customer updates through Google Play, Admin/Control through their own signed R2 distribution. Never copy a signing identity or production secret from Tân Đô or another NPP.
+- Production is locked until the actual independent target, protected environment policy, provider credential scope, migrations and backup/recovery are verified. Do not lift legacy workflow locks or use old production seed/pack/maintenance commands. `config/instance.example.json` is blank and has no target fallback. See [contract](docs/fbmn-instance-contract.md).
+- Backend owns auth, roles, pricing, order totals, scope, status transitions and reports. Do not trust client roles/totals. Preserve historical SKU/price/unit and employee snapshots; idempotency for order intake. VND integers, business dates Asia/Ho_Chi_Minh. No inventory or unrelated ERP.
+- No secrets, live customer/order data, tokens or keystores in code, commits, logs or build artifacts. Use isolated SQLite in tests. Backup and verify exact target before potentially destructive writes; Prisma local migrate is not a remote Turso migration tool.
+- Preserve PWA generation fencing, offline draft claims and compatible forward rollback. Preserve native signature/package/hash/update checks; no debug production signing. Customer NPP context must isolate tokens, queues, cache and push. No arbitrary Control commands, cross-NPP access or direct Control DB connections.

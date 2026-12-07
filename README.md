@@ -1,18 +1,24 @@
-# Tân Đô Sales & Order
+# FBMN Order
 
-Master plan: [Issue #1](https://github.com/doduytan750-arch/tando/issues/1).
+Master plan for this initial instance: [Issue #2](https://github.com/milktea-cus/FBMN-Order/issues/2).
 
-Flutter/Dart Android (Admin + Customer), Node.js TypeScript REST, Prisma SQLite/libSQL/Turso. LOT 00 is a foundation, not a usable ordering release. Auth, orders, notifications and signed R2 update belong to later LOTs. No inventory.
+Flutter/Dart Customer Android (one common Google Play application), per-NPP Admin Android and Customer PWA; Node.js TypeScript REST, Prisma/libSQL/Turso. Each NPP has independent backend/database/auth and provider resources; FBMN Control will manage the registry and Owner lifecycle. No preview deployment.
 
-## Structure
-- `apps/mobile`: one Flutter codebase, two flavors and entrypoints.
-- `backend`: REST health/readiness endpoints, typed Prisma client, initial business schema and migration, tests.
-- `docs`: architecture, runbook and acceptance.
-- `.github/workflows/ci.yml`: backend validation, Flutter analysis/test and two Android debug test builds. No preview deployment or production release from PR.
+- `config/`: non-secret instance and platform manifests; blank clone template.
+- `infra/instance/`: strict config validation and protected target preflight.
+- `apps/mobile/`: shared Flutter source, separate Android and PWA delivery.
+- `backend/`: REST and local migration/test foundation.
+- [Instance and Connector v1 contract](docs/fbmn-instance-contract.md).
 
-## Run locally
-Use Node 22 and Flutter 3.35.7. Only use a disposable local DB for development.
+Production remains fail-closed pending verified independent infrastructure and migration of legacy release targets. **Do not run the inherited Tân Đô production commands, seeds or deploy recipes.** No live DB or provider secret is needed in CI.
+
+## Local QA
+
+Use Node 22 and Flutter 3.35.7. Only use a disposable local DB.
+
 ```sh
+python3 infra/instance/manifest.py
+python3 -m unittest discover -s infra/ci -p 'test_*.py'
 cd backend
 npm ci
 export DATABASE_URL="file:$PWD/prisma/dev.db"
@@ -22,7 +28,6 @@ npm run db:migrate:local
 npm run build
 npm start
 ```
-GET /healthz checks process liveness. GET /readyz checks the initial DB schema; no business data is returned.
 
 ```sh
 cd apps/mobile
@@ -32,5 +37,4 @@ flutter run --flavor customer -t lib/main_customer.dart
 # admin: flutter run --flavor admin -t lib/main_admin.dart
 ```
 
-## Delivery
-PR → CI green → Codex review clean → merge → main CI green → production when applicable. Never publish a debug APK. No preview deploy. See [production runbook](docs/production.md).
+PR → exact-head CI → inspect CodeRabbit/Codex advisory reviews and fix material issues → merge → exact-main CI → production only when prerequisites are verified → update Issue #2. Never publish a debug APK.
