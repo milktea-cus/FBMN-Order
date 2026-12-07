@@ -22,7 +22,9 @@ class TandoAuthApi implements AuthApi {
   static Uri? parseOrigin(String value) {
     final syntax = RegExp(r'^https://[A-Za-z0-9.-]+(?::443)?/?$');
     if (syntax.firstMatch(value)?.group(0) != value ||
-        RegExp(r'tando|tan-do|ik5uf7pptx22qo81b0vzfr2e', caseSensitive: false).hasMatch(value)) return null;
+        RegExp(r'tando|tan-do|ik5uf7pptx22qo81b0vzfr2e', caseSensitive: false).hasMatch(value)) {
+      return null;
+    }
     final uri = Uri.tryParse(value);
     if (uri == null || uri.scheme != 'https' || uri.host.isEmpty ||
         uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment ||

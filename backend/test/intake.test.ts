@@ -153,8 +153,8 @@ test("LOT 06: admin intake, revision/idempotency, history, per-account inbox and
 
 test("FCM sender uses fixed OAuth/project, minimal payload and classified retry",async()=>{
   const keys=generateKeyPairSync("rsa",{modulusLength:2048});
-  const raw=JSON.stringify({type:"service_account",project_id:"tando-9835a",
-    client_email:"synthetic@tando-9835a.iam.gserviceaccount.com",
+  const raw=JSON.stringify({type:"service_account",project_id:"fbmn-fixture-a",
+    client_email:"synthetic@fbmn-fixture-a.iam.gserviceaccount.com",
     private_key:keys.privateKey.export({format:"pem",type:"pkcs8"}).toString()});
   let tokens=0,sends=0;
   let outcome=200;
@@ -170,7 +170,7 @@ test("FCM sender uses fixed OAuth/project, minimal payload and classified retry"
       assert.equal(parsed.aud,"https://oauth2.googleapis.com/token");
       return Response.json({access_token:"synthetic-access",expires_in:3600});
     }
-    assert.equal(String(url),"https://fcm.googleapis.com/v1/projects/tando-9835a/messages:send");
+    assert.equal(String(url),"https://fcm.googleapis.com/v1/projects/fbmn-fixture-a/messages:send");
     assert.equal(new Headers(opts?.headers).get("Authorization"),"Bearer synthetic-access");
     sends++;const payload=JSON.parse(String(opts?.body));
     assert.deepEqual(payload.message.data,{notificationId:"notice",recipientId:"user",channel:"ADMIN"});
@@ -178,10 +178,13 @@ test("FCM sender uses fixed OAuth/project, minimal payload and classified retry"
     return outcome===200?Response.json({name:"synthetic"}):outcome===404?
       Response.json({error:{details:[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError",errorCode:"UNREGISTERED"}]}},{status:404}):
       new Response("",{status:outcome});
-  });
+  },"fbmn-fixture-a");
   assert.ok(sender);const message={token:"synthetic-token",notificationId:"notice",recipientId:"user",channel:"ADMIN"};
   assert.equal(await sender(message),"accepted");outcome=429;assert.equal(await sender(message),"retry");
   outcome=404;assert.equal(await sender(message),"unregistered");assert.equal(tokens,1);assert.equal(sends,3);
   assert.equal(createFcmSender(undefined),null);
-  assert.throws(()=>createFcmSender(raw.replaceAll("tando-9835a","wrong")),/Invalid Firebase/);
+  assert.throws(()=>createFcmSender(raw),/Verified Firebase/);
+  assert.throws(()=>createFcmSender(raw,fetch,"tando-9835a"),/Verified Firebase/);
+  assert.throws(()=>createFcmSender(raw,fetch,"fbmn-fixture-b"),/Invalid Firebase/);
+  assert.throws(()=>createFcmSender(raw.replaceAll("fbmn-fixture-a","wrong"),fetch,"fbmn-fixture-a"),/Invalid Firebase/);
 });
