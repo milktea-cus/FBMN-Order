@@ -1,0 +1,441 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tando/core/auth_api.dart';
+import 'package:tando/core/catalog_panel.dart';
+import 'package:tando/core/catalog_images.dart';
+import 'package:tando/core/catalog_search.dart';
+import 'package:tando/core/ordering_panel.dart';
+
+class CatalogFixture implements AuthApi {
+  static const group = {'id': 'g', 'name': 'Siro', 'active': true, 'sortOrder': 0};
+  static const product = {'id': 'p', 'groupId': 'g', 'groupName': 'Siro',
+    'name': 'Siro trái cây', 'sku': 'SIRO', 'unit': 'Chai', 'active': true,
+    'priceVnd': 95000, 'minPriceVnd': 95000, 'maxPriceVnd': 110000,
+    'hasVariants': true, 'imageKey': null};
+  @override
+  Future<AuthReply> call(String path, {String method = 'GET', Map<String, Object?>? body, String? token}) async {
+    expect(token, 'fixture.signed');
+    if (path == '/api/v1/catalog/groups') return const AuthReply({'groups': [group]});
+    if (path == '/api/v1/catalog/products/search') {
+      expect(method, 'POST');
+      expect(body?['offset'], 0);
+      return const AuthReply({'products': [product], 'nextOffset': null});
+    }
+    if (path == '/api/v1/catalog/products/p') {
+      return const AuthReply({'product': {...product, 'description': 'Mô tả mẫu',
+        'optionName1': 'Hương vị', 'optionName2': null,
+        'variants': [
+          {'id': 'a', 'sku': 'SIRO-A', 'value1': 'Dâu', 'value2': '', 'priceVnd': 95000},
+          {'id': 'b', 'sku': 'SIRO-B', 'value1': 'Đào', 'value2': '', 'priceVnd': 110000},
+        ]}});
+    }
+    throw const AuthFailure('not_found', 404);
+  }
+}
+
+class LongGroupCatalogFixture extends CatalogFixture {
+  LongGroupCatalogFixture(this.name);
+  final String name;
+  @override
+  Future<AuthReply> call(String path, {String method = 'GET', Map<String,Object?>? body, String? token}) async {
+    if (path == '/api/v1/catalog/groups') {
+      return AuthReply({'groups': [{...CatalogFixture.group, 'name': name}]});
+    }
+    return super.call(path, method: method, body: body, token: token);
+  }
+}
+
+class GridCatalogFixture extends CatalogFixture {
+  @override
+  Future<AuthReply> call(String path, {String method = 'GET', Map<String, Object?>? body, String? token}) async {
+    if (path == '/api/v1/catalog/products/search') {
+      final offset = body?['offset'];
+      return AuthReply({'products': offset == 0 ? [
+        {...CatalogFixture.product, 'sku': 'TD-FAM-AABBCCDDEEFF'},
+        {...CatalogFixture.product, 'id': 'p2', 'sku': 'FIXTURE-SECOND',
+          'name': 'Sản phẩm thử với tên rất dài trên màn hình điện thoại',
+          'hasVariants': false, 'minPriceVnd': 12000, 'maxPriceVnd': 12000},
+      ] : [
+        {...CatalogFixture.product, 'id': 'p3', 'sku': 'FIXTURE-THIRD',
+          'name': 'Sản phẩm trang hai'},
+      ], 'nextOffset': offset == 0 ? 2 : null});
+    }
+    return super.call(path, method: method, body: body, token: token);
+  }
+}
+
+class SearchCatalogFixture extends CatalogFixture {
+  int indexReads=0;
+  Completer<void>? indexGate;
+  @override
+  Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token}) async {
+    if(path=='/api/v1/catalog/search-index'){
+      indexReads++;
+      final gate=indexGate;
+      if(gate!=null)await gate.future;
+      return AuthReply({'products':[
+        {...CatalogFixture.product,'groupActive':true,
+          'sellableMinPriceVnd':95000,'sellableMaxPriceVnd':110000,
+          'searchVariants':[
+            {'sku':'SIRO-A','value1':'Dâu','value2':'','active':true,'priceVnd':95000},
+            {'sku':'SIRO-B','value1':'Đào','value2':'','active':true,'priceVnd':110000},
+          ]},
+        {...CatalogFixture.product,'id':'other','name':'Siro đào','sku':'OTHER','hasVariants':false,
+          'groupActive':true,'sellableMinPriceVnd':95000,'sellableMaxPriceVnd':95000,
+          'searchVariants':[]},
+      ],'nextCursor':null});
+    }
+    return super.call(path,method:method,body:body,token:token);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const ui = MethodChannel('vn.tando/ui');
+  setUp(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(ui, (_) async => null);
+  });
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(ui, null);
+  });
+  testWidgets('catalog filters share a 70/30 row and truncate long names in all three modes', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const longName = 'Danh mục sản phẩm có tên rất dài để thử thu gọn';
+    for (final (admin, quick) in [(false,false), (false,true), (true,false)]) {
+      final AuthApi api = admin
+        ? (AdminCatalogFixture()..groups.add({'id':'g','name':longName,'active':true}))
+        : LongGroupCatalogFixture(longName);
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: CatalogPanel(
+        admin: admin, quick: quick, api: api, token: 'fixture.signed',
+        initialGroupId: 'g', sessionError: (_) => fail('unexpected auth failure')))));
+      await tester.pumpAndSettle();
+      final search = find.byType(CatalogSearchField);
+      final category = find.byType(DropdownButtonFormField<String>);
+      final a = tester.getRect(search), b = tester.getRect(category);
+      expect(a.width / (a.width + b.width), closeTo(.7, .001));
+      expect(a.top, b.top);
+      expect(a.height, b.height);
+      expect(b.left - a.right, 8);
+      expect(tester.widget<DropdownButtonFormField<String>>(category).initialValue, 'g');
+      final label = tester.widget<Text>(find.text(longName));
+      expect(label.maxLines, 1);
+      expect(label.overflow, TextOverflow.ellipsis);
+      if (admin) expect(find.byTooltip('Sửa danh mục'), findsOneWidget);
+      await tester.tap(category);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tất cả').last);
+      await tester.pumpAndSettle();
+      expect(tester.widget<DropdownButtonFormField<String>>(category).initialValue, '');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('customer typed search still works when the index is unavailable', (tester) async {
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:CatalogPanel(admin:false,quick:true,
+      api:CatalogFixture(),token:'fixture.signed',sessionError:(_)=>fail('unexpected auth failure')))));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField),'Siro');
+    await tester.pump(const Duration(milliseconds:250));
+    await tester.pumpAndSettle();
+    expect(find.text('Siro trái cây'),findsOneWidget);
+    expect(find.text('Thử tìm nhanh'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('quick order searches automatically and exposes matching real SKU and clear', (tester) async {
+    final api=SearchCatalogFixture();
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:CatalogPanel(admin:false,quick:true,api:api,
+      token:'fixture.signed',sessionError:(_)=>fail('unexpected auth failure'),onAdd:(_)async{}))));
+    await tester.pumpAndSettle();
+    final input=find.byType(TextField);
+    await tester.enterText(input,'siro');
+    await tester.pump(const Duration(milliseconds:100));
+    await tester.enterText(input,'SIRO-B');
+    await tester.pump(const Duration(milliseconds:250));
+    await tester.pumpAndSettle();
+    expect(api.indexReads,1);
+    expect(find.text('Siro trái cây'),findsOneWidget);
+    expect(find.descendant(of:find.byType(ListTile),matching:find.textContaining('SIRO-B')),findsOneWidget);
+    expect(find.text('110.000đ / Chai'),findsOneWidget);
+    expect(find.text('Siro đào'),findsNothing);
+    expect(find.byType(DropdownButtonFormField<String>),findsOneWidget);
+    await tester.tap(find.byTooltip('Xóa tìm kiếm'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('SIRO-B'),findsNothing);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('customer clears cold search immediately and reuses index for latest query', (tester) async {
+    final api=SearchCatalogFixture()..indexGate=Completer<void>();
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:CatalogPanel(admin:false,quick:true,api:api,
+      token:'fixture.signed',sessionError:(_)=>fail('unexpected auth failure')))));
+    await tester.pumpAndSettle();
+    final input=find.byType(TextField);
+    await tester.enterText(input,'SIRO-A');
+    await tester.pump(const Duration(milliseconds:250));
+    await tester.pump();
+    expect(api.indexReads,1);
+    await tester.tap(find.byTooltip('Xóa tìm kiếm'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:250));
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator),findsNothing);
+    expect(find.text('Siro trái cây'),findsOneWidget);
+    expect(api.indexGate!.isCompleted,isFalse);
+    await tester.enterText(input,'SIRO-B');
+    await tester.pump(const Duration(milliseconds:250));
+    await tester.pump();
+    expect(api.indexReads,1);
+    api.indexGate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('110.000đ / Chai'),findsOneWidget);
+    expect(find.descendant(of:find.byType(ListTile),matching:find.textContaining('SIRO-B')),findsOneWidget);
+    expect(api.indexReads,1);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('price formatting and image reference whitelist', () {
+    expect(money(95000), '95.000đ');
+    expect(CatalogImages.valid('550e8400-e29b-41d4-a716-446655440000.jpg'), isTrue);
+    expect(CatalogImages.valid('https://example.invalid/a.jpg'), isFalse);
+    expect(CatalogImages.valid('../admin/signing'), isFalse);
+  });
+
+  test('carton notes remain informational and exact-SKU scoped', () {
+    final p = <String, dynamic>{'hasVariants': true,
+      'description': 'Thông tin mẫu\nSKU FIXTURE-A: 1 thùng: 6 chai\nSKU FIXTURE-B: 1 thùng: 12 chai'};
+    expect(catalogDescription(p), 'Thông tin mẫu');
+    expect(catalogPackNote(p, 'FIXTURE-A'), '1 thùng: 6 chai');
+    expect(catalogPackNote(p, 'FIXTURE-B'), '1 thùng: 12 chai');
+    expect(catalogPackNote(p, 'OTHER'), isEmpty);
+    expect(catalogPackNote(p), isEmpty);
+    expect(catalogPackNote({'description': '1 thùng: 12 chai'}), '1 thùng: 12 chai');
+    expect(internalCatalogSku('TD-FAM-AABBCCDDEEFF'), isTrue);
+    expect(internalCatalogSku('FIXTURE-A'), isFalse);
+  });
+
+  testWidgets('customer browsing uses two large tappable cards and green prices on narrow phones', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF18764C));
+    await tester.pumpWidget(MaterialApp(theme: ThemeData(colorScheme: scheme),
+      builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(
+        textScaler: const TextScaler.linear(1.8)), child: child!),
+      home: Scaffold(body: CatalogPanel(admin: false, api: GridCatalogFixture(),
+        token: 'fixture.signed', sessionError: (_) => fail('unexpected auth failure')))));
+    await tester.pumpAndSettle();
+    final first = find.byKey(const ValueKey('catalog-card-p'));
+    final second = find.byKey(const ValueKey('catalog-card-p2'));
+    expect(tester.getTopLeft(first).dy, tester.getTopLeft(second).dy);
+    expect(tester.getTopLeft(second).dx, greaterThan(tester.getTopLeft(first).dx));
+    final preview = find.byKey(const ValueKey('catalog-preview-p'));
+    expect(tester.getSize(preview).width, greaterThan(120));
+    expect(tester.getSize(preview).height, tester.getSize(preview).width);
+    final price = tester.widget<Text>(find.text('95.000đ – 110.000đ'));
+    expect(price.style?.color, scheme.primary);
+    final name=find.descendant(of:first,matching:find.text('Siro trái cây'));
+    final cardPrice=find.descendant(of:first,matching:find.text('95.000đ – 110.000đ'));
+    expect(tester.getTopLeft(cardPrice).dy-tester.getBottomLeft(name).dy,lessThanOrEqualTo(6));
+    expect(find.textContaining('TD-FAM-'), findsNothing);
+    expect(find.byTooltip('Thêm nhanh'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.tap(preview);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('SIRO-A'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('photo grid keeps next-page control and quick ordering retains compact list', (tester) async {
+    Widget panel(bool quick) => MaterialApp(home: Scaffold(body: CatalogPanel(
+      key: ValueKey(quick), admin: false, quick: quick, api: GridCatalogFixture(),
+      token: 'fixture.signed', sessionError: (_) => fail('unexpected auth failure'),
+      onAdd: (_) async {})));
+    await tester.pumpWidget(panel(false));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Xem thêm'), 200,
+      scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)));
+    await tester.tap(find.text('Xem thêm'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Sản phẩm trang hai'), 200,
+      scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)));
+    expect(find.text('Sản phẩm trang hai'), findsOneWidget);
+    expect(find.text('Xem thêm'), findsNothing);
+    await tester.pumpWidget(panel(true));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('catalog-card-p')), findsNothing);
+    expect(find.byTooltip('Thêm nhanh'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('customer product detail popup shows description and each variant price', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: CatalogPanel(
+      admin: false, api: CatalogFixture(), token: 'fixture.signed', sessionError: (_) => fail('unexpected auth failure'),
+    ))));
+    await tester.pumpAndSettle();
+    expect(find.text('Siro trái cây'), findsOneWidget);
+    expect(find.textContaining('95.000đ – 110.000đ'), findsOneWidget);
+    await tester.tap(find.text('Siro trái cây'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mô tả mẫu'), findsOneWidget);
+    expect(find.text('Dâu'), findsOneWidget);
+    expect(find.text('Đào'), findsOneWidget);
+    expect(find.text('95.000đ'), findsOneWidget);
+    expect(find.text('110.000đ'), findsOneWidget);
+    expect(find.text('Đóng'), findsOneWidget);
+  });
+  testWidgets('admin adds product with no groups and creates a group inside the same draft', (tester) async {
+    final api=AdminCatalogFixture();
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:CatalogPanel(
+      admin:true,api:api,token:'fixture.signed',sessionError:(_)=>fail('unexpected auth failure'),
+    ))));
+    await tester.pumpAndSettle();
+    final addProduct=find.text('Thêm SP');
+    expect(addProduct,findsOneWidget);
+    await tester.tap(addProduct);
+    await tester.pumpAndSettle();
+    expect(find.text('Chưa có danh mục. Tạo danh mục mới để lưu sản phẩm.'),findsOneWidget);
+    Finder input(String label)=>find.byWidgetPredicate((w)=>w is TextField&&w.decoration?.labelText==label);
+    await tester.ensureVisible(input('Tên sản phẩm'));
+    await tester.enterText(input('Tên sản phẩm'),'Sản phẩm thử');
+    await tester.ensureVisible(find.text('Tạo danh mục mới'));
+    await tester.tap(find.text('Tạo danh mục mới'));
+    await tester.pumpAndSettle();
+    expect(input('Tên danh mục'),findsOneWidget);
+    await tester.enterText(input('Tên danh mục'),'Danh mục thử');
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton,'Lưu'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog),findsOneWidget);
+    final productGroup = find.descendant(of: find.byType(AlertDialog),
+      matching: find.byType(DropdownButtonFormField<String>));
+    expect(productGroup, findsOneWidget);
+    expect(tester.state<FormFieldState<String>>(productGroup).value, 'new-group');
+    expect(tester.widget<TextField>(input('Tên sản phẩm')).controller!.text,'Sản phẩm thử');
+    for(final entry in {'Mã sản phẩm':'SKU-TEST','Đơn vị tính':'Chai','Giá mặc định (đ)':'12000'}.entries){
+      await tester.ensureVisible(input(entry.key));
+      await tester.enterText(input(entry.key),entry.value);
+      await tester.pumpAndSettle();
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final saveProduct = find.descendant(of: find.byType(AlertDialog),
+      matching: find.widgetWithText(FilledButton, 'Lưu sản phẩm'));
+    expect(saveProduct, findsOneWidget);
+    await tester.ensureVisible(saveProduct);
+    await tester.tap(saveProduct);
+    await tester.pumpAndSettle();
+    expect(api.saved?['groupId'],'new-group');
+    expect(api.saved?['name'],'Sản phẩm thử');
+    expect(find.byType(AlertDialog),findsNothing);
+  });
+
+  test('cart add merges same variant, preserves other lines and sends no price', () async {
+    final api = CartFixture();
+    await OrderingClient(api,'fixture.signed').add([
+      {'productId':'p','variantId':'a','quantity':2},
+      {'productId':'p','variantId':'b','quantity':1},
+    ]);
+    expect(api.written, {
+      'version':'rev','items':[
+        {'productId':'p','variantId':'a','quantity':3},
+        {'productId':'p','variantId':'b','quantity':1},
+      ],
+    });
+  });
+  testWidgets('mixed retail and pack selections preserve distinct product and variant IDs',(tester)async{
+    final p=<String,dynamic>{...CatalogFixture.product,'variants':[
+      {'id':'a','sku':'SIRO-A','value1':'Dâu','value2':'','priceVnd':95000,'active':true},
+      {'id':'b','sku':'SIRO-B','value1':'Đào','value2':'','priceVnd':110000,'active':true},
+    ],'packs':[
+      {'productId':'pa','baseVariantId':'a','sku':'PACK-A','unit':'Thùng','unitsPerCarton':6,'priceVnd':500000},
+      {'productId':'pb','baseVariantId':'b','sku':'PACK-B','unit':'Bao','unitsPerCarton':3,'priceVnd':300000},
+    ]};
+    List<Map<String,Object?>>? added;
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:Builder(builder:(ctx)=>TextButton(
+      onPressed:()=>showDialog<void>(context:ctx,builder:(_)=>ProductCartDialog(product:p,
+        onAdd:(items)async{added=items;},sessionError:(_)=>fail('unexpected auth failure'))),
+      child:const Text('Mở'))))));
+    await tester.tap(find.text('Mở'));await tester.pumpAndSettle();
+    final plus=find.byTooltip('Tăng số lượng',skipOffstage:false);
+    expect(plus,findsNWidgets(4));
+    for(final index in [0,1,3]){
+      await tester.ensureVisible(plus.at(index));
+      await tester.tap(plus.at(index));await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('Thêm vào giỏ'));await tester.pumpAndSettle();
+    expect(added,[
+      {'productId':'p','variantId':'a','quantity':1},
+      {'productId':'pa','variantId':null,'quantity':1},
+      {'productId':'pb','variantId':null,'quantity':1},
+    ]);
+  });
+  testWidgets('customer can choose several variant quantities in one detail dialog', (tester) async {
+    List<Map<String,Object?>>? added;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: CatalogPanel(
+      admin:false,api:CatalogFixture(),token:'fixture.signed',sessionError:(_)=>fail('unexpected auth failure'),
+      onAdd:(items) async {added=items;},
+    ))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Siro trái cây'));
+    await tester.pumpAndSettle();
+    final plus=find.byTooltip('Tăng số lượng');
+    expect(plus,findsNWidgets(2));
+    await tester.ensureVisible(plus.first);
+    await tester.tap(plus.first);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(plus.last);
+    await tester.tap(plus.last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Thêm vào giỏ'));
+    await tester.pumpAndSettle();
+    expect(added,[
+      {'productId':'p','variantId':'a','quantity':1},
+      {'productId':'p','variantId':'b','quantity':1},
+    ]);
+  });
+
+}
+
+class CartFixture implements AuthApi {
+  Map<String,Object?>? written;
+  @override
+  Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token}) async {
+    expect(path,'/api/v1/me/cart');
+    expect(token,'fixture.signed');
+    if(method=='PUT') written=body;
+    return const AuthReply({'cart':{'version':'rev','totalVnd':95000,'lines':[
+      {'productId':'p','variantId':'a','quantity':1,'unitPriceVnd':95000},
+    ]}});
+  }
+}
+
+class AdminCatalogFixture implements AuthApi {
+  final groups=<Map<String,dynamic>>[];
+  Map<String,Object?>? saved;
+  @override
+  Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token})async{
+    expect(token,'fixture.signed');
+    if(path=='/api/v1/admin/catalog/groups'){
+      if(method=='POST'){
+        final group=<String,dynamic>{'id':'new-group',...body!};
+        groups.add(group);
+        return AuthReply({'group':group});
+      }
+      return AuthReply({'groups':List.of(groups)});
+    }
+    if(path=='/api/v1/admin/catalog/products/search')return const AuthReply({'products':[],'nextOffset':null});
+    if(path=='/api/v1/admin/catalog/products'&&method=='POST'){
+      saved=Map.of(body!);
+      return const AuthReply({'product':{'id':'new-product'}});
+    }
+    throw const AuthFailure('not_found',404);
+  }
+}

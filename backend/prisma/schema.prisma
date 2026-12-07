@@ -1,0 +1,391 @@
+generator client {
+  provider = "prisma-client-js"
+  engineType = "client"
+}
+datasource db {
+  provider = "sqlite"
+  url = env("DATABASE_URL")
+}
+enum UserRole {
+  ADMIN
+  CUSTOMER
+}
+enum OrderStatus {
+  NEW
+  CONFIRMED
+  DELIVERING
+  COMPLETED
+  CANCELLED
+}
+enum AppChannel {
+  ADMIN
+  CUSTOMER
+}
+
+model User {
+  id String @id @default(cuid())
+  authSubject String @unique
+  email String @unique
+  role UserRole @default(CUSTOMER)
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  customer Customer?
+  history OrderStatusHistory[]
+  revisions OrderRevision[]
+  notifications Notification[]
+  deviceTokens DeviceToken[]
+  customerActivations CustomerActivation[]
+  customerChanges CustomerChange[]
+  homePopupDismissals HomePopupDismissal[]
+
+
+  @@map("users")
+}
+
+model Customer {
+  id String @id @default(cuid())
+  userId String? @unique
+  code String? @unique
+  name String
+  storeName String?
+  phone String?
+  notes String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User? @relation(fields: [userId], references: [id], onDelete: Restrict)
+  activation CustomerActivation?
+  contact CustomerContact?
+  priceAccess CustomerPriceAccess?
+  changes CustomerChange[]
+  addresses CustomerAddress[]
+  invoice CustomerInvoice?
+  orders Order[]
+  cart CustomerCart?
+
+
+  @@map("customers")
+}
+
+model CustomerPriceAccess {
+  customerId String @id
+  approved Boolean @default(false)
+  revision Int @default(1)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@map("customer_price_access")
+}
+
+model CustomerAddress {
+  id String @id @default(cuid())
+  customerId String
+  label String
+  recipient String
+  phone String
+  address String
+  isDefault Boolean @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  location AddressLocation?
+
+  @@index([customerId])
+  @@map("customer_addresses")
+}
+
+model ProductGroup {
+  id String @id @default(cuid())
+  name String @unique
+  active Boolean @default(true)
+  sortOrder Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  products Product[]
+
+
+  @@map("product_groups")
+}
+
+model Product {
+  id String @id @default(cuid())
+  groupId String
+  sku String @unique
+  name String
+  unit String
+  priceVnd BigInt
+  imageKey String?
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  group ProductGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  orderItems OrderItem[]
+  details ProductDetails?
+  variants ProductVariant[]
+  cartonPack ProductPack? @relation("CartonProduct")
+  basePacks ProductPack[] @relation("PackBaseProduct")
+
+  @@index([groupId, active])
+  @@map("products")
+}
+
+model Order {
+  id String @id @default(cuid())
+  customerId String
+  code String @unique
+  idempotencyKey String
+  status OrderStatus @default(NEW)
+  totalVnd BigInt
+  recipient String
+  phone String
+  addressSnapshot String
+  notes String?
+  completedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  items OrderItem[]
+  checkout OrderCheckout?
+  history OrderStatusHistory[]
+  revisions OrderRevision[]
+  @@unique([customerId, idempotencyKey])
+  @@index([customerId, createdAt])
+  @@index([status, completedAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id String @id @default(cuid())
+  orderId String
+  productId String?
+  skuSnapshot String
+  nameSnapshot String
+  unitSnapshot String
+  quantity Int
+  unitPriceVnd BigInt
+  lineTotalVnd BigInt
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([productId])
+  @@index([skuSnapshot])
+  @@map("order_items")
+}
+
+model OrderStatusHistory {
+  id String @id @default(cuid())
+  orderId String
+  actorId String
+  fromStatus OrderStatus?
+  toStatus OrderStatus
+  note String?
+  createdAt DateTime @default(now())
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([orderId, createdAt])
+  @@index([actorId])
+  @@map("order_status_history")
+}
+
+model Notification {
+  id String @id @default(cuid())
+  userId String
+  kind String
+  title String
+  body String
+  dedupeKey String
+  orderId String?
+  readAt DateTime?
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries PushDelivery[]
+  @@unique([userId, dedupeKey])
+  @@index([userId, readAt, createdAt])
+  @@map("notifications")
+}
+
+model DeviceToken {
+  id String @id @default(cuid())
+  userId String
+  token String @unique
+  channel AppChannel
+  active Boolean @default(true)
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries PushDelivery[]
+
+  @@index([userId, active])
+  @@map("device_tokens")
+}
+
+
+// LOT 04: additive tables; existing sellable products and customer records stay intact.
+model CustomerInvoice {
+  customerId String @id
+  legalName String?
+  taxCode String?
+  billingAddress String?
+  invoiceEmail String?
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  @@map("customer_invoices")
+}
+
+model AddressLocation {
+  addressId String @id
+  latitude Float
+  longitude Float
+  address CustomerAddress @relation(fields: [addressId], references: [id], onDelete: Cascade)
+  @@map("address_locations")
+}
+
+model ProductDetails {
+  productId String @id
+  description String @default("")
+  optionName1 String?
+  optionName2 String?
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  @@map("product_details")
+}
+
+model ProductVariant {
+  id String @id @default(cuid())
+  productId String
+  sku String @unique
+  value1 String
+  value2 String @default("")
+  priceVnd BigInt?
+  imageKey String?
+  active Boolean @default(true)
+  sortOrder Int @default(0)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  basePacks ProductPack[]
+  @@unique([productId, value1, value2])
+  @@index([productId, active])
+  @@map("product_variants")
+}
+
+model CustomerCart {
+  customerId String @id
+  version String
+  linesJson String
+  updatedAt DateTime @updatedAt
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  @@map("customer_carts")
+}
+
+model OrderCheckout {
+  orderId String @id
+  requestHash String
+  snapshotJson String
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  @@map("order_checkouts")
+}
+
+model OrderRevision {
+  id String @id
+  orderId String
+  actorId String
+  requestHash String
+  kind String
+  reason String
+  beforeJson String
+  afterJson String
+  createdAt DateTime @default(now())
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  @@index([orderId, createdAt])
+  @@map("order_revisions")
+}
+
+model PushDelivery {
+  notificationId String
+  deviceId String
+  state String @default("PENDING")
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now())
+  leaseId String?
+  leaseUntil DateTime?
+  sentAt DateTime?
+  notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  device DeviceToken @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  @@id([notificationId, deviceId])
+  @@index([state, nextAttemptAt])
+  @@map("push_deliveries")
+}
+
+// Public sales contact is separate from private customer/user information.
+model SalesContact {
+  id String @id
+  phone String
+  @@map("sales_contact")
+}
+
+// LOT 07A: explicit admin-authorized enrollment, separate from Neon credentials.
+model CustomerActivation {
+  customerId String @id
+  email String @unique
+  expiresAt DateTime
+  actorId String
+  createdAt DateTime @default(now())
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  @@map("customer_activations")
+}
+
+model CustomerChange {
+  id String @id
+  customerId String
+  actorId String
+  kind String
+  requestHash String
+  detailsJson String
+  createdAt DateTime @default(now())
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  @@index([customerId, createdAt])
+  @@map("customer_changes")
+}
+
+// LOT 07B: optional, explicitly supplied Zalo number, separate from phone and auth email.
+model CustomerContact {
+  customerId String @id
+  zalo String
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  @@map("customer_contacts")
+}
+
+// LOT 09B: one versioned editorial snapshot, published atomically.
+model HomeContent {
+  id String @id
+  revision Int
+  draftJson String
+  publishedJson String?
+  publishedRevision Int?
+  updatedAt DateTime @updatedAt
+  @@map("home_content")
+}
+
+// Campaign identifiers remain stable across edits; a new campaign uses a new ID.
+model HomePopupDismissal {
+  userId String
+  campaignId String
+  dismissedAt DateTime
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([userId, campaignId])
+  @@map("home_popup_dismissals")
+}
+
+// LOT SKU-01: the carton is an ordinary, independent Product SKU.
+// Existing product/variant IDs and historical order snapshots are unchanged.
+model ProductPack {
+  cartonProductId String @id
+  baseProductId String
+  baseVariantId String?
+  unitsPerCarton Int
+  cartonProduct Product @relation("CartonProduct", fields: [cartonProductId], references: [id], onDelete: Restrict)
+  baseProduct Product @relation("PackBaseProduct", fields: [baseProductId], references: [id], onDelete: Restrict)
+  baseVariant ProductVariant? @relation(fields: [baseVariantId], references: [id], onDelete: Restrict)
+  @@index([baseProductId, baseVariantId])
+  @@map("product_packs")
+}

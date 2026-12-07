@@ -1,0 +1,52 @@
+import { readConfig } from "./config";
+import { createDb } from "./db";
+import { createApi } from "./server";
+import { NeonAuth, readNeonConfig } from "./neon-auth";
+import { createAuthRoutes } from "./auth-routes";
+import { createFcmSender, startPushWorker } from "./push-worker";
+import {createWebPushSender,validPushEdgeKey} from "./web-push";
+
+export async function startApi(env: NodeJS.ProcessEnv) {
+  const config = readConfig(env);
+  const neonConfig = readNeonConfig(env);
+  const fcm = createFcmSender(env.TANDO_FCM_SERVICE_ACCOUNT);
+  if(env.NODE_ENV === "production" && !fcm) throw new Error("Firebase service credential required");
+  const edgeKey=env.TANDO_WEB_PUSH_EDGE_KEY;
+  const webPush=validPushEdgeKey(edgeKey)?createWebPushSender(env.TANDO_WEB_PUSH_VAPID_JWK):null;
+  if(!webPush&&(edgeKey||env.TANDO_WEB_PUSH_VAPID_JWK)){
+    console.warn("Web Push configuration unavailable; browser deliveries paused");
+  }
+  const db = createDb(config);
+  // Distinct timers, enqueue budgets, leases and provider waits. A slow web
+  // endpoint cannot occupy the native FCM loop or its due-row batch.
+  const nativePush = fcm ? startPushWorker(db,fcm,false,"native") : null;
+  const browserPush = webPush ? startPushWorker(db,webPush.sender,true,"web") : null;
+  const stopPush = () => {nativePush?.stop();browserPush?.stop();};
+  const wakePush = () => {nativePush?.wake();browserPush?.wake();};
+  const routes = neonConfig ? createAuthRoutes(db, new NeonAuth(neonConfig), wakePush,webPush,edgeKey) : undefined;
+  // Verify schema exists without returning any row values to the caller.
+  const revision=env.TANDO_BUILD_SHA;
+  const release=neonConfig&&revision&&/^[a-f0-9]{40}$/.test(revision)
+    ?{revision,origin:neonConfig.origin,edgeKey,webPushReady:!!webPush}:undefined;
+  const server = createApi(async () => { await db.$queryRaw`SELECT 1 FROM "users" LIMIT 1`; }, routes, release);
+  server.listen(config.port, "0.0.0.0", () => console.log("Tân Đô API listening"));
+  server.on("error", () => {
+    console.error("API listener failed");
+    process.exitCode = 1;
+    stopPush();
+    void db.$disconnect();
+  });
+  let stopping = false;
+  const shutdown = () => {
+    if (stopping) return;
+    stopping = true;
+    stopPush();
+    const deadline = setTimeout(() => process.exit(1), 10000);
+    deadline.unref();
+    server.close(() => {
+      void db.$disconnect().then(() => { clearTimeout(deadline); }).catch(() => { process.exitCode = 1; });
+    });
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+}

@@ -1,0 +1,8 @@
+# LOT 07 bổ sung
+
+- Khôi phục tab Đặt nhanh: sản phẩm thường +1 vào giỏ; hàng nhiều phân loại chọn mã/loại và số lượng trong popup. Không gửi đơn ngoài giỏ.
+- Đơn hàng có Đơn và SP đã mua. Chỉ tổng hợp dòng của đơn COMPLETED có ngày hoàn thành, đúng chủ tài khoản; giá hiện hành, mã đã ngừng bán không thêm được.
+- Admin Sản phẩm: Nhập file giá CSV UTF-8 hai cột Mã SP, Giá, tối đa 200 dòng mỗi lần; mã giữ dạng text (kể cả số 0 đầu), giá số nguyên VND. Mã SP sửa giá chung, mã phân loại sửa giá riêng. Xem trước tất cả dòng, chặn mã trùng/không tồn tại/mơ hồ, kiểm tra fingerprint giá và danh tính trong transaction trước khi cập nhật toàn bộ. Không sửa lịch sử đơn. Chưa hỗ trợ .xlsx trực tiếp; Excel Save As CSV UTF-8.
+- Admin Cài đặt: số điện thoại công khai riêng (không lấy thông tin riêng của tài khoản admin). Customer Gọi điện mở trình quay số; Zalo mở https://zalo.me/<số>; lấy số mới từ máy chủ khi bấm. Chưa cấu hình thì không mở liên hệ.
+- Popup giảm inset và padding; Android toast ngắn cho thao tác, giữ thông tin lỗi tải dữ liệu/quyền đăng nhập và yêu cầu chưa xác nhận để người dùng có cách khắc phục; chuông rung ngắn khi số chưa đọc tăng, có badge; bottom navigation phản hồi rung nhẹ và scale.
+- Migration chỉ thêm bảng sales_contact, không đổi dữ liệu cũ. Deploy API exact-main sau CI/Codex; xác nhận backup thật rồi owner chạy `/turso migrate-contact <sha> backup-confirmed`; xác minh receipt + foreign keys + protected route smoke. Gate APK không chấp nhận proof LOT 06/07 cũ. Khi đã có schema, có thể chạy `/turso verify-contact <sha>` read-only. Phát hành 0.1.5+6 chung LOT 07 vì chưa phát hành mã version này. Kiểm thử Android thật vẫn cần: picker, gọi/Zalo, toast, haptic, notification; không dùng preview.

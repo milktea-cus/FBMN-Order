@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Prefer automatic CodeRabbit review during the trial. Never auto-merge.
+language: "en-US"
+reviews:
+  profile: "assertive"
+  request_changes_workflow: true
+  review_status: true
+  commit_status: true
+  fail_commit_status: true
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    auto_pause_after_reviewed_commits: 0
+    drafts: true
+    base_branches:
+      - main
+  path_instructions:
+    - path: "**/*"
+      instructions: "Follow AGENTS.md. Prioritize correctness, authentication and authorization, session/account isolation, VND totals, immutable APKs, signed releases, database migration safety, and regressions. Flag actionable issues. Never expose secrets or live customer data."
+    - path: "infra/compute/**"
+      instructions: "Fail closed on production authorization, exact head review receipts, pinned GitHub app/bot identities, exact main CI, fixed database target and migration receipts. Never weaken or fabricate release evidence."
+chat:
+  auto_reply: true
