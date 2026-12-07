@@ -18,7 +18,7 @@ class TandoBrandLogo extends StatelessWidget {
       width: size,
       height: size,
       fit: BoxFit.contain,
-      semanticLabel: admin ? 'Tân Đô Sales' : 'Tân Đô F&B',
+      semanticLabel: admin ? 'FBMN Sales' : 'FBMN Order',
     );
   }
 }

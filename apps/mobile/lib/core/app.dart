@@ -49,7 +49,7 @@ class _TandoAppState extends State<TandoApp> {
   Widget build(BuildContext context) {
     final admin = widget.channel == AppChannel.admin;
     return MaterialApp(
-      title: admin ? 'Tân Đô Sales' : 'Tân Đô Order',
+      title: admin ? 'FBMN Sales' : 'FBMN Order',
       debugShowCheckedModeBanner: false,
       builder: widget.appBuilder,
       theme: ThemeData(
@@ -68,7 +68,8 @@ class _TandoAppState extends State<TandoApp> {
       home: kIsWeb && admin
           ? const _WebAdminNotice()
           : UpdateGate(
-        enabled: widget.updatesEnabled,
+        // Customer is Play-distributed; only Admin uses the R2 update gate.
+        enabled: admin ? widget.updatesEnabled : false,
         builder: (context, check) => AuthGate(
           admin: admin, api: _api,
           store: _store,
@@ -94,7 +95,7 @@ class _WebAdminNotice extends StatelessWidget {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const TandoBrandLogo(admin: true, size: 80),
           const SizedBox(height: 16),
-          Text('Tân Đô Sales',
+          Text('FBMN Sales',
             style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 12),
           const Text('Quản trị chỉ hỗ trợ ứng dụng Android.',
@@ -196,7 +197,7 @@ class _FoundationShellState extends State<_FoundationShell> {
           padding: const EdgeInsets.all(8),
           child: TandoBrandLogo(admin: admin, size: 40),
         ),
-        title: Text(cartOpen ? 'Giỏ hàng' : admin ? 'Tân Đô Sales' : 'Tân Đô Order', maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(cartOpen ? 'Giỏ hàng' : admin ? 'FBMN Sales' : 'FBMN Order', maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           NotificationBell(key: ValueKey(widget.account.id), api: widget.api, account: widget.account,
             token: widget.token, sessionError: widget.sessionError, openOrder: openNotifiedOrder),

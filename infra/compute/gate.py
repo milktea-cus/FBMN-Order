@@ -12,8 +12,8 @@ REPO_ID = 1477542537
 OWNER_ID = "362975011"
 CHECKS = {
     "backend", "flutter", "release-infra", "customer-web",
-    "android (admin, lib/main_admin.dart, vn.tando.sales)",
-    "android (customer, lib/main_customer.dart, vn.tando.order)",
+    "android (admin, lib/main_admin.dart, vn.fbmn.sales)",
+    "android (customer, lib/main_customer.dart, vn.fbmn.order)",
 }
 
 def require(ok, message):

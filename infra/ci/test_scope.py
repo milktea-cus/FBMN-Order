@@ -17,7 +17,7 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(classify(["apps/mobile/lib/main_customer.dart"]), {"flutter", "customer", "web"})
         self.assertEqual(classify(["apps/mobile/android_play_source/app/src/main/AndroidManifest.xml"]), {"customer"})
         self.assertEqual(classify(["apps/mobile/android_source/app/src/admin/res/x.png"]), {"admin"})
-        self.assertEqual(outputs({"admin"})["matrix"], '{"include":[{"flavor":"admin","target":"lib/main_admin.dart","package":"vn.tando.sales"}]}')
+        self.assertEqual(outputs({"admin"})["matrix"], '{"include":[{"flavor":"admin","target":"lib/main_admin.dart","package":"vn.fbmn.sales"}]}')
         self.assertEqual(outputs({"web"})["android"], "false")
 
     def test_shared_android_bootstrap(self):
