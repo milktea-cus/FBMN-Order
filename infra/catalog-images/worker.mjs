@@ -1,4 +1,11 @@
-const API = 'https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build/api/v1/admin/session';
+function httpsOrigin(value) {
+  if(typeof value!=='string'||!/^https:\/\/[a-z0-9.-]+$/.test(value))return null;
+  try{
+    const url=new URL(value);
+    if(url.origin!==value||!url.hostname.includes('.')||/^\d/.test(url.hostname.split('.').at(-1))||/tando|tan-do|ik5uf7pptx22qo81b0vzfr2e/i.test(url.hostname))return null;
+    return url.origin;
+  }catch{return null;}
+}
 const KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpg|png)$/;
 const TOKEN = /^[A-Za-z0-9._~%+=/-]{1,2048}$/;
 const MAX = 2 * 1024 * 1024;
@@ -35,12 +42,12 @@ function validImage(bytes,type) {
   return bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff&&bytes[n-2]===0xff&&bytes[n-1]===0xd9;
 }
 
-async function admin(req,transport) {
+async function admin(req,transport,api) {
   const auth=req.headers.get('authorization')??'';
   if (!auth.startsWith('Bearer ') || !TOKEN.test(auth.slice(7))) return {status:401,code:'unauthorized'};
   if(req.headers.has('origin') || req.headers.has('cookie')) return {status:403,code:'forbidden'};
   try {
-    const res=await transport(API,{method:'GET',headers:{
+    const res=await transport(api+'/api/v1/admin/session',{method:'GET',headers:{
       Authorization:auth,'X-Tando-Client':'android',Accept:'application/json',
     },redirect:'manual',signal:AbortSignal.timeout(10000)});
     if(res.status===401 || res.status===403) {
@@ -82,9 +89,11 @@ export function handler(transport=fetch) {
     try{
       const url=new URL(req.url);
       if(url.pathname==='/health'&&req.method==='GET') return json({ok:true});
+      const api=httpsOrigin(env.FBMN_API_ORIGIN),site=httpsOrigin(env.FBMN_WEB_ORIGIN);
+      if(!api||!site||api===site||!env.IMAGES)return error(503,'not_configured');
       const bucket=env.IMAGES;
       if(url.pathname==='/v1/images'&&req.method==='POST'){
-        const checked=await admin(req,transport);
+        const checked=await admin(req,transport,api);
         if(checked.status!==200) return error(checked.status,checked.code);
         renewed=checked.renewed;
         const type=req.headers.get('content-type')?.trim().toLowerCase();
@@ -110,7 +119,7 @@ export function handler(transport=fetch) {
           'content-type':type,'cache-control':'public, max-age=31536000, immutable',
           // Public immutable raster images may be decoded by the production web app.
           // Keep upload authorization and all other routes unchanged.
-          'access-control-allow-origin':'https://tando-web-4kk.pages.dev',
+          'access-control-allow-origin':site,
           'x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; sandbox",
           'content-length':String(obj.size),etag:obj.httpEtag,
         }});

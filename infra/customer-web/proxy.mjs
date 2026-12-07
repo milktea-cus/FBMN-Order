@@ -1,5 +1,4 @@
-// Same-origin Customer BFF for the existing production Pages project.
-export const WEB_ORIGIN = "https://tando-web-4kk.pages.dev";
+// Same-origin Customer BFF; each instance must explicitly configure its site.
 const COOKIE = "__Host-tando-session";
 const FLAGS = "; Path=/; Secure; HttpOnly; SameSite=Strict";
 const EXPIRED = COOKIE + "=" + FLAGS + "; Max-Age=0";
@@ -26,7 +25,7 @@ function httpsOrigin(value) {
   if (typeof value !== "string" || !/^https:\/\/[a-zA-Z0-9.-]+$/.test(value)) return null;
   try {
     const u = new URL(value);
-    if (u.origin !== value || !u.hostname.includes(".") || /^\d/.test(u.hostname.split(".").at(-1))) return null;
+    if (u.origin !== value || !u.hostname.includes(".") || /^\d/.test(u.hostname.split(".").at(-1)) || /tando|tan-do|ik5uf7pptx22qo81b0vzfr2e/i.test(u.hostname)) return null;
     return u.origin;
   } catch { return null; }
 }
@@ -78,7 +77,8 @@ function publicCustomer(data) {
 }
 function isRecord(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
 
-export async function handleRequest(request, env, fetcher = fetch, site = WEB_ORIGIN) {
+export async function handleRequest(request, env, fetcher = fetch, site = httpsOrigin(env.FBMN_WEB_ORIGIN)) {
+  if (!site) return fail(503,"not_configured");
   const url = new URL(request.url), path = url.pathname, method = request.method;
   const h = request.headers;
   if (url.origin !== site || (h.has("origin") && h.get("origin") !== site) ||
