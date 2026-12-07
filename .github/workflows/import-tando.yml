@@ -24,5 +24,8 @@ jobs:
           test "$(git rev-parse FETCH_HEAD^{tree})" = dbabfc5e33b10121bac63d6f103464abac479434
           git read-tree --reset -u FETCH_HEAD
           test "$(git write-tree)" = dbabfc5e33b10121bac63d6f103464abac479434
-          git commit -m 'Import exact Tando main source snapshot af2978c'
+          # GITHUB_TOKEN cannot modify workflow files; maintain owner-managed workflow separately.
+          git restore --source=HEAD --staged --worktree -- .github/workflows
+          git diff --cached --exit-code FETCH_HEAD -- . ':!.github/workflows'
+          git commit -m 'Import Tando source af2978c excluding owner-managed workflows'
           git push origin HEAD:refs/heads/import/tando-base
