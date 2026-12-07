@@ -225,6 +225,8 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=("package", "project", "smoke"))
     parser.add_argument("--directory", type=Path, default=ROOT / "apps/mobile/build/pwa")
     args = parser.parse_args()
+    if args.mode != "package":
+        parser.error("Inherited live Pages checks are disabled pending verified FBMN production targets")
     try:
         if args.mode == "package":
             print("Reviewed package verified:", verify_package(args.directory))

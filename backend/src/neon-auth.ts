@@ -8,6 +8,12 @@ export type NeonConfig = { baseUrl: string; origin: string };
 export function readNeonConfig(env: NodeJS.ProcessEnv): NeonConfig | undefined {
   const base = env.NEON_AUTH_BASE_URL?.trim();
   const origin = env.TANDO_AUTH_ORIGIN?.trim();
+  if (env.NODE_ENV === "production" &&
+      (!base || !origin || base !== env.FBMN_EXPECTED_NEON_AUTH_URL ||
+       origin !== env.FBMN_EXPECTED_AUTH_ORIGIN ||
+       /tando|tan-do|ik5uf7pptx22qo81b0vzfr2e/i.test(base + " " + origin))) {
+    throw new Error("Production requires the exact verified instance auth target");
+  }
   if (!base && !origin) return undefined;
   if (!base || !origin) throw new Error("Both auth URL and app origin are required");
   const url = new URL(base);

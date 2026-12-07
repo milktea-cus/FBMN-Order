@@ -1,4 +1,4 @@
-import { readConfig } from "./config";
+import { readConfig, readImageOrigin } from "./config";
 import { createDb } from "./db";
 import { createApi } from "./server";
 import { NeonAuth, readNeonConfig } from "./neon-auth";
@@ -8,8 +8,9 @@ import {createWebPushSender,validPushEdgeKey} from "./web-push";
 
 export async function startApi(env: NodeJS.ProcessEnv) {
   const config = readConfig(env);
+  const imageOrigin = readImageOrigin(env);
   const neonConfig = readNeonConfig(env);
-  const fcm = createFcmSender(env.TANDO_FCM_SERVICE_ACCOUNT);
+  const fcm = createFcmSender(env.FBMN_ADMIN_FCM_SERVICE_ACCOUNT, fetch, env.FBMN_ADMIN_FIREBASE_PROJECT_ID);
   if(env.NODE_ENV === "production" && !fcm) throw new Error("Firebase service credential required");
   const edgeKey=env.TANDO_WEB_PUSH_EDGE_KEY;
   const webPush=validPushEdgeKey(edgeKey)?createWebPushSender(env.TANDO_WEB_PUSH_VAPID_JWK):null;
@@ -23,13 +24,13 @@ export async function startApi(env: NodeJS.ProcessEnv) {
   const browserPush = webPush ? startPushWorker(db,webPush.sender,true,"web") : null;
   const stopPush = () => {nativePush?.stop();browserPush?.stop();};
   const wakePush = () => {nativePush?.wake();browserPush?.wake();};
-  const routes = neonConfig ? createAuthRoutes(db, new NeonAuth(neonConfig), wakePush,webPush,edgeKey) : undefined;
+  const routes = neonConfig ? createAuthRoutes(db, new NeonAuth(neonConfig), wakePush,webPush,edgeKey,imageOrigin) : undefined;
   // Verify schema exists without returning any row values to the caller.
   const revision=env.TANDO_BUILD_SHA;
   const release=neonConfig&&revision&&/^[a-f0-9]{40}$/.test(revision)
     ?{revision,origin:neonConfig.origin,edgeKey,webPushReady:!!webPush}:undefined;
   const server = createApi(async () => { await db.$queryRaw`SELECT 1 FROM "users" LIMIT 1`; }, routes, release);
-  server.listen(config.port, "0.0.0.0", () => console.log("Tân Đô API listening"));
+  server.listen(config.port, "0.0.0.0", () => console.log("FBMN API listening"));
   server.on("error", () => {
     console.error("API listener failed");
     process.exitCode = 1;

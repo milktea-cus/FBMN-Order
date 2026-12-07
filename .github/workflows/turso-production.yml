@@ -12,7 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   gate:
-    if: github.repository == 'doduytan750-arch/tando' && github.event.issue.number == 1 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && github.actor_id == '362975011' && github.event.comment.user.id == 362975011 && github.event.sender.id == 362975011 && github.event.comment.user.type == 'User' && startsWith(github.event.comment.body, '/turso ') && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    if: ${{ false }}
+    # LOT 01: inherited production target is not authorized for FBMN.
+    # Previous predicate (historical reference only): github.repository == 'doduytan750-arch/tando' && github.event.issue.number == 1 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && github.actor_id == '362975011' && github.event.comment.user.id == 362975011 && github.event.sender.id == 362975011 && github.event.comment.user.type == 'User' && startsWith(github.event.comment.body, '/turso ') && github.ref == 'refs/heads/main' && github.run_attempt == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

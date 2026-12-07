@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { parseImageOrigin } from "./config";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { authenticatedAccount } from "./accounts";
@@ -18,21 +19,24 @@ function canonicalSku(value:string) {
 }
 const imagePattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.jpg$/;
 const popupImagePattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.png$/;
-const imageOrigin = "https://tando-catalog-images.tando-release-vn.workers.dev";
 function imageKey(body:Record<string,unknown>) {
   if(body.imageKey===undefined || body.imageKey===null) return body.imageKey as undefined|null;
   if(typeof body.imageKey!=="string" || body.imageKey.length!==40 || !imagePattern.test(body.imageKey)) throw new ApiError(400,"invalid_image");
   return body.imageKey;
 }
 function publicImage(key:string|null) { return key && key.length===40 && imagePattern.test(key) ? key : null; }
-export async function verifyImages(keys: (string|null|undefined)[]) {
+export async function verifyImages(keys: (string|null|undefined)[], configuredOrigin?:string) {
   const unique=[...new Set(keys.filter((v):v is string=>typeof v==="string"))];
+  if(unique.some(key=>key.length!==40 || (!imagePattern.test(key)&&!popupImagePattern.test(key))))
+    throw new ApiError(400,"invalid_image");
+  if(!unique.length) return;
+  const imageOrigin=parseImageOrigin(configuredOrigin);
+  if(!imageOrigin) throw new ApiError(503,"image_unavailable");
   // No arbitrary hosts, redirects or credentials. Existing images are immutable.
   for(let i=0;i<unique.length;i+=8){
     // Each bounded batch gets a fresh deadline, including large homepage publications.
     const signal=AbortSignal.timeout(8000);
     const found=await Promise.all(unique.slice(i,i+8).map(async key=>{
-      if(key.length!==40 || (!imagePattern.test(key)&&!popupImagePattern.test(key))) return false;
       const type=key.endsWith('.png')?'image/png':'image/jpeg';
       try {
         const r=await fetch(imageOrigin+"/v1/images/"+key,{method:"HEAD",redirect:"manual",signal});
@@ -136,9 +140,9 @@ function parseProduct(body:Record<string,unknown>, editing:boolean) {
   return {product,details:{description:field(body,"description",1000,0),optionName1,optionName2},variants};
 }
 
-async function saveProduct(db:PrismaClient, productId:string|undefined, body:Record<string,unknown>) {
+async function saveProduct(db:PrismaClient, productId:string|undefined, body:Record<string,unknown>, verify:typeof verifyImages) {
   const data=parseProduct(body,productId!==undefined);
-  await verifyImages([data.product.imageKey,...data.variants.map(v=>v.imageKey)]);
+  await verify([data.product.imageKey,...data.variants.map(v=>v.imageKey)]);
   return db.$transaction(async tx=>{
     if(!await tx.productGroup.findUnique({where:{id:data.product.groupId}})) throw new ApiError(400,"invalid_group");
     const existing=productId?await tx.product.findUnique({where:{id:productId},include:includes}):null;
@@ -227,7 +231,7 @@ async function importPrices(db:PrismaClient,body:Record<string,unknown>) {
     }))};
   });
 }
-export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()=>{}) {
+export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()=>{},verify:typeof verifyImages=verifyImages) {
   return async(req:IncomingMessage,res:ServerResponse,respond:Send):Promise<boolean>=>{
     const route=req.url?.split("?")[0]??"";
     const admin=route.startsWith("/api/v1/admin/catalog/");
@@ -370,7 +374,7 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
       const packs=await catalogPacks(db,[product.id],schema);
       send(res,200,{product:{...withCatalogPacks(present(product,admin,true),packs),...(pack?{packBaseProductId:pack.baseProductId,imageKey:publicImage(packImage(pack))}:{})}});
     } else {
-      const saved=await saveProduct(db,productId,await json(req,65536));
+      const saved=await saveProduct(db,productId,await json(req,65536),verify);
       send(res,productId?200:201,{product:present(saved,true,true)});
     }
     if(method!=="GET"&&path!=="products/search"&&!searchIndex)onChange();

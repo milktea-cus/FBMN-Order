@@ -3,11 +3,18 @@ import json
 import os
 import re
 import subprocess
+from pathlib import Path
 
 KEYS = ("backend", "flutter", "web", "admin", "customer", "release_infra", "policy")
+# The checked-out NPP manifest selects the isolated Admin compile identity.
+# No CI credentials or deployment authority are inferred from this metadata.
+_instance = json.loads((Path(__file__).resolve().parents[2] / "config/instance.json").read_text())
+_admin_package = _instance["admin"]["applicationId"]
+if not isinstance(_admin_package, str) or not re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){2,}", _admin_package) or _admin_package.startswith("vn.tando.") or _admin_package in {"vn.fbmn.order", "vn.fbmn.control"}:
+    raise RuntimeError("Invalid Admin package in instance manifest")
 ANDROID = {
-    "admin": {"flavor": "admin", "target": "lib/main_admin.dart", "package": "vn.tando.sales"},
-    "customer": {"flavor": "customer", "target": "lib/main_customer.dart", "package": "vn.tando.order"},
+    "admin": {"flavor": "admin", "target": "lib/main_admin.dart", "package": _admin_package},
+    "customer": {"flavor": "customer", "target": "lib/main_customer.dart", "package": "vn.fbmn.order"},
 }
 WEB_ONLY = {
     "auth_transport_web.dart", "browser_session_factory.dart", "offline_bridge_web.dart",

@@ -66,8 +66,8 @@ class ProductionGateTests(unittest.TestCase):
     def test_main_ci_requires_all_six_exact_jobs(self):
         names = {
             "backend", "flutter", "release-infra", "customer-web",
-            "android (admin, lib/main_admin.dart, vn.tando.sales)",
-            "android (customer, lib/main_customer.dart, vn.tando.order)",
+            "android (admin, lib/main_admin.dart, vn.fbmn.sales)",
+            "android (customer, lib/main_customer.dart, vn.fbmn.order)",
         }
         self.assertEqual(gate.CHECKS, names)
         run = {"id": 1, "path": ".github/workflows/ci.yml", "head_sha": SHA,

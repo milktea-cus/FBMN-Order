@@ -5,7 +5,32 @@ import 'platform/catalog_upload_unsupported.dart'
 import 'auth_api.dart';
 
 class CatalogImages {
-  static const origin = 'https://tando-catalog-images.tando-release-vn.workers.dev';
+  // Per-instance Admin/PWA origin; shared Customer runtime routing follows
+  // the Connector/resolver contract. No inherited production fallback.
+  static final origin = parseOrigin(const String.fromEnvironment('FBMN_IMAGE_ORIGIN')) ?? '';
+
+  static String? parseOrigin(String value) {
+    if (!RegExp(r'^https://[a-z0-9.-]+$').hasMatch(value) ||
+        value.contains('tando') || value.contains('tan-do') ||
+        value.contains('ik5uf7pptx22qo81b0vzfr2e')) {
+      return null;
+    }
+    final uri = Uri.tryParse(value);
+    if (uri == null || uri.host.isEmpty || uri.userInfo.isNotEmpty ||
+        uri.hasQuery || uri.hasFragment || uri.path.isNotEmpty) {
+      return null;
+    }
+    final labels = uri.host.split('.');
+    final label = RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$');
+    if (labels.length < 2 || !labels.every(label.hasMatch) ||
+        !RegExp(r'^[a-z]').hasMatch(labels.last) ||
+        const {'local', 'localhost', 'internal'}.contains(labels.last)) {
+      return null;
+    }
+    return uri.origin == value ? value : null;
+  }
+
+  static bool canDisplay(Object? key) => origin.isNotEmpty && valid(key);
   static final _key = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpg|png)$');
   static const _channel = NativeChannel('vn.tando/catalog_image');
   static bool valid(Object? key) => key is String && _key.firstMatch(key)?.group(0) == key;
@@ -18,6 +43,7 @@ class CatalogImages {
 
   static Future<String?> _pickAndUpload(AuthApi api, String token, String method) async {
     if (!NativeChannel.available) throw const AuthFailure('forbidden', 403);
+    if (origin.isEmpty) throw const AuthFailure('not_configured', 503);
     if (!validSessionToken(token)) throw const AuthFailure('unauthorized', 401);
     final bytes = await _channel.invokeMethod<Object>(method);
     if (bytes == null) return null;
@@ -44,7 +70,7 @@ class CatalogImage extends StatelessWidget {
     Widget placeholder() => Container(width: size, height: size,
       alignment: Alignment.center, color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: Icon(Icons.inventory_2_outlined, size: size / 2));
-    if (!CatalogImages.valid(imageKey)) return placeholder();
+    if (!CatalogImages.canDisplay(imageKey)) return placeholder();
     return ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.network(
       '${CatalogImages.origin}/v1/images/$imageKey',
       width: size, height: size, fit: BoxFit.contain,

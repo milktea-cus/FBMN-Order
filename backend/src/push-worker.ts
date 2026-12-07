@@ -2,9 +2,7 @@ import { createPrivateKey, sign, randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import {webTokenPrefix,webPushLeaseMs,decodeWebToken} from "./web-push";
 
-const project="tando-9835a";
 const oauth="https://oauth2.googleapis.com/token";
-const endpoint="https://fcm.googleapis.com/v1/projects/"+project+"/messages:send";
 const scope="https://www.googleapis.com/auth/firebase.messaging";
 const b64=(value:unknown)=>Buffer.from(JSON.stringify(value)).toString("base64url");
 const day=24*60*60*1000;
@@ -16,14 +14,21 @@ export type PushLane="all"|"native"|"web";
 
 // The service credential stays in Prisma's encrypted input, never in CI or APK.
 // Fixed Google hosts/project/scope; only a short-lived OAuth token is cached.
-export function createFcmSender(raw:string|undefined,request:typeof fetch=fetch):PushSender|null {
+export function createFcmSender(raw:string|undefined,request:typeof fetch=fetch,
+                                expectedProject?:string):PushSender|null {
   if(!raw?.trim())return null;
+  if(!expectedProject || !/^[a-z][a-z0-9-]{1,62}$/.test(expectedProject) ||
+     expectedProject.includes("tando")) throw new Error("Verified Firebase project required");
+  const project=expectedProject;
+  const endpoint="https://fcm.googleapis.com/v1/projects/"+project+"/messages:send";
   let email:string,key:ReturnType<typeof createPrivateKey>;
   try {
     const account=JSON.parse(raw);
     if(account.type!=="service_account"||account.project_id!==project||
        typeof account.client_email!=="string"||
-       !/^[A-Za-z0-9_-]+@tando-9835a\.iam\.gserviceaccount\.com$/.test(account.client_email)||
+       !account.client_email.endsWith("@"+project+".iam.gserviceaccount.com") ||
+       !/^[A-Za-z0-9_-]+$/.test(account.client_email.split("@")[0]) ||
+       account.client_email.split("@").length!==2 ||
        typeof account.private_key!=="string")throw Error();
     email=account.client_email;
     key=createPrivateKey(account.private_key);

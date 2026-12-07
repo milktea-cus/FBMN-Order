@@ -87,8 +87,8 @@ internal object PushState {
     @Synchronized fun display(context: Context,data: Map<String,String>) {
         if (!sessionExists(context)) return
         val channel = when (context.packageName) {
-            "vn.tando.sales" -> "ADMIN"
-            "vn.tando.order" -> "CUSTOMER"
+            BuildConfig.FBMN_ADMIN_APPLICATION_ID -> "ADMIN"
+            "vn.fbmn.order" -> "CUSTOMER"
             else -> return
         }
         val id = data["notificationId"] ?: return

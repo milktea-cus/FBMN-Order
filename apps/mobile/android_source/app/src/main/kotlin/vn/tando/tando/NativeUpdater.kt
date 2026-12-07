@@ -134,7 +134,7 @@ internal class NativeUpdater(
         activity.packageManager.getPackageInfo(activity.packageName, flags())
 
     private fun connection(path: String): HttpURLConnection =
-        (URL(UpdateContract.ORIGIN + path).openConnection() as HttpURLConnection).apply {
+        (URL(UpdateContract.origin() + path).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             instanceFollowRedirects = false
             connectTimeout = 12000

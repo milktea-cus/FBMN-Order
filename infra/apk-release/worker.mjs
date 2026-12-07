@@ -236,4 +236,7 @@ export function handler(auth=authorize) {
     } catch { return error(500,'release_operation_failed'); }
   };
 }
-export default {fetch:handler()};
+// LOT 01: keep the deployed entrypoint fail-closed until actual provider
+// account, bucket, origins and scoped deployment authorization are verified.
+// The exported handler is retained for isolated local regression tests only.
+export default {fetch:async()=>error(503,'not_configured')};

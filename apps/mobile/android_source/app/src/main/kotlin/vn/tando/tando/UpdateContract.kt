@@ -1,15 +1,27 @@
 package vn.tando.tando
 
 internal object UpdateContract {
-    const val ORIGIN = "https://tando-apk-release.tando-release-vn.workers.dev"
+    // Build-time trusted Admin origin only; no origin supplied by Dart, a
+    // downloaded manifest or an inherited worker. Empty config never uses network.
+    fun origin(value: String = BuildConfig.FBMN_ADMIN_RELEASE_ORIGIN): String {
+        val uri = try { java.net.URI(value) } catch (_: Exception) { throw UpdateFailure("not_configured") }
+        val host = uri.host ?: throw UpdateFailure("not_configured")
+        if (uri.scheme != "https" || uri.rawAuthority != host || uri.rawUserInfo != null ||
+            uri.rawQuery != null || uri.rawFragment != null || !uri.rawPath.isNullOrEmpty() ||
+            !Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+").matches(host) ||
+            !host.substringAfterLast('.').first().isLetter() ||
+            host.contains("tando", ignoreCase = true) || host.contains("tan-do", ignoreCase = true)) {
+            throw UpdateFailure("not_configured")
+        }
+        return value
+    }
     const val MAX_APK = 100L * 1024 * 1024
     const val MAX_VERSION = 2100000000L
     private val hash = Regex("[a-f0-9]{64}")
     private val etag = Regex("\"[A-Za-z0-9_-]{1,128}\"")
 
     fun channel(packageName: String): String = when (packageName) {
-        "vn.tando.sales" -> "admin"
-        "vn.tando.order" -> "customer"
+        BuildConfig.FBMN_ADMIN_APPLICATION_ID -> "admin"
         else -> throw UpdateFailure("wrong_package")
     }
 

@@ -5,12 +5,25 @@ import org.junit.Test
 
 class UpdateContractTest {
     @Test fun channelIsolation() {
-        assertEquals("admin", UpdateContract.channel("vn.tando.sales"))
-        assertEquals("customer", UpdateContract.channel("vn.tando.order"))
-        try {
-            UpdateContract.channel("other")
-            fail("Unknown package accepted")
-        } catch (_: UpdateFailure) {}
+        assertEquals("admin", UpdateContract.channel(BuildConfig.FBMN_ADMIN_APPLICATION_ID))
+        for (pkg in listOf("vn.fbmn.order", "vn.tando.sales", "vn.tando.order", "other")) {
+            try {
+                UpdateContract.channel(pkg)
+                fail("Non-Admin package accepted")
+            } catch (_: UpdateFailure) {}
+        }
+    }
+
+    @Test fun originRequiresIndependentHttpsTarget() {
+        assertEquals("https://apk.example.com", UpdateContract.origin("https://apk.example.com"))
+        for (origin in listOf("", "http://apk.example.com", "https://apk.example.com/path",
+            "https://tando-apk-release.tando-release-vn.workers.dev", "https://user@apk.example.com",
+            "https://127.0.0.1", "https://apk.example.com?token=secret")) {
+            try {
+                UpdateContract.origin(origin)
+                fail("Unsafe release origin accepted")
+            } catch (_: UpdateFailure) {}
+        }
     }
 
     @Test fun resumeRequiresExactRepresentation() {
@@ -27,13 +40,13 @@ class UpdateContractTest {
     @Test fun manifestRequiresInstalledIdentityAndExactPath() {
         val sha = "a".repeat(64)
         val signer = "b".repeat(64)
-        fun valid(pkg: String = "vn.tando.sales", cert: String = signer,
+        fun valid(pkg: String = BuildConfig.FBMN_ADMIN_APPLICATION_ID, cert: String = signer,
                   url: String = "/v1/apps/admin/download/2.apk",
                   min: Long = 1, size: Long = 100): Boolean =
-            UpdateContract.validManifest("admin", "vn.tando.sales", "admin", "admin",
+            UpdateContract.validManifest("admin", BuildConfig.FBMN_ADMIN_APPLICATION_ID, "admin", "admin",
                 pkg, 2, min, size, sha, cert, signer, "admin/releases/2/tando-admin.apk", url)
         assertTrue(valid())
-        assertFalse(valid(pkg = "vn.tando.order"))
+        assertFalse(valid(pkg = "vn.fbmn.order"))
         assertFalse(valid(cert = sha))
         assertFalse(valid(url = "https://other.example/test.apk"))
         assertFalse(valid(url = "/v1/apps/customer/download/2.apk"))

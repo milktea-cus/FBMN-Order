@@ -37,7 +37,7 @@ def verify_bundle(path, name, code):
     subprocess.run(cmd + ["validate", "--bundle=" + str(path)], check=True)
     raw = subprocess.check_output(cmd + ["dump", "manifest", "--bundle=" + str(path), "--module=base"])
     root = ET.fromstring(raw)
-    require(root.get("package") == "vn.tando.order", "Play package mismatch")
+    require(root.get("package") == "vn.fbmn.order", "Play package mismatch")
     require(root.get(ANDROID+"versionCode") == str(code) and root.get(ANDROID+"versionName") == name,
             "Play version mismatch")
     sdk = root.find("uses-sdk")
@@ -54,7 +54,7 @@ def verify_bundle(path, name, code):
         require(any(n.startswith("base/lib/arm64-v8a/") for n in libraries), "ARM64 libraries missing")
         for library in libraries:
             verify_elf(bundle.read(library))
-    print("Play bundle verified: vn.tando.order; version " + name + "+" + str(code))
+    print("Play bundle verified: vn.fbmn.order; version " + name + "+" + str(code))
 
 def main():
     require(len(sys.argv) == 2, "Provide one bundle path")

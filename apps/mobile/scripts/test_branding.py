@@ -11,16 +11,16 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 
 class BrandingTest(unittest.TestCase):
     def test_channel_assets_match_native_icons(self):
-        expected = {
-            "customer": "3809d06ca90f0684c1bdf0e94f1c98cfbee30c5fe9f48932062b2d7b143f28dd",
-            "admin": "55ce455bd0d088c68d40f6a18095b4158bcb3ccfc1f311e97ff65a1aa2fb374f",
-        }
-        for channel, digest in expected.items():
+        expected = '4846149a3796c95c85462d5882764db143cd1331'
+        for channel in ('customer', 'admin'):
             with self.subTest(channel=channel):
                 asset = (MOBILE / f"assets/branding/{channel}.webp").read_bytes()
                 self.assertEqual(asset[:4], b"RIFF")
                 self.assertEqual(asset[8:12], b"WEBP")
-                self.assertEqual(hashlib.sha256(asset).hexdigest(), digest)
+                self.assertEqual(hashlib.sha1(b"blob " + str(len(asset)).encode() + b"\0" + asset).hexdigest(), expected)
+                self.assertEqual(asset[12:16], b"VP8X")
+                self.assertTrue(asset[20] & 0x10)
+                self.assertEqual(asset, (MOBILE / "assets/branding/fbmn-transparent-logo.webp").read_bytes())
                 resources = SOURCE / channel / "res"
                 self.assertEqual(asset, (resources / "drawable-nodpi/tando_brand.webp").read_bytes())
                 self.assertEqual(asset, (resources / "mipmap-nodpi/tando_launcher.webp").read_bytes())

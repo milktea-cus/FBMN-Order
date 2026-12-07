@@ -10,7 +10,9 @@ permissions:
   contents: read
 jobs:
   publish:
-    if: (github.event_name == 'workflow_run' && github.repository == 'doduytan750-arch/tando' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == github.sha && github.actor_id == '362975011') || (github.event_name == 'issue_comment' && github.repository == 'doduytan750-arch/tando' && github.event.issue.number == 1 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && github.event.comment.user.id == 362975011 && github.event.sender.id == 362975011 && github.event.comment.user.type == 'User' && (github.event.comment.body == format('/deploy web production {0}', github.sha) || github.event.comment.body == format('/deploy web production {0} paused', github.sha)) && github.ref == 'refs/heads/main' && github.run_attempt == '1')
+    if: ${{ false }}
+    # LOT 01: inherited production target is not authorized for FBMN.
+    # Previous predicate (historical reference only): (github.event_name == 'workflow_run' && github.repository == 'doduytan750-arch/tando' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == github.sha && github.actor_id == '362975011') || (github.event_name == 'issue_comment' && github.repository == 'doduytan750-arch/tando' && github.event.issue.number == 1 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && github.event.comment.user.id == 362975011 && github.event.sender.id == 362975011 && github.event.comment.user.type == 'User' && (github.event.comment.body == format('/deploy web production {0}', github.sha) || github.event.comment.body == format('/deploy web production {0} paused', github.sha)) && github.ref == 'refs/heads/main' && github.run_attempt == '1')
     concurrency:
       group: tando-api-production
       queue: max

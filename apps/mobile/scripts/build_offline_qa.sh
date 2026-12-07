@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
-  admin) package=vn.tando.sales.qa; label='Tân Đô Sales QA' ;;
-  customer) package=vn.tando.order.qa; label='Tân Đô Order QA' ;;
+  admin) package=vn.fbmn.sales.qa; label='FBMN Sales QA' ;;
+  customer) package=vn.fbmn.order.qa; label='FBMN Order QA' ;;
   *) echo 'Use admin or customer' >&2; exit 1 ;;
 esac
 flavor="$1"
@@ -12,6 +12,7 @@ out="$(pwd)/build/offline-qa"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 test -z "${TANDO_SIGNING_STORE:-}" && test -z "${TANDO_SIGNING_PASSWORD:-}"
+unset FBMN_ADMIN_RELEASE_ORIGIN FBMN_ADMIN_APPLICATION_ID
 mkdir -p "$out" "$tmp/mobile/scripts"
 cp -R lib qa assets android_source pubspec.yaml pubspec.lock "$tmp/mobile/"
 cp scripts/bootstrap_android.sh "$tmp/mobile/scripts/"
@@ -23,10 +24,10 @@ import xml.etree.ElementTree as ET
 gradle = Path("android/app/build.gradle.kts")
 source = gradle.read_text()
 pairs = {
-    'applicationId = "vn.tando.sales"': 'applicationId = "vn.tando.sales.qa"',
-    'applicationId = "vn.tando.order"': 'applicationId = "vn.tando.order.qa"',
-    '"Tân Đô Sales"': '"Tân Đô Sales QA"',
-    '"Tân Đô Order"': '"Tân Đô Order QA"',
+    'applicationId = adminApplicationId': 'applicationId = "vn.fbmn.sales.qa"',
+    'applicationId = "vn.fbmn.order"': 'applicationId = "vn.fbmn.order.qa"',
+    '"FBMN Sales"': '"FBMN Sales QA"',
+    '"FBMN Order"': '"FBMN Order QA"',
 }
 for old, new in pairs.items():
     assert source.count(old) == 1, old

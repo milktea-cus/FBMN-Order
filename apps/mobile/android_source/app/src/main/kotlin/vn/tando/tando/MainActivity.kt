@@ -19,12 +19,12 @@ class MainActivity : FlutterActivity() {
         authSession = AuthSession(this, MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger, "vn.tando/auth_session"
         )).also { it.bind() }
-        if (packageName == "vn.tando.sales") {
+        if (packageName == BuildConfig.FBMN_ADMIN_APPLICATION_ID) {
             catalogImage = CatalogImagePicker(this, MethodChannel(
                 flutterEngine.dartExecutor.binaryMessenger, "vn.tando/catalog_image"
             )).also { it.bind() }
         }
-        if (packageName == "vn.tando.order") {
+        if (packageName == "vn.fbmn.order") {
             deliveryLocation = DeliveryLocation(this, MethodChannel(
                 flutterEngine.dartExecutor.binaryMessenger, "vn.tando/delivery_location"
             )).also { it.bind() }

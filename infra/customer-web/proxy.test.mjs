@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {handleRequest,WEB_ORIGIN} from "./proxy.mjs";
-const env = {TANDO_API_ORIGIN:"https://api.example.invalid",TANDO_AUTH_ORIGIN:"https://auth.example.invalid"};
+import {handleRequest} from "./proxy.mjs";
+const WEB_ORIGIN = "https://app.example.invalid";
+const env = {FBMN_WEB_ORIGIN:WEB_ORIGIN,TANDO_API_ORIGIN:"https://api.example.invalid",TANDO_AUTH_ORIGIN:"https://auth.example.invalid"};
 const cookie = "__Host-tando-session";
 const flags = "; Path=/; Secure; HttpOnly; SameSite=Strict";
 const customer = {id:"customer1",role:"CUSTOMER",email:"a@example.invalid"};
@@ -229,4 +230,12 @@ test("manual redirect mode works without a Pages opt-in flag and never consumes 
   ]);
   assert.ok(seen.every(call=>call.redirect==="manual"));
   assert.equal(seen[2].cookie,cookie+"=original.signed");
+});
+
+test("unconfigured or inherited Pages and API origins never dispatch",async()=>{
+  let calls=0;const upstream=()=>{calls++;throw Error("must not dispatch")};
+  for(const config of [{...env,FBMN_WEB_ORIGIN:undefined},{...env,FBMN_WEB_ORIGIN:"https://tando-web-4kk.pages.dev"},{...env,TANDO_API_ORIGIN:"https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build"}]){
+    assert.equal((await handleRequest(request("/api/v1/auth/login",{method:"POST"}),config,upstream)).status,503);
+  }
+  assert.equal(calls,0);
 });

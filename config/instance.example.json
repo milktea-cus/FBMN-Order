@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "instanceId": null,
+  "displayName": null,
+  "productionEnabled": false,
+  "repository": {
+    "fullName": null,
+    "id": null,
+    "ownerId": null,
+    "issue": null
+  },
+  "backend": {
+    "prismaProjectId": null,
+    "prismaServiceId": null,
+    "apiOrigin": null,
+    "tursoUrl": null,
+    "neonAuthUrl": null
+  },
+  "cloudflare": {
+    "accountId": null,
+    "pagesProject": null,
+    "pagesOrigin": null,
+    "imageWorker": null,
+    "imageOrigin": null,
+    "imageBucket": null,
+    "releaseWorker": null,
+    "releaseOrigin": null,
+    "releaseBucket": null
+  },
+  "admin": {
+    "applicationId": null,
+    "signerSha256": null,
+    "firebaseProjectId": null,
+    "firebaseAppId": null
+  },
+  "connector": {
+    "protocolVersion": 1,
+    "enabled": false,
+    "origin": null
+  }
+}

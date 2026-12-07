@@ -164,6 +164,7 @@ jobs:
         env:
           FLAVOR: ${{ matrix.flavor }}
           TARGET: ${{ matrix.target }}
+          FBMN_ADMIN_APPLICATION_ID: ${{ matrix.flavor == 'admin' && matrix.package || '' }}
         run: |
           set -euo pipefail
           log="$(mktemp)"
@@ -181,6 +182,7 @@ jobs:
         working-directory: apps/mobile/android
         env:
           FLAVOR: ${{ matrix.flavor }}
+          FBMN_ADMIN_APPLICATION_ID: ${{ matrix.flavor == 'admin' && matrix.package || '' }}
         run: bash gradlew ":app:test${FLAVOR^}DebugUnitTest"
       - name: Verify flavor package identity and secure storage minimum SDK
         env:

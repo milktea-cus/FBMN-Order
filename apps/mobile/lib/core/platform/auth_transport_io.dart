@@ -5,7 +5,7 @@ import '../auth_contract.dart';
 
 /// Android HTTP client. No redirects, no credential logging, no fallback host.
 class TandoAuthApi implements AuthApi {
-  TandoAuthApi({String origin = const String.fromEnvironment('TANDO_API_ORIGIN'),
+  TandoAuthApi({String origin = const String.fromEnvironment('FBMN_API_ORIGIN'),
     HttpClient Function()? clientFactory})
       : _origin = parseOrigin(origin), _clientFactory = clientFactory ?? HttpClient.new;
   final Uri? _origin;
@@ -21,7 +21,10 @@ class TandoAuthApi implements AuthApi {
 
   static Uri? parseOrigin(String value) {
     final syntax = RegExp(r'^https://[A-Za-z0-9.-]+(?::443)?/?$');
-    if (syntax.firstMatch(value)?.group(0) != value) return null;
+    if (syntax.firstMatch(value)?.group(0) != value ||
+        RegExp(r'tando|tan-do|ik5uf7pptx22qo81b0vzfr2e', caseSensitive: false).hasMatch(value)) {
+      return null;
+    }
     final uri = Uri.tryParse(value);
     if (uri == null || uri.scheme != 'https' || uri.host.isEmpty ||
         uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment ||

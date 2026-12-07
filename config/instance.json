@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "instanceId": "fbmn-order",
+  "displayName": "FBMN Order",
+  "productionEnabled": false,
+  "repository": {
+    "fullName": "milktea-cus/FBMN-Order",
+    "id": 1487165614,
+    "ownerId": 301684921,
+    "issue": 2
+  },
+  "backend": {
+    "prismaProjectId": "www1zvqhcflbnjgrtfvr7yrz",
+    "prismaServiceId": null,
+    "apiOrigin": null,
+    "tursoUrl": "libsql://fbmn-order-milktea.aws-ap-southeast-1.turso.io",
+    "neonAuthUrl": null
+  },
+  "cloudflare": {
+    "accountId": "e29ec156139b3750d875a9c45ed477ec",
+    "pagesProject": null,
+    "pagesOrigin": null,
+    "imageWorker": null,
+    "imageOrigin": null,
+    "imageBucket": null,
+    "releaseWorker": null,
+    "releaseOrigin": null,
+    "releaseBucket": null
+  },
+  "admin": {
+    "applicationId": "vn.fbmn.sales",
+    "signerSha256": null,
+    "firebaseProjectId": null,
+    "firebaseAppId": null
+  },
+  "connector": {
+    "protocolVersion": 1,
+    "enabled": false,
+    "origin": null
+  }
+}

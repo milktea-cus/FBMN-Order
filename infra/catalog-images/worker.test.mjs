@@ -18,12 +18,12 @@ function setup(role='ADMIN',status=200,renewed){
  const calls=[];
  const app=handler(async(url,init)=>{
    calls.push({url,init});
-   assert.equal(url,'https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build/api/v1/admin/session');
+   assert.equal(url,'https://api.example.invalid/api/v1/admin/session');
    assert.equal(init.redirect,'manual');
    assert.equal(init.headers.Authorization,'Bearer admin.signed');
    return Response.json({user:{role}},{status,headers:renewed===undefined?{}:{'x-tando-session':renewed}});
  });
- const call=(path,method='GET',body,headers={})=>app(new Request('https://images.invalid'+path,{method,headers,body}),{IMAGES:bucket});
+ const call=(path,method='GET',body,headers={})=>app(new Request('https://images.invalid'+path,{method,headers,body}),{IMAGES:bucket,FBMN_API_ORIGIN:'https://api.example.invalid',FBMN_WEB_ORIGIN:'https://app.example.invalid'});
  const upload=(bytes=jpeg,overrides={})=>call('/v1/images','POST',bytes,{
    authorization:'Bearer admin.signed','content-type':'image/jpeg','content-length':String(bytes.length),...overrides,
  });
@@ -82,7 +82,7 @@ test('production PWA can decode public JPEGs without granting browser uploads',a
  const saved=await upload();
  const {imageKey}=await saved.json();
  const path='/v1/images/'+imageKey;
- const origin='https://tando-web-4kk.pages.dev';
+ const origin='https://app.example.invalid';
  for(const method of ['GET','HEAD']){
    const res=await call(path,method,undefined,{origin});
    assert.equal(res.status,200);
@@ -112,16 +112,16 @@ test('popup PNG upload preserves bytes and MIME on public GET and HEAD',async()=
  assert.equal((await upload(png.slice(0,-1),headers)).status,400);
  const huge=png.slice();new DataView(huge.buffer).setUint32(16,2049);
  assert.equal((await upload(huge,headers)).status,400);
- assert.equal((await upload(png,{...headers,origin:'https://tando-web-4kk.pages.dev'})).status,403);
+ assert.equal((await upload(png,{...headers,origin:'https://app.example.invalid'})).status,403);
  assert.equal(objects.size,0);
  const saved=await upload(png,headers);assert.equal(saved.status,201);
  const {imageKey}=await saved.json();assert.match(imageKey,/^[0-9a-f-]{36}\.png$/);
  const path='/v1/images/'+imageKey;
  for(const method of ['GET','HEAD']){
-   const res=await call(path,method,undefined,{origin:'https://tando-web-4kk.pages.dev'});
+   const res=await call(path,method,undefined,{origin:'https://app.example.invalid'});
    assert.equal(res.status,200);
    assert.equal(res.headers.get('content-type'),'image/png');
-   assert.equal(res.headers.get('access-control-allow-origin'),'https://tando-web-4kk.pages.dev');
+   assert.equal(res.headers.get('access-control-allow-origin'),'https://app.example.invalid');
    assert.equal(res.headers.get('x-content-type-options'),'nosniff');
    if(method==='GET')assert.deepEqual(new Uint8Array(await res.arrayBuffer()),png);
  }
@@ -129,4 +129,19 @@ test('popup PNG upload preserves bytes and MIME on public GET and HEAD',async()=
  objects.get('catalog/'+imageKey).httpMetadata.contentType='image/jpeg';
  assert.equal((await call(path)).status,404);
  assert.equal((await call(path,'HEAD')).status,404);
+});
+
+test('missing or inherited target refuses requests without transport or bucket access',async()=>{
+ let calls=0;const app=handler(()=>{calls++;throw Error('must not dispatch')});
+ const request=new Request('https://images.invalid/v1/images',{method:'POST',headers:{authorization:'Bearer admin.signed'}});
+ const bucket=new Proxy({},{get(){calls++;throw Error('must not access bucket')}});
+ for(const env of [{IMAGES:bucket},{IMAGES:bucket,FBMN_API_ORIGIN:'https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build',FBMN_WEB_ORIGIN:'https://app.example.invalid'},{IMAGES:bucket,FBMN_API_ORIGIN:'https://api.example.invalid',FBMN_WEB_ORIGIN:'https://tando-web-4kk.pages.dev'}])assert.equal((await app(request,env)).status,503);
+ assert.equal(calls,0);
+});
+
+test('public entrypoint remains locked until independent production bindings are verified',async()=>{
+  const {default:worker}=await import('./worker.mjs');
+  const env=new Proxy({},{get(){throw Error('must not access provider bindings')}});
+  const result=await worker.fetch(new Request('https://worker.example.invalid/health'),env);
+  assert.equal(result.status,503);
 });

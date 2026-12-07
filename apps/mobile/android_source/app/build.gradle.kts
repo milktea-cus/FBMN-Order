@@ -6,6 +6,18 @@ plugins {
 
 android {
     namespace = "vn.tando.tando"
+    // Debug/local default only. The future protected release runner must supply
+    // the Admin ID from its verified instance manifest; Play Customer is fixed.
+    val adminApplicationId = System.getenv("FBMN_ADMIN_APPLICATION_ID")?.takeIf { it.isNotBlank() } ?: "vn.fbmn.sales"
+    require(Regex("[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){2,}").matches(adminApplicationId)
+        && !adminApplicationId.startsWith("vn.tando.")
+        && adminApplicationId !in setOf("vn.fbmn.order", "vn.fbmn.control")) { "Invalid FBMN Admin identity" }
+    val adminReleaseOrigin = System.getenv("FBMN_ADMIN_RELEASE_ORIGIN") ?: ""
+    require(adminReleaseOrigin.isEmpty() ||
+        (Regex("https://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?").matches(adminReleaseOrigin)
+        && !adminReleaseOrigin.contains("tando", ignoreCase = true)
+        && !adminReleaseOrigin.contains("tan-do", ignoreCase = true))) { "Invalid FBMN release origin" }
+    buildFeatures { buildConfig = true }
     val playBuild = file("tando-play-build").isFile
     compileSdk = if (playBuild) maxOf(36, flutter.compileSdkVersion) else flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
@@ -19,7 +31,9 @@ android {
     }
 
     defaultConfig {
-        applicationId = "vn.tando.tando"
+        applicationId = "vn.fbmn.base"
+        buildConfigField("String", "FBMN_ADMIN_APPLICATION_ID", "\"$adminApplicationId\"")
+        buildConfigField("String", "FBMN_ADMIN_RELEASE_ORIGIN", "\"$adminReleaseOrigin\"")
         // Android Keystore AES-GCM session storage requires API 23.
         minSdk = maxOf(flutter.minSdkVersion, 23)
         targetSdk = if (playBuild) maxOf(36, flutter.targetSdkVersion) else flutter.targetSdkVersion
@@ -30,13 +44,13 @@ android {
     productFlavors {
         create("admin") {
             dimension = "channel"
-            applicationId = "vn.tando.sales"
-            resValue("string", "app_name", "Tân Đô Sales")
+            applicationId = adminApplicationId
+            resValue("string", "app_name", "FBMN Sales")
         }
         create("customer") {
             dimension = "channel"
-            applicationId = "vn.tando.order"
-            resValue("string", "app_name", "Tân Đô Order")
+            applicationId = "vn.fbmn.order"
+            resValue("string", "app_name", "FBMN Order")
         }
     }
     // Only the OIDC release runner provides the selected channel's durable key.

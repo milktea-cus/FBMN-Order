@@ -144,8 +144,4 @@ def main(mode):
     print("Production main-only policy and authorized release verified")
 
 if __name__ == "__main__":
-    try:
-        main(sys.argv[1])
-    except Exception as exc:
-        print("Production blocked:", str(exc) if type(exc) is RuntimeError else type(exc).__name__)
-        raise SystemExit(1)
+    raise SystemExit("FBMN legacy production CLI locked; provider target not authorized")

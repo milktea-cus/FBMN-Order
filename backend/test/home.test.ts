@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { test } from "node:test";
 import { createDb } from "../src/db";
-import { readConfig } from "../src/config";
+import { readConfig, readImageOrigin } from "../src/config";
 import { createApi } from "../src/server";
 import { createAuthRoutes } from "../src/auth-routes";
 import { catalogRoutes, verifyImages } from "../src/catalog-routes";
@@ -38,7 +38,8 @@ test("home parser rejects malformed schedules, unsafe images, unknown actions an
 test("image verification uses a fresh deadline for each bounded batch of 100 images",async t=>{
   const signals:AbortSignal[]=[];
   const images=Array.from({length:100},(_,i)=>"12345678-1234-4123-8123-"+i.toString(16).padStart(12,"0")+".jpg");
-  t.mock.method(globalThis,"fetch",async (_input:unknown,init?:RequestInit)=>{
+  t.mock.method(globalThis,"fetch",async (input:unknown,init?:RequestInit)=>{
+    assert.ok(String(input).startsWith("https://images-a.example.invalid/v1/images/"));
     const signal=init?.signal;
     assert.ok(signal);
     assert.equal(init?.method,"HEAD");
@@ -46,7 +47,7 @@ test("image verification uses a fresh deadline for each bounded batch of 100 ima
     signals.push(signal);
     return new Response(null,{status:200,headers:{"content-type":"image/jpeg"}});
   });
-  await verifyImages(images);
+  await verifyImages(images,"https://images-a.example.invalid");
   assert.equal(signals.length,100);
   assert.equal(new Set(signals).size,13);
   for(let i=0;i<signals.length;i+=8)assert.ok(signals.slice(i,i+8).every(signal=>signal===signals[i]));
@@ -227,8 +228,21 @@ test("transparent popup references accept PNG only for popups and verify the mat
     const type=String(input).endsWith(".png")&&!wrong?"image/png":"image/jpeg";
     return new Response(null,{status:200,headers:{"content-type":type}});
   });
-  await verifyImages([image,png]);
+  await verifyImages([image,png],"https://images-b.example.invalid");
   wrong=true;
-  await assert.rejects(verifyImages([png]),ApiError);
+  await assert.rejects(verifyImages([png],"https://images-b.example.invalid"),ApiError);
   await assert.rejects(verifyImages(["../private.png"]),ApiError);
+});
+
+test("image verification rejects missing, legacy and mismatched origin before network access",async t=>{
+  const a="https://images-a.example.invalid", b="https://images-b.example.invalid";
+  assert.equal(readImageOrigin({NODE_ENV:"production",FBMN_IMAGE_ORIGIN:a,FBMN_EXPECTED_IMAGE_ORIGIN:a}),a);
+  assert.throws(()=>readImageOrigin({NODE_ENV:"production",FBMN_IMAGE_ORIGIN:a,FBMN_EXPECTED_IMAGE_ORIGIN:b}));
+  let calls=0;
+  t.mock.method(globalThis,"fetch",async()=>{calls++;throw Error("must not fetch");});
+  await verifyImages([null,undefined]);
+  for(const origin of [undefined,"https://tando-catalog-images.tando-release-vn.workers.dev","https://user@images.example.invalid","https://127.0.0.1","https://images.example.invalid/path","HTTPS://images.example.invalid"]){
+    await assert.rejects(verifyImages([image],origin),(e:unknown)=>e instanceof ApiError&&e.status===503);
+  }
+  assert.equal(calls,0);
 });

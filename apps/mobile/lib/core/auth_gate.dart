@@ -53,7 +53,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   late final VoidCallback _stopViewportWatch;
 
   String get _role => widget.admin ? 'ADMIN' : 'CUSTOMER';
-  String get _title => widget.admin ? 'Tân Đô Sales' : 'Tân Đô Order';
+  String get _title => widget.admin ? 'FBMN Sales' : 'FBMN Order';
   String get _sessionPath => widget.admin ? '/api/v1/admin/session' : '/api/v1/me';
 
   @override

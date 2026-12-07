@@ -1077,10 +1077,6 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch(error => {
-    // Never print upstream messages, request headers, credentials, or row values.
-    console.error(error instanceof Refusal ? error.message :
-      "Turso operation failed (" + safeDiagnostic(error) + "). Inspect database state before any retry.");
-    process.exitCode = 1;
-  });
+  console.error("FBMN legacy production CLI locked; provider target not authorized");
+  process.exitCode = 1;
 }

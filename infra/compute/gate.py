@@ -12,8 +12,8 @@ REPO_ID = 1477542537
 OWNER_ID = "362975011"
 CHECKS = {
     "backend", "flutter", "release-infra", "customer-web",
-    "android (admin, lib/main_admin.dart, vn.tando.sales)",
-    "android (customer, lib/main_customer.dart, vn.tando.order)",
+    "android (admin, lib/main_admin.dart, vn.fbmn.sales)",
+    "android (customer, lib/main_customer.dart, vn.fbmn.order)",
 }
 
 def require(ok, message):
@@ -291,11 +291,4 @@ def verify_release(sha, actor, actor_id, get=api):
             "main advanced; send a new command")
 
 if __name__ == "__main__":
-    try:
-        with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
-            event = json.load(f)
-        verify_release(*event_authorization(os.environ, event))
-        print("Production command, actor, merged PR and exact main CI verified")
-    except Exception as exc:
-        print("Production blocked:", str(exc) if type(exc) is RuntimeError else type(exc).__name__)
-        sys.exit(1)
+    raise SystemExit("FBMN legacy production CLI locked; provider target not authorized")

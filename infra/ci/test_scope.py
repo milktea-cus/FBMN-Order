@@ -1,4 +1,6 @@
 import unittest
+import json
+from pathlib import Path
 from scope import (classify, outputs, KEYS, carry_pending_web, last_proven_web_revision,
                    carry_pending_ci, last_green_main_revision)
 
@@ -17,7 +19,10 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(classify(["apps/mobile/lib/main_customer.dart"]), {"flutter", "customer", "web"})
         self.assertEqual(classify(["apps/mobile/android_play_source/app/src/main/AndroidManifest.xml"]), {"customer"})
         self.assertEqual(classify(["apps/mobile/android_source/app/src/admin/res/x.png"]), {"admin"})
-        self.assertEqual(outputs({"admin"})["matrix"], '{"include":[{"flavor":"admin","target":"lib/main_admin.dart","package":"vn.tando.sales"}]}')
+        package = json.loads((Path(__file__).resolve().parents[2] / "config/instance.json").read_text())["admin"]["applicationId"]
+        self.assertEqual(outputs({"admin"})["matrix"], json.dumps(
+            {"include": [{"flavor": "admin", "target": "lib/main_admin.dart", "package": package}]},
+            separators=(",", ":")))
         self.assertEqual(outputs({"web"})["android"], "false")
 
     def test_shared_android_bootstrap(self):
