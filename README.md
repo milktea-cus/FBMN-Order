@@ -33,8 +33,24 @@ npm start
 cd apps/mobile
 bash scripts/bootstrap_android.sh
 flutter pub get --enforce-lockfile
-flutter run --flavor customer -t lib/main_customer.dart
-# admin: flutter run --flavor admin -t lib/main_admin.dart
+# Offline fixture, no production service or network permissions:
+bash scripts/build_offline_qa.sh customer
+# Admin fixture: bash scripts/build_offline_qa.sh admin
 ```
+
+For connected local integration QA only, use your own test DNS names resolving to a local test host, with trusted HTTPS certificates on port 443 (e.g. local reverse proxies to the disposable API and a local image fixture). Do not disable TLS validation, point at Tân Đô, or create a cloud preview. Set the same independently controlled image origin in the backend process and the Flutter build:
+
+```sh
+# Replace example names with your own reachable local test hostnames.
+export FBMN_API_ORIGIN=https://api-qa.example.invalid
+export FBMN_IMAGE_ORIGIN=https://images-qa.example.invalid
+# Restart disposable backend with FBMN_IMAGE_ORIGIN and independent test auth.
+flutter run --flavor customer -t lib/main_customer.dart \
+  --dart-define=FBMN_API_ORIGIN="$FBMN_API_ORIGIN" \
+  --dart-define=FBMN_IMAGE_ORIGIN="$FBMN_IMAGE_ORIGIN"
+# Use --flavor admin -t lib/main_admin.dart for Admin.
+```
+
+Without test TLS/auth/image fixtures, use the offline QA APK or unit/widget/browser fixture tests; empty origins intentionally cannot access a server. These commands are not provisioning instructions or authorization to deploy.
 
 PR → exact-head CI → inspect CodeRabbit/Codex advisory reviews and fix material issues → merge → exact-main CI → production only when prerequisites are verified → update Issue #2. Never publish a debug APK.

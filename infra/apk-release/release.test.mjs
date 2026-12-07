@@ -412,3 +412,10 @@ test('owner Admin command publishes successive versions with the existing signer
   assert.equal((await stage(3)).status,403);
   assert.deepEqual(await readiness(),{admin:false,customer:false});
 });
+
+test('public entrypoint remains locked until independent production bindings are verified',async()=>{
+  const {default:worker}=await import('./worker.mjs');
+  const env=new Proxy({},{get(){throw Error('must not access provider bindings')}});
+  const result=await worker.fetch(new Request('https://worker.example.invalid/health'),env);
+  assert.equal(result.status,503);
+});

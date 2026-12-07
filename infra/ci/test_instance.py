@@ -145,6 +145,14 @@ class InstanceTests(unittest.TestCase):
                                     ("apk-release.yml", "gate"), ("customer-web-production.yml", "publish")):
             content = (ROOT / ".github/workflows" / filename).read_text()
             self.assertIn("\n  " + first_job + ":\n    if: ${{ false }}\n", content)
+        for component in ("catalog-images", "apk-release"):
+            contract = load_json(ROOT / "infra" / component / "deploy-contract.json")
+            self.assertFalse(contract["productionEnabled"])
+            self.assertIsNone(contract["accountId"])
+            self.assertIsNone(contract["worker"])
+            for binding in contract["bindings"]:
+                if binding["type"] == "r2_bucket":
+                    self.assertIsNone(binding["bucket_name"])
         runtime = (ROOT / "infra/compute/runtime.mjs").read_text()
         self.assertNotIn("createClient(", runtime)
         self.assertIn("production startup locked", runtime)

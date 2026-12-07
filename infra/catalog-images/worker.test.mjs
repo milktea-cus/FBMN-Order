@@ -138,3 +138,10 @@ test('missing or inherited target refuses requests without transport or bucket a
  for(const env of [{IMAGES:bucket},{IMAGES:bucket,FBMN_API_ORIGIN:'https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build',FBMN_WEB_ORIGIN:'https://app.example.invalid'},{IMAGES:bucket,FBMN_API_ORIGIN:'https://api.example.invalid',FBMN_WEB_ORIGIN:'https://tando-web-4kk.pages.dev'}])assert.equal((await app(request,env)).status,503);
  assert.equal(calls,0);
 });
+
+test('public entrypoint remains locked until independent production bindings are verified',async()=>{
+  const {default:worker}=await import('./worker.mjs');
+  const env=new Proxy({},{get(){throw Error('must not access provider bindings')}});
+  const result=await worker.fetch(new Request('https://worker.example.invalid/health'),env);
+  assert.equal(result.status,503);
+});
