@@ -497,6 +497,8 @@ void main() {
       expect(TandoAuthApi.parseOrigin(value), isNull);
     }
     expect(TandoAuthApi.parseOrigin('https://api.example.invalid/')?.origin, 'https://api.example.invalid');
+    expect(TandoAuthApi.parseOrigin('https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build'), isNull);
+    expect(TandoAuthApi.parseOrigin('https://tando.example.com'), isNull);
   });
 
   testWidgets('customer login unlocks only customer navigation and profile', (tester) async {

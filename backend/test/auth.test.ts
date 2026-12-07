@@ -11,6 +11,10 @@ const config = {baseUrl: "https://ep-example.neonauth.c-2.us-east-2.aws.neon.tec
 test("Neon configuration is HTTPS, explicit and fail closed", () => {
   assert.equal(readNeonConfig({}), undefined);
   assert.deepEqual(readNeonConfig({NEON_AUTH_BASE_URL: config.baseUrl, TANDO_AUTH_ORIGIN: config.origin}), config);
+  const prod = {NODE_ENV:"production", NEON_AUTH_BASE_URL:config.baseUrl, TANDO_AUTH_ORIGIN:config.origin,
+    FBMN_EXPECTED_NEON_AUTH_URL:config.baseUrl, FBMN_EXPECTED_AUTH_ORIGIN:config.origin};
+  assert.deepEqual(readNeonConfig(prod), config);
+  assert.throws(() => readNeonConfig({...prod,FBMN_EXPECTED_AUTH_ORIGIN:"https://other.example.com"}));
   assert.throws(() => readNeonConfig({NEON_AUTH_BASE_URL: config.baseUrl}));
   assert.throws(() => readNeonConfig({NEON_AUTH_BASE_URL: "https://evil.invalid/neondb/auth", TANDO_AUTH_ORIGIN: config.origin}));
 });

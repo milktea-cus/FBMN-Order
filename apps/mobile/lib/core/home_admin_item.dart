@@ -31,7 +31,7 @@ class HomeArtwork extends StatelessWidget {
     Widget placeholder() => ColoredBox(color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: const Center(child: Icon(Icons.image_not_supported_outlined, size: 40)));
     return AspectRatio(aspectRatio: 16 / 9, child: ClipRRect(borderRadius: BorderRadius.circular(10),
-      child: CatalogImages.valid(imageKey)
+      child: CatalogImages.canDisplay(imageKey)
         ? Image.network('${CatalogImages.origin}/v1/images/$imageKey', fit: BoxFit.contain,
             errorBuilder: (_, _, _) => placeholder())
         : placeholder()));

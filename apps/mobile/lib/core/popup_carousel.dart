@@ -84,7 +84,7 @@ class _CustomerPopupCarouselState extends State<CustomerPopupCarousel> {
           if (description.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8),
             child: Text(description, textAlign: TextAlign.center)),
         ])));
-    final artwork = CatalogImages.valid(key) ? Semantics(label: [title, description]
+    final artwork = CatalogImages.canDisplay(key) ? Semantics(label: [title, description]
         .where((value) => value.isNotEmpty).join('. '), button: clickable,
         child: GestureDetector(onTap: clickable ? follow : null, child: ClipRRect(
           borderRadius: BorderRadius.circular(12),
