@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#18764c">
+  <meta name="description" content="Tân Đô Order">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Tân Đô Order">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="tando-asset-base" content="./">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="stylesheet" href="tando_pwa.css">
+  <title>Tân Đô Order</title>
+</head>
+<body>
+  <div id="tando-frame">
+    <details id="tando-install" hidden>
+      <summary>Cài Tân Đô Order</summary>
+      <p>Trên iPhone, mở trang bằng Safari, chạm Chia sẻ → Thêm vào MH chính → Thêm. Mở ứng dụng từ màn hình chính.</p>
+      <p>Trên Chrome, chọn Cài đặt ứng dụng trong menu nếu thiết bị hỗ trợ.</p>
+      <p>Cần kết nối mạng để đăng nhập, xác minh phiên và đặt hàng.</p>
+    </details>
+    <div id="tando-update" role="status" hidden>
+      Bản mới đã sẵn sàng. Lưu công việc đang làm, đóng tất cả cửa sổ Tân Đô Order rồi mở lại để cập nhật.
+    </div>
+    <main id="tando-app">
+      <div id="tando-flutter"></div>
+      <div id="tando-splash" role="status">
+        <img src="icons/icon-192.png" alt="" width="96" height="96">
+        <strong>Tân Đô Order</strong>
+        <span>Đang mở ứng dụng…</span>
+        <p id="tando-load-error" hidden>Không mở được ứng dụng. Hãy kiểm tra kết nối mạng, đóng và mở lại.</p>
+      </div>
+    </main>
+  </div>
+  <noscript>Bật JavaScript để sử dụng Tân Đô Order.</noscript>
+  <script src="tando_offline.js"></script>
+  <script src="tando_capabilities.js"></script>
+  <script src="tando_auth.js"></script>
+  <script src="tando_pwa.js"></script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+# secrets and signing
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+key.properties
+*.pem
+*.p12
+
+# Node / DB
+node_modules/
+dist/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+coverage/
+
+# Flutter and generated Android scaffold
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+apps/mobile/android/
+apps/mobile/.metadata
+*.iml
+.idea/
+.DS_Store
+
+# Compute deployment state and generated output
+.prisma-composer/
+.prisma/
+.alchemy/

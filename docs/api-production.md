@@ -1,0 +1,15 @@
+# LOT 03C — issue-command production API deploy
+
+The repository had no main deploy workflow after the rejected Prisma setup PR #4. This adds a manual command only: comment exactly `/deploy production` (or `/deploy production <40-character main SHA>`) on open [Issue #1](https://github.com/doduytan750-arch/tando/issues/1). No push, pull request, preview or rerun deployment. The event must be new, authored by a human with current write/admin permission, use the default main ref and match exact main SHA. All five CI jobs and the merged PR's exact-head Codex receipt are checked before the OIDC job and again after build. OIDC uses the existing Prisma GitHub connection, no stored deployment token. The pinned official action derives production from the verified main/default ref; a skipped credential exchange fails the job.
+
+Compute's deployment-only package is isolated in infra/compute: Prisma 8 CLI/Composer versions and dependency resolutions originate from the old setup PR's lock; application Prisma 6 and its original backend lock remain unchanged. The Composer graph contains only the API service and external configuration, no database, migration, seed, or PostgreSQL provision. The Node API can still run normally via npm start. Runtime is Bun on Compute; CI checks its import/build and a disposable SQLite smoke; real Compute/Turso compatibility must be verified at deployment.
+
+Before sending the command, verify the existing Prisma project tando production branch (not the setup preview) and set only production-scoped variables in Prisma Console:
+- TURSO_DATABASE_URL: the owner's existing libsql database URL
+- TURSO_AUTH_TOKEN: the existing scoped Turso token (secret; never post in issue/chat)
+- NEON_AUTH_BASE_URL: the configured Neon production Auth endpoint
+- TANDO_AUTH_ORIGIN: the exact approved HTTPS browser origin (must be in Neon's trusted origins).
+
+The provider is already enabled on production; email OTP and verified email are required, auto sign-in after verification disabled, reset revokes sessions, localhost disabled. Self-signup stays disabled until production SMTP and ingress protection are verified. No production database migration is invoked. If readiness fails due to missing schema, stop and follow the approved Turso migration/backup procedure; do not apply a migration from this workflow. A failed smoke does not imply the prior version has been restored; inspect Compute and recover the same target explicitly if necessary.
+
+Deploy requires the explicit comment after this PR is merged and exact main CI passes. A successful run must show actual action outcome succeeded and public health/readiness plus unauthenticated customer/admin 401. Verify the service is attached to the intended Prisma production branch, then set APK build TANDO_API_ORIGIN to its confirmed HTTPS URL. Record run, SHA, and smoke in Issue #1. No APK publication, automatic preview, signing changes, or user creation in this slice. Production SMTP, OTP delivery, abuse limits, real-device UAT and final release remain separate gates.

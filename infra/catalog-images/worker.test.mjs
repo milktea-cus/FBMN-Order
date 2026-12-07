@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {handler} from './worker.mjs';
+const jpeg=Uint8Array.from([255,216,255,224,0,2,255,217]);
+function setup(role='ADMIN',status=200,renewed){
+ const objects=new Map();
+ const bucket={
+   async put(key,bytes,opts){
+     assert.equal(opts.onlyIf.etagDoesNotMatch,'*');
+     if(objects.has(key)) return null;
+     const copy=Uint8Array.from(bytes);
+     const o={size:copy.length,httpMetadata:opts.httpMetadata,httpEtag:'"fixture"',body:copy};
+     objects.set(key,o);return o;
+   },
+   async get(key){return objects.get(key)??null;},
+   async head(key){return objects.get(key)??null;},
+ };
+ const calls=[];
+ const app=handler(async(url,init)=>{
+   calls.push({url,init});
+   assert.equal(url,'https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build/api/v1/admin/session');
+   assert.equal(init.redirect,'manual');
+   assert.equal(init.headers.Authorization,'Bearer admin.signed');
+   return Response.json({user:{role}},{status,headers:renewed===undefined?{}:{'x-tando-session':renewed}});
+ });
+ const call=(path,method='GET',body,headers={})=>app(new Request('https://images.invalid'+path,{method,headers,body}),{IMAGES:bucket});
+ const upload=(bytes=jpeg,overrides={})=>call('/v1/images','POST',bytes,{
+   authorization:'Bearer admin.signed','content-type':'image/jpeg','content-length':String(bytes.length),...overrides,
+ });
+ return {call,upload,calls,objects};
+}
+test('admin-only bounded JPEG write, opaque immutable key, public read and no arbitrary R2 path',async()=>{
+ const {call,upload,objects}=setup();
+ assert.equal((await call('/v1/images','POST',jpeg)).status,401);
+ assert.equal((await upload(jpeg,{'content-type':'image/svg+xml'})).status,415);
+ assert.equal((await upload(jpeg,{'content-length':'2097153'})).status,413);
+ assert.equal((await upload(jpeg,{'content-length':'4'})).status,400);
+ assert.equal((await upload(Uint8Array.from([1,2,3,4,5]))).status,400);
+ assert.equal(objects.size,0);
+ const saved=await upload();assert.equal(saved.status,201);
+ const {imageKey}=await saved.json();
+ assert.match(imageKey,/^[0-9a-f-]{36}\.jpg$/);
+ const path='/v1/images/'+imageKey;
+ const read=await call(path);assert.equal(read.status,200);
+ assert.equal(read.headers.get('content-type'),'image/jpeg');
+ assert.deepEqual(new Uint8Array(await read.arrayBuffer()),jpeg);
+ assert.equal((await call(path,'HEAD')).status,200);
+ assert.equal((await call(path,'DELETE')).status,404);
+ assert.equal((await call('/v1/images/_private/signing/admin.json')).status,404);
+ assert.equal((await call('/v1/images/'+imageKey.toUpperCase())).status,404);
+ assert.equal(objects.size,1);
+});
+test('non-admin, revoked or unavailable backend, redirect and cross-origin write fail closed',async()=>{
+ for(const [role,status,want] of [['CUSTOMER',200,403],['ADMIN',401,401],['ADMIN',403,403],['ADMIN',302,503],['ADMIN',503,503]]){
+   const {upload,objects}=setup(role,status);
+   assert.equal((await upload()).status,want);assert.equal(objects.size,0);
+ }
+ const {upload,objects,calls}=setup();
+ assert.equal((await upload(jpeg,{origin:'https://evil.invalid'})).status,403);
+ assert.equal(calls.length,0);assert.equal(objects.size,0);
+});
+
+test('renewal is returned only after admin authorization, never on public reads',async()=>{
+ const {upload,call}=setup('ADMIN',200,'renewed.signed');
+ const bad=await upload(jpeg,{'content-type':'image/svg+xml'});
+ assert.equal(bad.status,415);
+ assert.equal(bad.headers.get('x-tando-session'),'renewed.signed');
+ const saved=await upload();
+ assert.equal(saved.status,201);
+ assert.equal(saved.headers.get('x-tando-session'),'renewed.signed');
+ const {imageKey}=await saved.json();
+ assert.equal((await call('/v1/images/'+imageKey)).headers.get('x-tando-session'),null);
+ for(const [role,status,token] of [['CUSTOMER',200,'bad.signed'],['ADMIN',401,'bad.signed'],['ADMIN',200,'invalid token']]){
+   const fixture=setup(role,status,token);
+   assert.equal((await fixture.upload()).headers.get('x-tando-session'),null);
+   assert.equal(fixture.objects.size,0);
+ }
+});
+
+test('production PWA can decode public JPEGs without granting browser uploads',async()=>{
+ const {upload,call,calls,objects}=setup();
+ const saved=await upload();
+ const {imageKey}=await saved.json();
+ const path='/v1/images/'+imageKey;
+ const origin='https://tando-web-4kk.pages.dev';
+ for(const method of ['GET','HEAD']){
+   const res=await call(path,method,undefined,{origin});
+   assert.equal(res.status,200);
+   assert.equal(res.headers.get('access-control-allow-origin'),origin);
+   assert.equal(res.headers.get('access-control-allow-credentials'),null);
+   assert.equal(res.headers.get('content-type'),'image/jpeg');
+   assert.equal(res.headers.get('cache-control'),'public, max-age=31536000, immutable');
+   if(method==='GET')assert.deepEqual(new Uint8Array(await res.arrayBuffer()),jpeg);
+ }
+ const other=await call(path,'GET',undefined,{origin:'https://other.invalid'});
+ assert.notEqual(other.headers.get('access-control-allow-origin'),'https://other.invalid');
+ const rejected=await upload(jpeg,{origin});
+ assert.equal(rejected.status,403);
+ assert.equal(rejected.headers.get('access-control-allow-origin'),null);
+ assert.equal(calls.length,1);
+ assert.equal(objects.size,1);
+ const health=await call('/health','GET',undefined,{origin});
+ assert.equal(health.headers.get('access-control-allow-origin'),null);
+});
+
+test('popup PNG upload preserves bytes and MIME on public GET and HEAD',async()=>{
+ const png=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=','base64'));
+ const {upload,call,objects}=setup();
+ const headers={'content-type':'image/png'};
+ assert.equal((await upload(jpeg,headers)).status,400);
+ assert.equal((await upload(png)).status,400);
+ assert.equal((await upload(png.slice(0,-1),headers)).status,400);
+ const huge=png.slice();new DataView(huge.buffer).setUint32(16,2049);
+ assert.equal((await upload(huge,headers)).status,400);
+ assert.equal((await upload(png,{...headers,origin:'https://tando-web-4kk.pages.dev'})).status,403);
+ assert.equal(objects.size,0);
+ const saved=await upload(png,headers);assert.equal(saved.status,201);
+ const {imageKey}=await saved.json();assert.match(imageKey,/^[0-9a-f-]{36}\.png$/);
+ const path='/v1/images/'+imageKey;
+ for(const method of ['GET','HEAD']){
+   const res=await call(path,method,undefined,{origin:'https://tando-web-4kk.pages.dev'});
+   assert.equal(res.status,200);
+   assert.equal(res.headers.get('content-type'),'image/png');
+   assert.equal(res.headers.get('access-control-allow-origin'),'https://tando-web-4kk.pages.dev');
+   assert.equal(res.headers.get('x-content-type-options'),'nosniff');
+   if(method==='GET')assert.deepEqual(new Uint8Array(await res.arrayBuffer()),png);
+ }
+ assert.equal((await call(path.replace(/\.png$/,'.jpg'))).status,404);
+ objects.get('catalog/'+imageKey).httpMetadata.contentType='image/jpeg';
+ assert.equal((await call(path)).status,404);
+ assert.equal((await call(path,'HEAD')).status,404);
+});

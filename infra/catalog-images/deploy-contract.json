@@ -1,0 +1,19 @@
+{
+  "accountId": "5ee87140bed4c1c37a2f66dfee6436eb",
+  "worker": "tando-catalog-images",
+  "compatibilityDate": "2026-11-30",
+  "mainModule": "worker.mjs",
+  "modules": [
+    "worker.mjs"
+  ],
+  "bindings": [
+    {
+      "type": "r2_bucket",
+      "name": "IMAGES",
+      "bucket_name": "tando-product-images"
+    }
+  ],
+  "publicBucket": false,
+  "preview": false,
+  "publicOrigin": "https://tando-catalog-images.tando-release-vn.workers.dev"
+}
