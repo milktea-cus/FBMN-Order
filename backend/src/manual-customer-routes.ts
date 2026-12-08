@@ -67,7 +67,7 @@ export function manualCustomerRoutes(db:PrismaClient,neon:NeonAuth){
             before={email:pending?.email??null};
             if(email===null)await tx.customerActivation.deleteMany({where:{customerId}});
             else{
-              if(await tx.user.findUnique({where:{email}}))return conflict("email_in_use");
+              if(await tx.user.findUnique({where:{email}})||await tx.staffInvitation.findUnique({where:{email}}))return conflict("email_in_use");
               const reserved=await tx.customerActivation.findUnique({where:{email}});
               if(reserved&&reserved.customerId!==customerId)return conflict("email_in_use");
               const entry={email,actorId:actor.id,expiresAt:new Date(Date.now()+7*86400000)};

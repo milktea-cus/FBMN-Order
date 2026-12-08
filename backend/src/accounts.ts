@@ -9,7 +9,7 @@ export async function directSalesReady(db: Prisma.TransactionClient) {
   const rows=await db.$queryRaw<{name:string}[]>`SELECT name FROM sqlite_master WHERE type='table' AND name IN ('customer_activations','customer_changes')`;
   return rows.length===2;
 }
-export type Account = User & {adminRole?:"OWNER"|"STAFF"};
+export type Account = User & {adminRole?:"OWNER"|"STAFF";adminSessionCreatedAt?:Date};
 export type RequiredRole = "ADMIN" | "ADMIN_CHANNEL" | "CUSTOMER";
 export async function accountFor(db: PrismaClient, identity: Identity, allowAdmin=true): Promise<Account> {
   let user=await db.user.findUnique({where:{authSubject:identity.subject}});
@@ -54,7 +54,7 @@ export async function accountFor(db: PrismaClient, identity: Identity, allowAdmi
     if(!grant || (grant.role==="OWNER"&&grant.ownerSlot!=="OWNER") ||
         (grant.sessionValidAfter.getTime()>0&&(!identity.sessionCreatedAt ||
           identity.sessionCreatedAt<=grant.sessionValidAfter))) throw new ApiError(403,"account_unavailable");
-    return {...user,adminRole:grant.role};
+    return {...user,adminRole:grant.role,adminSessionCreatedAt:identity.sessionCreatedAt};
   }
   return user;
 }

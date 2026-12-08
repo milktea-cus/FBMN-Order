@@ -1,6 +1,7 @@
 import type {IncomingMessage, ServerResponse} from "node:http";
 import type {Prisma, PrismaClient} from "@prisma/client";
-import { authenticatedAccount, directSalesReady } from "./accounts";
+import { authenticatedAccount, directSalesReady, type Account } from "./accounts";
+import { assertCurrentAdmin, assertNppRunning, customerScope } from "./admin-access";
 import { customerPriceAccess, hasPriceAccessSchema, pendingPrice, priceAccessForCustomers, setPriceApproval } from "./price-access";
 import {ApiError, NeonAuth, checkOrigin, sessionToken} from "./neon-auth";
 import {field, json, keys, optionalField} from "./request-fields";
@@ -50,7 +51,7 @@ export function salesRange(from:string,to:string){
 function inWindow(window:ReturnType<typeof salesWindow>):Prisma.OrderWhereInput{
   return {status:"COMPLETED",completedAt:{gte:window.from,lt:window.to}};
 }
-const customerSelect={id:true,code:true,name:true,storeName:true,phone:true,updatedAt:true,user:{select:{email:true,active:true}}} as const;
+const customerSelect={id:true,code:true,name:true,storeName:true,phone:true,updatedAt:true,assignedStaffId:true,user:{select:{email:true,active:true}}} as const;
 const crmCustomer:Prisma.CustomerWhereInput={OR:[{userId:null},{user:{role:"CUSTOMER"}}]};
 type Customer=Prisma.CustomerGetPayload<{select:typeof customerSelect}>;
 function customerInfo(c:Customer){
@@ -73,15 +74,21 @@ function staleBefore(now:Date){
   // 30 Vietnamese calendar days, not a device-local or rolling UTC boundary.
   return new Date(salesWindow("DAY",vnDay(now)).from.getTime()-30*dayMs);
 }
-async function customers(tx:Tx,b:Record<string,unknown>,now:Date){
-  keys(b,["query","filter","offset"]);
+async function customers(tx:Tx,b:Record<string,unknown>,now:Date,actor:Account){
+  keys(b,["query","filter","offset","staffId"]);
+  const scope=customerScope(actor);
+  if(b.staffId!==undefined){
+    if(actor.adminRole!=="OWNER")throw new ApiError(403,"forbidden");
+    if(b.staffId!==null&&(typeof b.staffId!=="string"||!/^[A-Za-z0-9_-]{1,100}$/.test(b.staffId)))return bad();
+    scope.assignedStaffId=b.staffId as string|null;
+  }
   const query=field(b,"query",100,0),skip=offset(b.offset);
   const filter=choice(b.filter,["ALL","STALE","NEVER","PENDING_PRICE","APPROVED_PRICE"] as const);
   const priceReady=await hasPriceAccessSchema(tx);
   if(!priceReady&&filter==="APPROVED_PRICE")return {customers:[],nextOffset:null,staleBefore:staleBefore(now)};
   const ready=await directSalesReady(tx);
   const where:Prisma.CustomerWhereInput={
-    AND:[crmCustomer,
+    AND:[crmCustomer,scope,
       ...(priceReady&&filter==="APPROVED_PRICE"?[{priceAccess:{is:{approved:true}}}]:
         priceReady&&filter==="PENDING_PRICE"?[{OR:[{priceAccess:{is:null}},{priceAccess:{is:{approved:false}}}]}]:[]),
       ...(query?[{OR:[{code:{contains:query}},{name:{contains:query}},{storeName:{contains:query}},
@@ -109,8 +116,8 @@ async function customers(tx:Tx,b:Record<string,unknown>,now:Date){
 function activationInfo(pending:{email:string;expiresAt:Date}|null|undefined){
   return pending?{accountState:"PENDING",activationEmail:pending.email,activationExpiresAt:pending.expiresAt}:{};
 }
-async function customerProfile(tx:Tx,id:string,now:Date){
-  const c=await tx.customer.findFirst({where:{id,AND:[crmCustomer]},select:{...customerSelect,
+async function customerProfile(tx:Tx,id:string,now:Date,actor:Account){
+  const c=await tx.customer.findFirst({where:{id,AND:[crmCustomer,customerScope(actor)]},select:{...customerSelect,
     notes:true,invoice:true,addresses:{orderBy:[{isDefault:"desc"},{id:"asc"}],select:deliverySelect,take:100}}});
   if(!c)throw new ApiError(404,"not_found");
   const {notes,invoice,addresses,...basic}=c;
@@ -119,10 +126,10 @@ async function customerProfile(tx:Tx,id:string,now:Date){
   return {customer:{...customerInfo(basic),...await customerPriceAccess(tx,id),...statsFor(stats,id),...activationInfo(pending),notes,zalo:(await zaloNumbers(tx,[id])).get(id)??null,addresses:deliveryLinks(addresses),
     invoice:invoice?{legalName:invoice.legalName,taxCode:invoice.taxCode,billingAddress:invoice.billingAddress,invoiceEmail:invoice.invoiceEmail}:null}};
 }
-async function customerHistory(tx:Tx,id:string,kind:"orders"|"skus",b:Record<string,unknown>){
+async function customerHistory(tx:Tx,id:string,kind:"orders"|"skus",b:Record<string,unknown>,actor:Account){
   keys(b,["offset"]);
   const skip=offset(b.offset);
-  if(!await tx.customer.findFirst({where:{id,AND:[crmCustomer]},select:{id:true}}))throw new ApiError(404,"not_found");
+  if(!await tx.customer.findFirst({where:{id,AND:[crmCustomer,customerScope(actor)]},select:{id:true}}))throw new ApiError(404,"not_found");
   if(kind==="orders"){
     const data=await tx.order.findMany({where:{customerId:id},select:{id:true,code:true,status:true,totalVnd:true,createdAt:true,completedAt:true},
       orderBy:[{createdAt:"desc"},{id:"desc"}],skip,take:pageSize+1});
@@ -145,13 +152,21 @@ function add(rows:Map<string,SalesRow>,id:string,label:string,amount:bigint,quan
     if(orders!==null)prior.orders=(prior.orders??0)+orders;
   }else rows.set(id,{id,label,amount,quantity,orders});
 }
-async function report(tx:Tx,b:Record<string,unknown>){
-  keys(b,["period","date","toDate","dimension","offset","productId","sku","sort"]);
+async function report(tx:Tx,b:Record<string,unknown>,actor:Account){
+  keys(b,["period","date","toDate","dimension","offset","productId","sku","sort","staffId"]);
   const period=choice(b.period,[...periods,"RANGE"] as const),dimension=choice(b.dimension,dimensions);
   const date=field(b,"date",10,10),skip=offset(b.offset);
   const toDate=period==="RANGE"?field(b,"toDate",10,10):null;
   if(period!=="RANGE"&&b.toDate!==undefined&&b.toDate!==null)return bad();
   const window=toDate?salesRange(date,toDate):salesWindow(period as Period,date),where=inWindow(window);
+  if(actor.adminRole==="STAFF"){
+    // Former customer identities must never appear in personal sales reports.
+    if(dimension==="CUSTOMER"||b.staffId!==undefined)throw new ApiError(403,"forbidden");
+    where.salesStaffId=actor.id;
+  }else if(b.staffId!==undefined){
+    if(b.staffId!==null&&(typeof b.staffId!=="string"||!/^[A-Za-z0-9_-]{1,100}$/.test(b.staffId)))return bad();
+    where.salesStaffId=b.staffId as string|null;
+  }
   const productId=optionalField(b,"productId",100)??null,sku=optionalField(b,"sku",100)??null;
   if(productId&&!/^[A-Za-z0-9_-]{1,100}$/.test(productId))return bad();
   if(sku&&!/^[A-Za-z0-9._-]{1,100}$/.test(sku))return bad();
@@ -241,24 +256,26 @@ export function crmRoutes(db:PrismaClient,neon:NeonAuth){
     if(!list&&!sales&&!match)return false;
     checkOrigin(req,neon.config.origin);
     const token=sessionToken(req);if(!token)throw new ApiError(401,"unauthorized");
-    const actor=await authenticatedAccount(db, neon, token, req, res, "ADMIN");
+    const actor=await authenticatedAccount(db, neon, token, req, res, "ADMIN_CHANNEL");
     const method=list||sales||match?.[2]?"POST":"GET";
     if(req.method!==method){res.setHeader("Allow",method);throw new ApiError(405,"method_not_allowed");}
     const b=method==="POST"?await json(req):{};
     const now=new Date();
     const result=await db.$transaction(async tx=>{
-      if(list)return customers(tx,b,now);
-      if(sales)return report(tx,b);
+      await assertNppRunning(tx);await assertCurrentAdmin(tx,actor);
+      if(list)return customers(tx,b,now,actor);
+      if(sales)return report(tx,b,actor);
       const id=match![1]!,kind=match![2];
       if(kind==="price-access"){
+        if(actor.adminRole!=="OWNER")throw new ApiError(403,"forbidden");
         keys(b,["approved","revision"]);
         const revision=b.revision;
         if(typeof b.approved!=="boolean"||typeof revision!=="number"||!Number.isSafeInteger(revision)||revision<0||revision>2147483646)
           throw new ApiError(400,"invalid_field");
         await setPriceApproval(tx,id,actor.id,b.approved,revision);
-        return customerProfile(tx,id,now);
+        return customerProfile(tx,id,now,actor);
       }
-      return kind==="orders"||kind==="skus"?customerHistory(tx,id,kind,b):customerProfile(tx,id,now);
+      return kind==="orders"||kind==="skus"?customerHistory(tx,id,kind,b,actor):customerProfile(tx,id,now,actor);
     },{timeout:15000});
     send(res,200,result);
     return true;

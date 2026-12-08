@@ -166,7 +166,7 @@ export async function assertNppRunning(tx: Tx) {
   if(!state || state.paused) throw new ApiError(503,"npp_paused");
 }
 
-export type AdminActor = {id:string;adminRole?:"OWNER"|"STAFF"};
+export type AdminActor = {id:string;adminRole?:"OWNER"|"STAFF";adminSessionCreatedAt?:Date};
 export function customerScope(actor:AdminActor):Prisma.CustomerWhereInput {
   if(actor.adminRole==="OWNER")return {};
   if(actor.adminRole==="STAFF")return {assignedStaffId:actor.id};
@@ -178,7 +178,8 @@ export function orderScope(actor:AdminActor):Prisma.OrderWhereInput {
 // Use inside the same transaction as scoped reads/writes, including idempotent replays.
 export async function assertCurrentAdmin(tx:Tx,actor:AdminActor) {
   const grant=await tx.adminGrant.findUnique({where:{userId:actor.id},include:{user:true}});
-  if(!grant || grant.role!==actor.adminRole || !grant.user.active || grant.user.role!=="ADMIN")
+  if(!grant || grant.role!==actor.adminRole || !grant.user.active || grant.user.role!=="ADMIN" ||
+      (grant.sessionValidAfter.getTime()>0&&(!actor.adminSessionCreatedAt||actor.adminSessionCreatedAt<=grant.sessionValidAfter)))
     throw unavailable();
 }
 export async function listStaff(db:PrismaClient,ownerId:string) {

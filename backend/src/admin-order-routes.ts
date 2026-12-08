@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { OrderStatus, Prisma, PrismaClient } from "@prisma/client";
-import { authenticatedAccount, directSalesReady } from "./accounts";
+import { authenticatedAccount, directSalesReady, type Account } from "./accounts";
+import { assertCurrentAdmin, assertNppRunning, customerScope, orderScope } from "./admin-access";
 import { ApiError, NeonAuth, checkOrigin, sessionToken } from "./neon-auth";
 import { field, json, keys, optionalField } from "./request-fields";
 import { orderDetail, orderInclude, quote, snapshot, type Line, type Snapshot } from "./ordering-routes";
@@ -54,7 +55,7 @@ function orderAudit(o:Full){
     sku:i.skuSnapshot,name:i.nameSnapshot,unit:i.unitSnapshot,quantity:i.quantity,unitPriceVnd:Number(i.unitPriceVnd),
     lineTotalVnd:Number(i.lineTotalVnd)}))};
 }
-async function applyItems(tx:Tx,o:Full,items:Draft[]){
+async function applyItems(tx:Tx,o:Full,items:Draft[],staff:boolean){
   const oldSnapshot=snapshot(o);
   // LOT 05 records variant identities. Never guess them for legacy orders.
   if(!oldSnapshot||!o.checkout)return bad("legacy_order");
@@ -68,13 +69,15 @@ async function applyItems(tx:Tx,o:Full,items:Draft[]){
       if(!old||!old.productId)return bad("invalid_order_item");
       const saved=oldSnapshot.lines.find(l=>l.productId===old.productId&&l.sku===old.skuSnapshot);
       if(!saved||draft.productId!==old.productId||draft.variantId!==saved.variantId)return bad("invalid_order_item");
-      line={...saved,quantity:draft.quantity,unitPriceVnd:draft.unitPriceVnd};
+      if(staff&&draft.unitPriceVnd!==Number(old.unitPriceVnd))throw new ApiError(403,"staff_price_override");
+      line={...saved,quantity:draft.quantity,unitPriceVnd:staff?Number(old.unitPriceVnd):draft.unitPriceVnd};
       name=old.nameSnapshot;
     }else{
       if(!draft.productId)return bad();
       const [quoted]=await quote(tx,[{productId:draft.productId,variantId:draft.variantId,quantity:draft.quantity}]);
       if(!quoted||!quoted.available)return bad("product_unavailable");
-      line={...quoted,unitPriceVnd:draft.unitPriceVnd};
+      if(staff&&draft.unitPriceVnd!==quoted.unitPriceVnd)throw new ApiError(403,"staff_price_override");
+      line={...quoted,unitPriceVnd:staff?quoted.unitPriceVnd:draft.unitPriceVnd};
       name=line.variantName?line.name+" · "+line.variantName:line.name;
     }
     if(next.some(l=>l.productId===line.productId&&l.variantId===line.variantId)||next.some(l=>l.sku.toUpperCase()===line.sku.toUpperCase()))
@@ -97,7 +100,8 @@ async function applyItems(tx:Tx,o:Full,items:Draft[]){
   await tx.orderCheckout.update({where:{orderId:o.id},data:{snapshotJson:JSON.stringify({...oldSnapshot,lines:next})}});
   return total;
 }
-async function mutate(db:PrismaClient,orderId:string,actorId:string,kind:"EDIT"|"STATUS",b:Record<string,unknown>){
+async function mutate(db:PrismaClient,orderId:string,actor:Account,kind:"EDIT"|"STATUS",b:Record<string,unknown>){
+  const actorId=actor.id,scope=orderScope(actor);
   keys(b,kind==="EDIT"?["operationId","revision","reason","items"]:["operationId","revision","reason","status"]);
   const operationId=field(b,"operationId",36,36);
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(operationId))return bad();
@@ -109,28 +113,29 @@ async function mutate(db:PrismaClient,orderId:string,actorId:string,kind:"EDIT"|
   if(kind==="STATUS"&&!status)return bad();
   const hash=createHash("sha256").update(JSON.stringify([orderId,actorId,kind,revision,reason,items,status])).digest("hex");
   async function replay(tx:Tx){
+    await assertNppRunning(tx);await assertCurrentAdmin(tx,actor);
     const event=await tx.orderRevision.findUnique({where:{id:operationId}});
     if(!event)return null;
     if(event.orderId!==orderId||event.actorId!==actorId||event.requestHash!==hash)return bad("order_conflict");
-    const order=await tx.order.findUnique({where:{id:orderId},include:orderInclude});
+    const order=await tx.order.findFirst({where:{id:orderId,...scope},include:orderInclude});
     if(!order)throw new ApiError(404,"not_found");
     return order;
   }
   try{return await db.$transaction(async tx=>{
     const previous=await replay(tx);
     if(previous)return previous;
-    const old=await tx.order.findUnique({where:{id:orderId},include:orderInclude});
+    const old=await tx.order.findFirst({where:{id:orderId,...scope},include:orderInclude});
     if(!old)throw new ApiError(404,"not_found");
     if(old.updatedAt.toISOString()!==revision)return bad("order_changed");
     if(kind==="EDIT"&&!["NEW","CONFIRMED"].includes(old.status))return bad("order_locked");
     if(status&&!transitions[old.status].includes(status))return bad("invalid_order_status");
     const before=orderAudit(old),nextStatus=status??old.status;
     const now=new Date(Math.max(Date.now(),old.updatedAt.getTime()+1));
-    const changed=await tx.order.updateMany({where:{id:orderId,updatedAt:old.updatedAt,status:old.status},
+    const changed=await tx.order.updateMany({where:{id:orderId,...scope,updatedAt:old.updatedAt,status:old.status},
       data:{status:nextStatus,updatedAt:now,...(nextStatus==="COMPLETED"?{completedAt:now}:{})}});
     if(changed.count!==1)return bad("order_changed");
     if(items){
-      const totalVnd=await applyItems(tx,old,items);
+      const totalVnd=await applyItems(tx,old,items,actor.adminRole==="STAFF");
       await tx.order.update({where:{id:orderId},data:{totalVnd,updatedAt:now}});
     }
     await tx.orderStatusHistory.create({data:{orderId,actorId,fromStatus:old.status,toStatus:nextStatus,
@@ -142,12 +147,13 @@ async function mutate(db:PrismaClient,orderId:string,actorId:string,kind:"EDIT"|
     if(customer.userId)await notifyOrderChange(tx,customer.userId,orderId,operationId,kind==="EDIT",nextStatus);
     return current;
   });}catch(e){
-    const committed=await replay(db);
+    const committed=await db.$transaction(replay);
     if(committed)return committed;
     throw e;
   }
 }
-async function createDirectOrder(db:PrismaClient,actorId:string,b:Record<string,unknown>){
+async function createDirectOrder(db:PrismaClient,actor:Account,b:Record<string,unknown>){
+  const actorId=actor.id,scope=customerScope(actor);
   keys(b,["operationId","customerId","addressId","recipient","phone","address","invoice","notes","items"]);
   const operationId=field(b,"operationId",36,36);
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(operationId))return bad();
@@ -160,7 +166,9 @@ async function createDirectOrder(db:PrismaClient,actorId:string,b:Record<string,
   if(items.some(x=>x.itemId!==null||!x.productId))return bad();
   const hash=createHash("sha256").update(JSON.stringify(["ADMIN",actorId,customerId,addressId,recipient,phone,address,wantsInvoice,notes,items])).digest("hex");
   async function replay(tx:Tx){
-    const old=await tx.order.findUnique({where:{id:operationId},include:orderInclude});
+    await assertNppRunning(tx);await assertCurrentAdmin(tx,actor);
+    if(!await tx.customer.findFirst({where:{id:customerId,...scope},select:{id:true}}))throw new ApiError(404,"not_found");
+    const old=await tx.order.findFirst({where:{id:operationId,customerId,...orderScope(actor)},include:orderInclude});
     if(!old)return null;
     if(old.customerId!==customerId||old.checkout?.requestHash!==hash)return bad("order_conflict");
     return old;
@@ -168,12 +176,14 @@ async function createDirectOrder(db:PrismaClient,actorId:string,b:Record<string,
   if(!await directSalesReady(db))throw new ApiError(503,"direct_sales_not_ready");
   return withOrderCode(code => db.$transaction(async tx=>{
     const existing=await replay(tx);if(existing)return existing;
-    const customer=await tx.customer.findFirst({where:{id:customerId,OR:[{userId:null},{user:{role:"CUSTOMER"}}]},select:{id:true,userId:true,name:true,storeName:true,assignedStaffId:true}});
+    const customer=await tx.customer.findFirst({where:{id:customerId,...scope,OR:[{userId:null},{user:{role:"CUSTOMER"}}]},select:{id:true,userId:true,name:true,storeName:true,assignedStaffId:true}});
     if(!customer)throw new ApiError(404,"not_found");
     const delivery=addressId?await tx.customerAddress.findFirst({where:{id:addressId,customerId},include:{location:true}}):null;
     if(addressId&&!delivery)return bad("address_required");
     const quoted=await quote(tx,items.map(x=>({productId:x.productId!,variantId:x.variantId,quantity:x.quantity})));
-    const lines=quoted.map((line,i)=>({...line,unitPriceVnd:items[i]!.unitPriceVnd}));
+    if(actor.adminRole==="STAFF"&&quoted.some((line,i)=>line.unitPriceVnd!==items[i]!.unitPriceVnd))
+      throw new ApiError(403,"staff_price_override");
+    const lines=quoted.map((line,i)=>({...line,unitPriceVnd:actor.adminRole==="STAFF"?line.unitPriceVnd:items[i]!.unitPriceVnd}));
     if(new Set(lines.map(x=>x.sku.toUpperCase())).size!==lines.length)return bad("duplicate_cart_item");
     const amount=lines.reduce((sum,x)=>sum+BigInt(x.unitPriceVnd)*BigInt(x.quantity),0n);
     if(amount>BigInt(Number.MAX_SAFE_INTEGER))return bad("cart_limit");
@@ -192,7 +202,7 @@ async function createDirectOrder(db:PrismaClient,actorId:string,b:Record<string,
     if(customer.userId)await tx.notification.create({data:{userId:customer.userId,kind:"ORDER_STATUS",title:"Đơn hàng mới",
       body:"Nhân viên đã tạo đơn hàng cho bạn.",dedupeKey:"direct-order:"+order.id,orderId:order.id}});
     return order;
-  },{timeout:15000}), () => replay(db));
+  },{timeout:15000}), () => db.$transaction(replay));
 }
 export function adminOrderRoutes(db:PrismaClient,neon:NeonAuth,wakePush:()=>void=()=>{}){
   return async(req:IncomingMessage,res:ServerResponse,send:Send):Promise<boolean>=>{
@@ -204,11 +214,11 @@ export function adminOrderRoutes(db:PrismaClient,neon:NeonAuth,wakePush:()=>void
     if(!search&&!list&&!detail)return false;
     checkOrigin(req,neon.config.origin);
     const token=sessionToken(req);if(!token)throw new ApiError(401,"unauthorized");
-    const actor=await authenticatedAccount(db, neon, token, req, res, "ADMIN");
+    const actor=await authenticatedAccount(db, neon, token, req, res, "ADMIN_CHANNEL");
     const method=create||search||(detail?.[2]&&detail[2]!=="export")?"POST":"GET";
     if(req.method!==method){res.setHeader("Allow",method);throw new ApiError(405,"method_not_allowed");}
     if(create){
-      const created=await createDirectOrder(db,actor.id,await json(req));
+      const created=await createDirectOrder(db,actor,await json(req));
       wakePush();
       send(res,200,{order:orderDetail(created,true)});
     }else if(search||list){
@@ -225,11 +235,13 @@ export function adminOrderRoutes(db:PrismaClient,neon:NeonAuth,wakePush:()=>void
       // text search; a status transition between reads cannot shorten a page
       // and leave its continuation based on stale IDs.
       const loadPage=async(tx:Tx)=>{
+        await assertNppRunning(tx);await assertCurrentAdmin(tx,actor);
         const matches=query?await tx.$queryRaw<{id:string}[]>`
         SELECT o."id" FROM "orders" o
         JOIN "customers" c ON c."id"=o."customerId"
         LEFT JOIN "order_checkouts" s ON s."orderId"=o."id"
-        WHERE (${status} IS NULL OR o."status"=${status}) AND (
+        WHERE (${status} IS NULL OR o."status"=${status})
+          AND (${actor.adminRole==="OWNER"?1:0}=1 OR c."assignedStaffId"=${actor.id}) AND (
           instr(lower(o."code"),lower(${query}))>0 OR
           instr(lower(o."recipient"),lower(${query}))>0 OR
           instr(lower(o."phone"),lower(${query}))>0 OR
@@ -240,34 +252,43 @@ export function adminOrderRoutes(db:PrismaClient,neon:NeonAuth,wakePush:()=>void
         )
         ORDER BY o."createdAt" DESC,o."id" DESC LIMIT 21 OFFSET ${offset}
         `:null;
-        const where:Prisma.OrderWhereInput={...(status?{status}:{}),...(matches?{id:{in:matches.map(o=>o.id)}}:{})};
-        return tx.order.findMany({where,orderBy:[{createdAt:"desc"},{id:"desc"}],skip:matches?0:offset,take:21,
+        const where:Prisma.OrderWhereInput={...orderScope(actor),...(status?{status}:{}),...(matches?{id:{in:matches.map(o=>o.id)}}:{})};
+        const orders=await tx.order.findMany({where,orderBy:[{createdAt:"desc"},{id:"desc"}],skip:matches?0:offset,take:21,
           select:{id:true,code:true,status:true,totalVnd:true,createdAt:true,recipient:true,phone:true,customerId:true,
             checkout:{select:{snapshotJson:true}},customer:{select:{name:true,storeName:true}}}});
+        const page=orders.slice(0,20);
+        const newCount=await tx.order.count({where:{...orderScope(actor),status:"NEW"}});
+        const phones=await zaloNumbers(tx,page.map(o=>o.customerId));
+        return {orders,page,newCount,phones};
       };
-      const orders=query?await db.$transaction(loadPage):await loadPage(db);
-      const page=orders.slice(0,20);
-      const [newCount,phones]=await Promise.all([db.order.count({where:{status:"NEW"}}),zaloNumbers(db,page.map(o=>o.customerId))]);
+      const {orders,page,newCount,phones}=await db.$transaction(loadPage);
       send(res,200,{newCount,orders:page.map(({customerId,checkout,...o})=>({...o,totalVnd:Number(o.totalVnd),
         customerIdentity:listIdentity(checkout),customer:{...o.customer,zalo:phones.get(customerId)??null}})),
         nextOffset:orders.length>20?offset+20:null});
     }else if(detail){
       const orderId=detail[1]!,action=detail[2];
       if(action==="edit"||action==="status"){
-        const o=await mutate(db,orderId,actor.id,action==="edit"?"EDIT":"STATUS",await json(req));
+        const o=await mutate(db,orderId,actor,action==="edit"?"EDIT":"STATUS",await json(req));
         wakePush();
         send(res,200,{order:orderDetail(o,true)});
       }else if(action==="audit"){
         const b=await json(req);keys(b,["offset"]);const offset=int(b.offset,0,1000000);
-        if(!await db.order.findUnique({where:{id:orderId},select:{id:true}}))throw new ApiError(404,"not_found");
-        const revisions=await db.orderRevision.findMany({where:{orderId},orderBy:[{createdAt:"desc"},{id:"desc"}],skip:offset,take:3,
-          include:{actor:{select:{email:true}}}});
+        const revisions=await db.$transaction(async tx=>{
+          await assertNppRunning(tx);await assertCurrentAdmin(tx,actor);
+          if(!await tx.order.findFirst({where:{id:orderId,...orderScope(actor)},select:{id:true}}))throw new ApiError(404,"not_found");
+          return tx.orderRevision.findMany({where:{orderId},orderBy:[{createdAt:"desc"},{id:"desc"}],skip:offset,take:3,
+            include:{actor:{select:{email:true}}}});
+        });
         send(res,200,{audit:revisions.slice(0,2).map(x=>({id:x.id,actor:x.actor.email,kind:x.kind,reason:x.reason,
           before:JSON.parse(x.beforeJson),after:JSON.parse(x.afterJson),createdAt:x.createdAt})),nextOffset:revisions.length>2?offset+2:null});
       }else{
-        const order=await db.order.findUnique({where:{id:orderId},include:{...orderInclude,customer:{select:{name:true,storeName:true,code:true}}}});
-        if(!order)throw new ApiError(404,"not_found");
-        send(res,200,{order:{...orderDetail(order,true),customer:{...order.customer,zalo:(await zaloNumbers(db,[order.customerId])).get(order.customerId)??null}}});
+        const result=await db.$transaction(async tx=>{
+          await assertNppRunning(tx);await assertCurrentAdmin(tx,actor);
+          const order=await tx.order.findFirst({where:{id:orderId,...orderScope(actor)},include:{...orderInclude,customer:{select:{name:true,storeName:true,code:true}}}});
+          if(!order)throw new ApiError(404,"not_found");
+          return {order:{...orderDetail(order,true),customer:{...order.customer,zalo:(await zaloNumbers(tx,[order.customerId])).get(order.customerId)??null}}};
+        });
+        send(res,200,result);
       }
     }
     return true;
