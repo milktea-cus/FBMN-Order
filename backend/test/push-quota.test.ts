@@ -1,3 +1,4 @@
+import {createFixtureOwner} from "./support/access-fixtures";
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {randomUUID} from "node:crypto";
@@ -61,7 +62,7 @@ test("LOT 08D bulk outbox keeps existing delivery state and excludes read or reb
   const db=createDb(config),id=randomUUID(),userId="quota-"+id;
   const now=new Date(),before=new Date(now.getTime()-10000),after=new Date(now.getTime()+10000);
   try{
-    await db.user.create({data:{id:userId,authSubject:userId,email:userId+"@example.invalid",role:"ADMIN"}});
+    await createFixtureOwner(db,{data:{id:userId,authSubject:userId,email:userId+"@example.invalid",role:"ADMIN"}});
     await db.deviceToken.createMany({data:[
       {id:id+"-d1",userId,token:id+"-token-1",channel:"ADMIN",updatedAt:before},
       {id:id+"-d2",userId,token:id+"-token-2",channel:"ADMIN",updatedAt:before},
@@ -93,6 +94,7 @@ test("LOT 08D bulk outbox keeps existing delivery state and excludes read or reb
     await db.pushDelivery.deleteMany({where:{notificationId:{startsWith:id}}});
     await db.notification.deleteMany({where:{userId}});
     await db.deviceToken.deleteMany({where:{userId}});
+    await db.adminGrant.deleteMany({where:{userId}});
     await db.user.deleteMany({where:{id:userId}});
     await db.$disconnect();
   }

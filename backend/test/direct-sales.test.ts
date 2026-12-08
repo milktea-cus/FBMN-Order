@@ -62,7 +62,8 @@ test("LOT 07A manual customers, admin orders and verified enrollment keep one hi
     assert.equal(byCode.status,200);assert.equal(byCode.data.orders[0]?.id,o.id);
     assert.equal((await call("admin/orders/create","admin",{...order,notes:"changed"})).status,400);
     assert.equal(await db.order.count({where:{customerId:id}}),1);
-    assert.equal(await db.notification.count({where:{orderId:o.id}}),0);
+    assert.equal(await db.notification.count({where:{orderId:o.id,userId:admin.id,kind:"ORDER_NEW"}}),1);
+    assert.equal(await db.notification.count({where:{orderId:o.id,kind:"ORDER_STATUS"}}),0);
     let rev=o.revision;
     for(const status of ["CONFIRMED","DELIVERING","COMPLETED"]){
       const changed=await call("admin/orders/"+o.id+"/status","admin",{operationId:randomUUID(),revision:rev,status,reason:"fixture"});

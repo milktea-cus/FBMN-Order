@@ -115,9 +115,14 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
             const retry = loginStageRetry();
             const identity = await retry(() => step("provider_session",
               () => within(() => neon.identity(signed))), transientProvider);
-            const user = await retry(() => step("local_account",
-              () => within(() => accountFor(db, identity, native(req)))), transientAccount);
             const credential = identity.renewedToken ?? signed;
+            const user = await retry(() => step("local_account",
+              () => within(() => accountFor(db, identity, native(req)))), transientAccount).catch(async error=>{
+                if(error instanceof ApiError&&(error.status===403||error.status===409)){
+                  try{await neon.action("/sign-out",{},credential);}catch{/* Never expose a denied login credential. */}
+                }
+                throw error;
+              });
             if (!native(req) && user.role !== "CUSTOMER") {
               try { await neon.action("/sign-out", {}, credential); }
               catch { /* Never expose a rejected browser credential. */ }
