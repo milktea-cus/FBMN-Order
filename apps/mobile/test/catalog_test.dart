@@ -282,13 +282,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Siro trái cây'), findsOneWidget);
     expect(find.textContaining('95.000đ – 110.000đ'), findsOneWidget);
+    await tester.ensureVisible(find.text('Siro trái cây'));
     await tester.tap(find.text('Siro trái cây'));
     await tester.pumpAndSettle();
     expect(find.text('Mô tả mẫu'), findsOneWidget);
     expect(find.text('Dâu'), findsOneWidget);
     expect(find.text('Đào'), findsOneWidget);
-    expect(find.text('95.000đ'), findsOneWidget);
-    expect(find.text('110.000đ'), findsOneWidget);
+    expect(find.text('95.000đ / Chai'), findsOneWidget);
+    expect(find.text('110.000đ / Chai'), findsOneWidget);
     expect(find.text('Đóng'), findsOneWidget);
   });
   testWidgets('admin adds product with no groups and creates a group inside the same draft', (tester) async {
@@ -346,6 +347,34 @@ void main() {
     expect(find.byType(AlertDialog),findsNothing);
   });
 
+  testWidgets('theme preview never falls back to another theme, gallery is portrait',(tester)async{
+    const first='550e8400-e29b-41d4-a716-446655440000.jpg';
+    const second='550e8400-e29b-41d4-a716-446655440001.jpg';
+    const third='550e8400-e29b-41d4-a716-446655440002.jpg';
+    final p=<String,dynamic>{...CatalogFixture.product,'imageKey':first,'variants':[
+      {'id':'a','sku':'A','value1':'Chủ đề A','imageKey':first,'galleryKeys':[first,second],'priceVnd':95000},
+      {'id':'b','sku':'B','value1':'Chủ đề B','imageKey':third,'priceVnd':110000},
+      {'id':'c','sku':'C','value1':'Chủ đề C','priceVnd':110000},
+    ]};
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:Builder(builder:(ctx)=>TextButton(
+      onPressed:()=>showProductSheet(ctx,product:p,sessionError:(_)=>fail('unexpected auth failure')),
+      child:const Text('Mở'))))));
+    await tester.tap(find.text('Mở'));await tester.pumpAndSettle();
+    final preview=find.byKey(const ValueKey('theme-preview-0'));
+    expect(tester.widget<CatalogImage>(preview).imageKey,first);
+    expect(tester.getSize(preview).height,closeTo(tester.getSize(preview).width*4/3,1));
+    expect(find.text('2 ảnh · Vuốt ngang để xem'),findsOneWidget);
+    await tester.drag(preview,const Offset(-200,0));await tester.pumpAndSettle();
+    expect(tester.widget<CatalogImage>(find.byKey(const ValueKey('theme-preview-1'))).imageKey,second);
+    final b=find.byKey(const ValueKey('theme-b'));
+    await tester.ensureVisible(b);await tester.tap(b);await tester.pumpAndSettle();
+    expect(tester.widget<CatalogImage>(preview).imageKey,third);
+    final c=find.byKey(const ValueKey('theme-c'));
+    await tester.ensureVisible(c);await tester.tap(c);await tester.pumpAndSettle();
+    expect(tester.widget<CatalogImage>(preview).imageKey,isNull);
+    expect(tester.takeException(),isNull);
+  });
+
   test('cart add merges same variant, preserves other lines and sends no price', () async {
     final api = CartFixture();
     await OrderingClient(api,'fixture.signed').add([
@@ -393,6 +422,7 @@ void main() {
       onAdd:(items) async {added=items;},
     ))));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Siro trái cây'));
     await tester.tap(find.text('Siro trái cây'));
     await tester.pumpAndSettle();
     final plus=find.byTooltip('Tăng số lượng');

@@ -375,7 +375,7 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
 
   // Customer browsing is photo-first. Keep the existing compact list for
   // quick ordering and Admin, with the same search, paging and retained reads.
-  Widget _photoGrid() => LayoutBuilder(builder: (context, constraints) {
+  Widget _photoGrid() => Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:640),child:LayoutBuilder(builder: (context, constraints) {
     const inset = 12.0, gap = 10.0;
     final width = ((constraints.maxWidth - 2 * inset - gap) / 2).clamp(1.0, double.infinity).toDouble();
     final theme = Theme.of(context);
@@ -451,7 +451,7 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
           child: TextButton(onPressed: _blocked ? null : () => _load(more: true), child: const Text('Xem thêm')))),
       ],
     );
-  });
+  })));
 
   // All three catalog screens share the same controls and retained search.
   Widget _catalogFilters(BuildContext context) {
@@ -1003,7 +1003,7 @@ class _ProductCartDialogState extends State<ProductCartDialog> {
             const Divider(),
             if(variants)...[
               for(final v in options)...[
-                Text(themeName(v),style:Theme.of(context).textTheme.titleMedium),
+                Text('Chủ đề: ${themeName(v)}',style:Theme.of(context).textTheme.titleMedium),
                 if(catalogRetailOrderable(p,v))quantity((itemId(p),itemId(v)),asText(v['sku']),
                   v['priceVnd'],unit:asText(p['unit']),
                   packNote:packs.any((pack)=>pack['baseVariantId']==v['id'])?'':catalogPackNote(p,v['sku'])),
