@@ -103,7 +103,7 @@ List<Map<String,Object?>> parseCatalogFile(List<int> bytes){
   final result=<Map<String,Object?>>[];
   for(var i=1;i<lines.length;i++){
     final row=cells(lines[i]);
-    if(row.length!=header.length)throw FormatException('Sai số cột ở dòng '+(i+1).toString()+'.');
+    if(row.length!=header.length)throw FormatException('Sai số cột ở dòng ${i+1}.');
     result.add({for(var j=0;j<header.length;j++)header[j]:row[j]});
   }
   return result;
@@ -200,7 +200,7 @@ class _PriceImportDialogState extends State<PriceImportDialog> {
           const Text('line: NOTEBOOK/STATIONERY; cột bật/tắt: 1/0; galleryKeys: phân cách bằng |. Chủ đề và thùng phải có SKU thật. Giá 0 là chưa có giá; Tập Vở chỉ bán thùng.'),
           TextButton.icon(onPressed:busy?null:()async{
             await Clipboard.setData(ClipboardData(text:catalogImportColumns.join(',')));
-            if(mounted)tandoToast(context,'Đã sao chép tiêu đề mẫu CSV.');
+            if(context.mounted)tandoToast(context,'Đã sao chép tiêu đề mẫu CSV.');
           },icon:const Icon(Icons.copy),label:const Text('Sao chép tiêu đề mẫu CSV')),
         ]else ...[
           const Text('CSV UTF-8: Mã SP, Giá (VND nguyên), tối đa 200 dòng.'),
