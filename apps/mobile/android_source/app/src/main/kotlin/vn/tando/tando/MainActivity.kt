@@ -12,6 +12,7 @@ class MainActivity : FlutterActivity() {
     private var catalogImage: CatalogImagePicker? = null
     private var push: PushBridge? = null
     private var utility: UtilityBridge? = null
+    private var npp: CustomerRouteBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -25,6 +26,7 @@ class MainActivity : FlutterActivity() {
             )).also { it.bind() }
         }
         if (packageName == "vn.fbmn.order") {
+            npp = CustomerRouteBridge(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vn.fbmn/npp")).also { it.bind() }
             deliveryLocation = DeliveryLocation(this, MethodChannel(
                 flutterEngine.dartExecutor.binaryMessenger, "vn.tando/delivery_location"
             )).also { it.bind() }
@@ -51,12 +53,20 @@ class MainActivity : FlutterActivity() {
         utility?.activityResult(requestCode, resultCode, data)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        npp?.receive(intent)
+    }
+
     override fun onStop() {
         deliveryLocation?.cancel()
         super.onStop()
     }
 
     override fun onDestroy() {
+        npp?.unbind()
+        npp = null
         utility?.unbind()
         utility = null
         push?.unbind()

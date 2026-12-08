@@ -34,7 +34,8 @@ private object PushSignal {
  * A login-generation nonce fences late token registrations after logout. */
 internal object PushState {
     private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "tando-push-v1"))
-    private fun sessionExists(context: Context) = File(context.noBackupFilesDir, "tando-auth-v1").isFile
+    private fun sessionExists(context: Context) = context.packageName == BuildConfig.FBMN_ADMIN_APPLICATION_ID &&
+        File(context.noBackupFilesDir, "tando-auth-v1").isFile
     private fun write(context: Context, value: JSONObject) {
         val target = file(context)
         val out = target.startWrite()
@@ -88,7 +89,6 @@ internal object PushState {
         if (!sessionExists(context)) return
         val channel = when (context.packageName) {
             BuildConfig.FBMN_ADMIN_APPLICATION_ID -> "ADMIN"
-            "vn.fbmn.order" -> "CUSTOMER"
             else -> return
         }
         val id = data["notificationId"] ?: return
@@ -107,11 +107,11 @@ internal object PushState {
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
-            NotificationChannel(PUSH_CHANNEL,"Đơn hàng Tân Đô",NotificationManager.IMPORTANCE_HIGH))
+            NotificationChannel(PUSH_CHANNEL,"Đơn hàng FBMN",NotificationManager.IMPORTANCE_HIGH))
         val intent = Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val click = PendingIntent.getActivity(context,0,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context,PUSH_CHANNEL)
-            .setSmallIcon(R.drawable.ic_tando_notification).setContentTitle("Tân Đô")
+            .setSmallIcon(R.drawable.ic_tando_notification).setContentTitle("FBMN")
             .setContentText("Có cập nhật đơn hàng. Mở ứng dụng để xem thông báo.")
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH).setContentIntent(click).build()

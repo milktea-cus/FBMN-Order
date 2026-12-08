@@ -217,7 +217,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
       setState((){routes[route.id]=route;api=next;store=nextStore;active=route;candidate=null;busy=false;});
     }catch(e){if(mounted)setState((){busy=false;error=authMessage(e);});}
   }
-  void change(){
+  Future<void> change() async {
     // AuthGate has already fenced work and cleared the old session. A fresh
     // widget tree and a fresh transport cannot inherit old local state.
     serial++;
@@ -225,11 +225,15 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
     setState((){
-      api=null;store=null;active=null;candidate=null;busy=false;error=null;
+      api=null;store=null;active=null;candidate=null;busy=true;error=null;
       input.text=pendingLink??'';pendingLink=null;
     });
-    widget.memory.clear().catchError((Object _){});
-    if(input.text.isNotEmpty)lookup();
+    try { await widget.memory.clear(); } catch (_) {
+      if(mounted)setState(()=>error="Không xóa được mã đã lưu. Hãy chọn lại nhà phân phối.");
+    }
+    if(!mounted)return;
+    setState(()=>busy=false);
+    if(input.text.isNotEmpty)await lookup();
   }
   @override
   Widget build(BuildContext context){
