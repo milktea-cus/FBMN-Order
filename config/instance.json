@@ -7,7 +7,9 @@
     "fullName": "milktea-cus/FBMN-Order",
     "id": 1487165614,
     "ownerId": 301684921,
-    "issue": 2
+    "issue": 2,
+    "ownerType": "User",
+    "releaseActorId": 301684921
   },
   "backend": {
     "prismaProjectId": "www1zvqhcflbnjgrtfvr7yrz",

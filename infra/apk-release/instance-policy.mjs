@@ -17,9 +17,11 @@ export function validPolicy(p){
      ['vn.fbmn.order','vn.fbmn.control'].includes(p.applicationId)||
      !valid(p.signerSha256,hash)||!valid(p.accountId,/^[a-f0-9]{32}$/)||
      !valid(p.bucket,slug)||!valid(p.worker,slug)||
-     !exact(p.repository,['fullName','id','ownerId'])||
+     !exact(p.repository,['fullName','id','ownerId','ownerType','releaseActorId'])||
      !valid(p.repository.fullName,/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/)||
-     !id(p.repository.id)||!id(p.repository.ownerId)||
+     !id(p.repository.id)||!id(p.repository.ownerId)||!id(p.repository.releaseActorId)||
+     !['User','Organization'].includes(p.repository.ownerType)||
+     (p.repository.ownerType==='User' ? p.repository.ownerId!==p.repository.releaseActorId : p.repository.ownerId===p.repository.releaseActorId)||
      !valid(p.origin,/^https:\/\/[a-z0-9.-]+$/))return false;
   try{
     const u=new URL(p.origin), labels=u.hostname.split('.');

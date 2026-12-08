@@ -14,7 +14,7 @@ def fixture(suffix, number):
         "schemaVersion": 1, "instanceId": "npp-" + suffix, "displayName": "NPP " + suffix,
         "productionEnabled": True,
         "repository": {"fullName": "example/fbmn-" + suffix, "id": number,
-                       "ownerId": 301684921, "issue": number + 1},
+                       "ownerId": 301684921, "ownerType": "User", "releaseActorId": 301684921, "issue": number + 1},
         "backend": {"prismaProjectId": "prisma-" + suffix, "prismaServiceId": "api-" + suffix,
                     "apiOrigin": "https://api-" + suffix + ".example.com",
                     "tursoUrl": "libsql://db-" + suffix + ".example.turso.io",
@@ -33,12 +33,12 @@ def fixture(suffix, number):
 def event(m):
     r = m["repository"]
     env = {"GITHUB_REPOSITORY": r["fullName"], "GITHUB_REPOSITORY_ID": str(r["id"]),
-           "GITHUB_REPOSITORY_OWNER_ID": str(r["ownerId"]), "GITHUB_ACTOR_ID": str(r["ownerId"]),
+           "GITHUB_REPOSITORY_OWNER_ID": str(r["ownerId"]), "GITHUB_ACTOR_ID": str(r["releaseActorId"]),
            "GITHUB_ACTOR": "owner", "GITHUB_EVENT_NAME": "issue_comment",
            "GITHUB_REF": "refs/heads/main", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": "a" * 40}
-    user = {"id": r["ownerId"], "login": "owner", "type": "User"}
+    user = {"id": r["releaseActorId"], "login": "owner", "type": "User"}
     e = {"action": "created", "repository": {"id": r["id"], "full_name": r["fullName"],
-         "owner": {"id": r["ownerId"]}, "default_branch": "main"},
+         "owner": {"id": r["ownerId"], "type": r["ownerType"]}, "default_branch": "main"},
          "issue": {"number": r["issue"], "state": "open"},
          "comment": {"body": "/deploy production " + env["GITHUB_SHA"], "user": user}, "sender": user}
     return env, e
@@ -120,6 +120,19 @@ class InstanceTests(unittest.TestCase):
         bad["productionEnabled"] = False
         with self.assertRaises(ValueError):
             match_trusted_target(bad, bad, env)
+
+    def test_organization_has_separate_explicit_human_release_actor(self):
+        m = copy.deepcopy(self.a)
+        m["repository"].update({"ownerType": "Organization", "ownerId": 987654, "releaseActorId": 246810})
+        validate_instance(m)
+        env, e = event(m)
+        self.assertEqual(authorize_instance_issue(m, m, env, e, "/deploy production"), "a" * 40)
+        with self.assertRaises(ValueError):
+            authorize_instance_issue(m, m, {**env, "GITHUB_ACTOR_ID": "987654"}, e, "/deploy production")
+        bad = copy.deepcopy(m)
+        bad["repository"]["releaseActorId"] = bad["repository"]["ownerId"]
+        with self.assertRaises(ValueError):
+            validate_instance(bad)
 
     def test_customer_only_canonical_repo_and_no_r2(self):
         p = copy.deepcopy(self.platform)

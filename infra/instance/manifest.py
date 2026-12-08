@@ -22,7 +22,7 @@ HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"
 SLUG = r"[a-z][a-z0-9-]{1,62}"
 FIREBASE_APP = r"1:[0-9]{5,20}:android:[a-f0-9]{8,64}"
-REPO_KEYS = {"fullName", "id", "ownerId", "issue"}
+REPO_KEYS = {"fullName", "id", "ownerId", "ownerType", "releaseActorId", "issue"}
 BACKEND_KEYS = {"prismaProjectId", "prismaServiceId", "apiOrigin", "tursoUrl", "neonAuthUrl"}
 CLOUDFLARE_KEYS = {"accountId", "pagesProject", "pagesOrigin", "imageWorker", "imageOrigin", "imageBucket",
                    "releaseWorker", "releaseOrigin", "releaseBucket"}
@@ -90,9 +90,15 @@ def repository(value, complete, *, issue=True):
     keys(value, REPO_KEYS if issue else REPO_KEYS - {"issue"}, "repository")
     string(value["fullName"], r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}",
            "repository.fullName", complete)
-    for field in ("id", "ownerId", "issue") if issue else ("id", "ownerId"):
+    for field in ("id", "ownerId", "releaseActorId", "issue") if issue else ("id", "ownerId", "releaseActorId"):
         positive(value[field], "repository." + field, complete)
-    require(value["id"] != 1477542537 and value["ownerId"] != 362975011, "repository legacy identity")
+    kind, owner, actor = value["ownerType"], value["ownerId"], value["releaseActorId"]
+    require((kind is None and not complete) or kind in ("User", "Organization"), "repository.ownerType")
+    if owner is not None and actor is not None:
+        require(kind == "User" and owner == actor or kind == "Organization" and owner != actor,
+                "explicit human release actor")
+    require(value["id"] != 1477542537 and owner != 362975011 and actor != 362975011,
+            "repository legacy identity")
 
 
 def validate_instance(m, *, complete=False):
@@ -153,6 +159,9 @@ def validate_platform(p, *, complete=False):
             and type(c["playReleaseEnabled"]) is bool, "customer release identity")
     complete = complete or c["playReleaseEnabled"]
     repository(c["releaseRepository"], True, issue=False)
+    require(c["releaseRepository"] == {"fullName": "milktea-cus/FBMN-Order", "id": 1487165614,
+            "ownerId": 301684921, "ownerType": "User", "releaseActorId": 301684921},
+            "canonical Customer repository identity")
     string(c["signerSha256"], r"[a-f0-9]{64}", "customer.signerSha256", complete)
     string(c["uploadSignerSha256"], r"[a-f0-9]{64}", "customer.uploadSignerSha256", complete)
     string(c["firebaseProjectId"], SLUG, "customer.firebaseProjectId", complete)
@@ -221,17 +230,18 @@ def authorize_instance_issue(manifest, trusted, env, event, command):
     require(command in {"/deploy production", "/deploy web production", "/apk publish admin", "/turso inspect"},
             "command allowlist")
     require(env.get("GITHUB_EVENT_NAME") == "issue_comment" and
-            env.get("GITHUB_ACTOR_ID") == str(repo["ownerId"]) and event.get("action") == "created",
+            env.get("GITHUB_ACTOR_ID") == str(repo["releaseActorId"]) and event.get("action") == "created",
             "owner issue command")
     r, issue, comment = (event.get(k) or {} for k in ("repository", "issue", "comment"))
     require(r.get("id") == repo["id"] and r.get("full_name") == repo["fullName"]
-            and (r.get("owner") or {}).get("id") == repo["ownerId"] and r.get("default_branch") == "main"
+            and (r.get("owner") or {}).get("id") == repo["ownerId"]
+            and (r.get("owner") or {}).get("type") == repo["ownerType"] and r.get("default_branch") == "main"
             and issue.get("number") == repo["issue"] and issue.get("state") == "open"
             and "pull_request" not in issue and
             comment.get("body") == command + " " + env["GITHUB_SHA"],
             "exact instance issue and SHA")
     for user in (comment.get("user") or {}, event.get("sender") or {}):
-        require(user.get("id") == repo["ownerId"] and user.get("login") == env.get("GITHUB_ACTOR")
+        require(user.get("id") == repo["releaseActorId"] and user.get("login") == env.get("GITHUB_ACTOR")
                 and user.get("type") == "User", "human owner author")
     return env["GITHUB_SHA"]
 
@@ -245,7 +255,7 @@ def authorize_customer_repository(platform, trusted_platform, env):
     require(env.get("GITHUB_REPOSITORY") == r["fullName"] and
             env.get("GITHUB_REPOSITORY_ID") == str(r["id"]) and
             env.get("GITHUB_REPOSITORY_OWNER_ID") == str(r["ownerId"]) and
-            env.get("GITHUB_ACTOR_ID") == str(r["ownerId"]) and
+            env.get("GITHUB_ACTOR_ID") == str(r["releaseActorId"]) and
             env.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and
             env.get("GITHUB_REF") == "refs/heads/main" and not env.get("GITHUB_HEAD_REF") and
             env.get("GITHUB_RUN_ATTEMPT") == "1" and

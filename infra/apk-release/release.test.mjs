@@ -4,7 +4,7 @@ import { handler, parseRange, validateManifest } from './worker.mjs';
 import { authorize as authorizeRaw, claimsAllowed as allowedRaw, claimsFailure as failureRaw, JWKS_URI, JWKS_SNAPSHOT_KEY, JWKS_MAX_AGE } from './oidc.mjs';
 import { audience, marker, validPolicy, INSTANCE_MARKER } from './instance-policy.mjs';
 const POLICY={schemaVersion:1,productionEnabled:true,instanceId:'npp-a',
-  repository:{fullName:'example/fbmn-a',id:101,ownerId:301684921},
+  repository:{fullName:'example/fbmn-a',id:101,ownerId:301684921,ownerType:'User',releaseActorId:301684921},
   environment:'fbmn-instance-production',applicationId:'vn.fbmn.sales.a',signerSha256:'a'.repeat(64),
   accountId:'a'.repeat(32),bucket:'releases-a',worker:'release-a',origin:'https://release-a.example.invalid'};
 const OTHER={...POLICY,instanceId:'npp-b',repository:{...POLICY.repository,fullName:'example/fbmn-b',id:102},
@@ -45,6 +45,15 @@ const claims=()=>{const now=Math.floor(Date.now()/1000);return {
 test('OIDC trust boundaries and real RS256 signature verification',async()=>{
   const c=claims();
   assert.ok(validPolicy(POLICY)); assert.ok(validPolicy(OTHER));
+  const org={...POLICY,repository:{...POLICY.repository,ownerType:'Organization',ownerId:987654,releaseActorId:246810}};
+  const orgClaims={...c,repository_owner_id:'987654',actor_id:'246810',
+    sub:'repo:'+org.repository.fullName+':environment:'+org.environment};
+  assert.equal(validPolicy(org),true);
+  assert.equal(allowedRaw(orgClaims,org),true);
+  assert.equal(allowedRaw({...orgClaims,actor_id:'987654'},org),false);
+  assert.equal(allowedRaw({...orgClaims,actor_id:'301684921'},org),false);
+  assert.equal(validPolicy({...org,repository:{...org.repository,releaseActorId:987654}}),false);
+  assert.equal(validPolicy({...POLICY,repository:{...POLICY.repository,releaseActorId:42}}),false);
   assert.ok(claimsAllowed(c));
   assert.equal(allowedRaw(c,OTHER),false);
   assert.equal(allowedRaw(c,undefined),false);

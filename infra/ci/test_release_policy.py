@@ -29,6 +29,7 @@ class FakeGithub:
         self.branch = "main"
         self.permission = "admin"
         self.actual_id = self.repo["id"]
+        self.owner_type = self.repo["ownerType"]
         self.calls = []
         self.merge = True
 
@@ -39,7 +40,7 @@ class FakeGithub:
         assert path.startswith(prefix)
         p = path[len(prefix):]
         repo = {"id": self.actual_id, "full_name": self.repo["fullName"],
-                "owner": {"id": self.repo["ownerId"]}, "default_branch": "main"}
+                "owner": {"id": self.repo["ownerId"], "type": self.owner_type}, "default_branch": "main"}
         if p == "":
             return repo
         if p == "/environments/" + self.name:
@@ -51,7 +52,7 @@ class FakeGithub:
             return {"name": "FBMN_RELEASE_POLICY", "value": json.dumps(self.policy)}
         if p == "/collaborators/owner/permission":
             return {"permission": self.permission, "user":
-                    {"id": self.repo["ownerId"], "login": "owner", "type": "User"}}
+                    {"id": self.repo["releaseActorId"], "login": "owner", "type": "User"}}
         if p.startswith("/issues/"):
             return {"number": self.repo["issue"], "state": "open"}
         if p == "/git/ref/heads/main":
@@ -98,11 +99,23 @@ class ProtectedReleaseTests(unittest.TestCase):
         self.assertFalse(plan["productionAuthorized"])
         self.assertEqual(plan["plan"]["instanceId"], self.a["instanceId"])
         for field, bad in (("main", "c"*40), ("ci", "failure"), ("pr_ci", "failure"),
-                           ("branch", "*"), ("permission", "write"), ("actual_id", 999), ("merge", False)):
+                           ("branch", "*"), ("permission", "write"), ("actual_id", 999), ("owner_type", "Organization"), ("merge", False)):
             invalid = FakeGithub(self.a, self.platform)
             setattr(invalid, field, bad)
             with self.subTest(field=field), self.assertRaises(ValueError):
                 preflight("api", self.a, self.platform, env, e, invalid)
+
+    def test_organization_release_actor_must_be_current_admin(self):
+        self.a["repository"].update({"ownerType": "Organization", "ownerId": 987654, "releaseActorId": 246810})
+        env, e = event(self.a)
+        get = FakeGithub(self.a, self.platform)
+        self.assertFalse(preflight("api", self.a, self.platform, env, e, get)["productionAuthorized"])
+        get.permission = "write"
+        with self.assertRaises(ValueError):
+            preflight("api", self.a, self.platform, env, e, get)
+        for actor in ("987654", "42"):
+            with self.assertRaises(ValueError):
+                preflight("api", self.a, self.platform, {**env, "GITHUB_ACTOR_ID": actor}, e, get)
 
     def test_cross_instance_and_protected_policy_mismatch(self):
         env, e = event(self.a)

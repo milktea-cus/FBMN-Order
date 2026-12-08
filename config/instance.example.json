@@ -7,7 +7,9 @@
     "fullName": null,
     "id": null,
     "ownerId": null,
-    "issue": null
+    "issue": null,
+    "ownerType": null,
+    "releaseActorId": null
   },
   "backend": {
     "prismaProjectId": null,

@@ -65,7 +65,7 @@ def admin_worker_policy(instance):
     b, c, a, r = (instance[k] for k in ("backend", "cloudflare", "admin", "repository"))
     return {"schemaVersion": 1, "productionEnabled": instance["productionEnabled"],
             "instanceId": instance["instanceId"],
-            "repository": {k: r[k] for k in ("fullName", "id", "ownerId")},
+            "repository": {k: r[k] for k in ("fullName", "id", "ownerId", "ownerType", "releaseActorId")},
             "environment": INSTANCE_ENV, "applicationId": a["applicationId"],
             "signerSha256": a["signerSha256"], "accountId": c["accountId"],
             "bucket": c["releaseBucket"], "worker": c["releaseWorker"], "origin": c["releaseOrigin"]}
@@ -168,12 +168,13 @@ def verify_reviewed_main(repo, env, admin_package, get):
     actual = get(prefix)
     require(actual.get("id") == repo["id"] and actual.get("full_name") == repo["fullName"]
             and (actual.get("owner") or {}).get("id") == repo["ownerId"]
+            and (actual.get("owner") or {}).get("type") == repo["ownerType"]
             and actual.get("default_branch") == "main", "actual repository identity")
     permission = get(prefix + "/collaborators/" + actor + "/permission")
     user = permission.get("user") or {}
-    require(user.get("id") == repo["ownerId"] and user.get("login") == actor
+    require(user.get("id") == repo["releaseActorId"] and user.get("login") == actor
             and user.get("type") == "User" and permission.get("permission") == "admin",
-            "current owner access")
+            "current authorized human release actor access")
     if "issue" in repo:
         issue = get(prefix + "/issues/" + str(repo["issue"]))
         require(issue.get("number") == repo["issue"] and issue.get("state") == "open"

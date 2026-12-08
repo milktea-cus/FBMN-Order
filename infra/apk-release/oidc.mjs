@@ -13,6 +13,7 @@ const decode = s => JSON.parse(new TextDecoder().decode(bytes64(s)));
 export function claimsFailure(c, policy, now = Math.floor(Date.now()/1000)) {
   if (!validPolicy(policy)) return 'policy';
   const repo=policy.repository.fullName, ownerId=String(policy.repository.ownerId), repoId=String(policy.repository.id);
+  const actorId=String(policy.repository.releaseActorId);
   const [owner,name]=repo.split('/');
   const workflow=repo+'/.github/workflows/apk-release.yml@refs/heads/main';
   const subjects=new Set(['repo:'+repo+':environment:'+policy.environment,
@@ -25,14 +26,14 @@ export function claimsFailure(c, policy, now = Math.floor(Date.now()/1000)) {
     repository: c.repository === repo,
     repository_id: c.repository_id === repoId,
     repository_owner_id: c.repository_owner_id === ownerId,
-    actor_id: c.actor_id === ownerId,
+    actor_id: c.actor_id === actorId,
     run_attempt: c.run_attempt === '1',
     runner_environment: c.runner_environment === 'github-hosted',
     ref_type: c.ref_type === 'branch',
     workflow_sha: c.workflow_sha === c.sha,
     ref: c.ref === 'refs/heads/main',
     event_name: c.event_name === 'workflow_dispatch' ||
-      (c.event_name === 'issue_comment' && c.actor_id === ownerId),
+      (c.event_name === 'issue_comment' && c.actor_id === actorId),
     workflow_ref: c.workflow_ref === workflow,
     job_workflow_ref: !c.job_workflow_ref || c.job_workflow_ref === workflow,
     environment: c.environment === policy.environment,

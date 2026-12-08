@@ -5,7 +5,9 @@
     "releaseRepository": {
       "fullName": "milktea-cus/FBMN-Order",
       "id": 1487165614,
-      "ownerId": 301684921
+      "ownerId": 301684921,
+      "ownerType": "User",
+      "releaseActorId": 301684921
     },
     "distribution": "google-play",
     "playReleaseEnabled": false,
