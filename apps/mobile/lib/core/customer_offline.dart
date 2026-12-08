@@ -35,7 +35,10 @@ OfflineRow _group(OfflineRow g){
       g['sortOrder'] is! int||(g['sortOrder'] as int)<0||(g['sortOrder'] as int)>100000){
     _bad();
   }
-  return {for(final k in ['id','name','active','sortOrder']) k:g[k]};
+  if(g['line']!=null&&!const ['NOTEBOOK','STATIONERY'].contains(g['line']))_bad();
+  if(g['code']!=null&&!_text(g['code'],32))_bad();
+  return {for(final k in ['id','name','active','sortOrder']) k:g[k],
+    for(final k in ['line','code'])if(g.containsKey(k))k:g[k]};
 }
 List<OfflineRow> offlineCatalog(Object? raw,{bool hidePrices=false}){
   final rows=_rows(raw);
@@ -52,6 +55,9 @@ OfflineRow _product(OfflineRow p,Set<String> seen,bool hidePrices){
         .every((key)=>_price(p[key]))){
     _bad();
   }
+  if(p['productLine']!=null&&!const ['NOTEBOOK','STATIONERY'].contains(p['productLine']))_bad();
+  if(p['groupCode']!=null&&!_text(p['groupCode'],32))_bad();
+  for(final key in ['retailEnabled','retailOrderable','sellableAvailable']){if(p.containsKey(key)&&p[key] is! bool)_bad();}
   final variants=_rows(p['searchVariants']);
   if(variants.length>40||p['hasVariants']!=variants.isNotEmpty)_bad();
   final ids=<String>{},clean=<OfflineRow>[];
@@ -61,13 +67,17 @@ OfflineRow _product(OfflineRow p,Set<String> seen,bool hidePrices){
         v['active']!=true||!_price(v['priceVnd'])){
       _bad();
     }
-    clean.add({for(final k in ['id','sku','value1','value2','active','priceVnd']) k:hidePrices&&k=='priceVnd'?null:v[k]});
+    if(v.containsKey('retailOrderable')&&v['retailOrderable'] is! bool)_bad();
+    if(v['imageKey']!=null&&!_text(v['imageKey'],256))_bad();
+    clean.add({for(final k in ['id','sku','value1','value2','active','priceVnd']) k:hidePrices&&k=='priceVnd'?null:v[k],
+      for(final k in ['retailOrderable','imageKey'])if(v.containsKey(k))k:v[k]});
   }
   final packs=catalogPackRows(p);
   return {
     if(packs.isNotEmpty)'packs':[for(final pack in packs) {...pack,if(hidePrices)'priceVnd':null}],
     for(final k in ['id','groupId','groupName','sku','name','unit','active','imageKey','priceVnd',
       'minPriceVnd','maxPriceVnd','hasVariants','groupActive','sellableMinPriceVnd','sellableMaxPriceVnd']) k:hidePrices&&_priceFields.contains(k)?null:p[k],
+    for(final k in ['productLine','groupCode','retailEnabled','retailOrderable','sellableAvailable'])if(p.containsKey(k))k:p[k],
     'searchVariants':clean,
   };
 }
@@ -118,6 +128,7 @@ List<OfflineRow> draftLines(OfflineRow product,List<Map<String,Object?>> refs){
     OfflineRow? variant;
     for(final v in variants){if(v['id']==ref['variantId']){variant=v;break;}}
     if(ref['variantId']!=null&&variant==null)_bad();
+    if(!catalogRetailOrderable(product,variant))throw const AuthFailure('product_unavailable',400);
     result.add({'productId':product['id'],'variantId':ref['variantId'],'quantity':ref['quantity'],
       'name':product['name'],'variantName':variant==null?'':[variant['value1'],variant['value2']]
         .whereType<String>().where((s)=>s.isNotEmpty).join(' / ')});

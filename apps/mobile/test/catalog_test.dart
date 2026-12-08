@@ -310,7 +310,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(input('Tên danh mục'),findsOneWidget);
     await tester.enterText(input('Tên danh mục'),'Danh mục thử');
-    await tester.pumpAndSettle();
+    await tester.ensureVisible(input('Mã danh mục'));
+    await tester.enterText(input('Mã danh mục'),'F01');
+    FocusManager.instance.primaryFocus?.unfocus();await tester.pumpAndSettle();
+    final lineField=find.byKey(const ValueKey('catalog-group-line'));
+    expect(lineField,findsOneWidget);
+    await tester.ensureVisible(lineField);await tester.tap(lineField);await tester.pumpAndSettle();
+    await tester.tap(find.text('VPP').last);await tester.pumpAndSettle();
+    expect(tester.state<FormFieldState<String>>(lineField).value,'STATIONERY');
     await tester.tap(find.widgetWithText(FilledButton,'Lưu'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog),findsOneWidget);
@@ -332,6 +339,8 @@ void main() {
     await tester.ensureVisible(saveProduct);
     await tester.tap(saveProduct);
     await tester.pumpAndSettle();
+    expect(api.groups.single['line'],'STATIONERY');
+    expect(api.groups.single['code'],'F01');
     expect(api.saved?['groupId'],'new-group');
     expect(api.saved?['name'],'Sản phẩm thử');
     expect(find.byType(AlertDialog),findsNothing);

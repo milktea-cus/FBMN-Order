@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { OrderStatusHistory, Prisma, PrismaClient } from "@prisma/client";
+import type { OrderStatusHistory, Prisma, PrismaClient, ProductLine } from "@prisma/client";
 import { authenticatedAccount } from "./accounts";
 import { customerPriceAccess, priceProjection, requireCustomerPrice, requirePriceApproval, supportsHiddenPrices } from "./price-access";
 import { ApiError, NeonAuth, checkOrigin, sessionToken } from "./neon-auth";
@@ -8,11 +8,12 @@ import { json, keys, optionalField } from "./request-fields";
 import { notifyNewOrder } from "./notification-routes";
 import { withOrderCode } from "./order-code";
 import {loadPackLinks,packAvailable} from "./product-packs";
+import {retailAllowed} from "./sale-policy";
 
 type Send = (res: ServerResponse, status: number, data: Record<string, unknown>) => void;
 type Tx = Prisma.TransactionClient;
 type Ref = {productId:string; variantId:string|null; quantity:number};
-export type Line = Ref & {sku:string; name:string; variantName:string; unit:string; unitPriceVnd:number; available:boolean};
+export type Line = Ref & {sku:string; name:string; variantName:string; unit:string; unitPriceVnd:number; available:boolean; productLine?:ProductLine; unitsPerCarton?:number};
 type Cart = {version:string|null; lines:Line[]};
 const maxLines = 40;
 const maxQuantity = 999;
@@ -97,13 +98,14 @@ export async function quote(tx:Tx,refs:Ref[],prior:Line[]=[]):Promise<Line[]> {
     const v=p?.variants.find(x=>x.id===ref.variantId);
     const price=v?.priceVnd??p?.priceVnd;
     if(!p?.active || !p.group.active || (p.variants.length>0?!v?.active:ref.variantId!==null) ||
-        (pack&&!packAvailable(pack)) || price===undefined || price<0n || price>1_000_000_000_000n){
+        price===undefined || (pack?!packAvailable(pack):!retailAllowed(p,price))){
       const old=prior.find(x=>key(x)===key(ref)||key(x)===key(refs[index]!));
       if(!old) return bad("product_unavailable");
       return {...old,quantity:ref.quantity,available:false};
     }
     return {...ref,sku:v?.sku??p.sku,name:p.name,variantName:v?[v.value1,v.value2].filter(Boolean).join(" · "):"",
-      unit:p.unit,unitPriceVnd:Number(price),available:true};
+      unit:p.unit,unitPriceVnd:Number(price),available:true,
+      ...(p.group.line?{productLine:p.group.line}:{}),...(pack?{unitsPerCarton:pack.unitsPerCarton}:{})};
   });
 }
 function checkVersion(cart:Cart,expected:string|null) {
@@ -135,6 +137,7 @@ export function orderDetail(o:FullOrder,includeCustomerIdentity=false) {
     items:o.items.map(i=>({id:i.id,productId:i.productId,
       variantId:s?.lines.find(l=>l.productId===i.productId&&l.sku===i.skuSnapshot)?.variantId??null,
       sku:i.skuSnapshot,name:i.nameSnapshot,unit:i.unitSnapshot,quantity:i.quantity,
+       ...(i.productLineSnapshot?{productLine:i.productLineSnapshot}:{}),...(i.unitsPerCartonSnapshot!==null?{unitsPerCarton:i.unitsPerCartonSnapshot}:{}),
       unitPriceVnd:Number(i.unitPriceVnd),lineTotalVnd:Number(i.lineTotalVnd)}))};
 }
 async function existing(tx:Tx,customerId:string,idempotencyKey:string,hash:string) {
@@ -162,7 +165,7 @@ async function checkout(db:PrismaClient,customerId:string,userId:string,b:Record
       if(!cart.lines.length) return bad("cart_empty");
       const lines=await quote(tx,cart.lines.map(({productId,variantId,quantity})=>({productId,variantId,quantity})),cart.lines);
       if(lines.some(l=>!l.available)) return bad("product_unavailable");
-      if(lines.some((l,i)=>l.unitPriceVnd!==cart.lines[i]?.unitPriceVnd || l.sku!==cart.lines[i]?.sku))
+      if(lines.some((l,i)=>l.unitPriceVnd!==cart.lines[i]?.unitPriceVnd || l.sku!==cart.lines[i]?.sku || l.unit!==cart.lines[i]?.unit || l.unitsPerCarton!==cart.lines[i]?.unitsPerCarton || l.productLine!==cart.lines[i]?.productLine))
         return bad("order_price_changed");
       const address=await tx.customerAddress.findFirst({where:{id:addressId,customerId},include:{location:true}});
       if(!address) return bad("address_required");
@@ -176,6 +179,7 @@ async function checkout(db:PrismaClient,customerId:string,userId:string,b:Record
         totalVnd:BigInt(total(lines)),recipient:address.recipient,phone:address.phone,addressSnapshot:address.address,notes,
         items:{create:lines.map(l=>({productId:l.productId,skuSnapshot:l.sku,
           nameSnapshot:l.variantName?l.name+" · "+l.variantName:l.name,unitSnapshot:l.unit,quantity:l.quantity,
+           productLineSnapshot:l.productLine??null,unitsPerCartonSnapshot:l.unitsPerCarton??null,
           unitPriceVnd:BigInt(l.unitPriceVnd),lineTotalVnd:BigInt(l.unitPriceVnd)*BigInt(l.quantity)}))},
         checkout:{create:{requestHash:hash,snapshotJson:JSON.stringify(details)}},
         history:{create:{actorId:userId,toStatus:"NEW",createdAt:new Date()}}},include:orderInclude});
@@ -202,8 +206,8 @@ async function purchasedProducts(db:PrismaClient,customerId:string,offset:number
       const exact=!!p&&(p.variants.length?!!variant:p.sku===v.skuSnapshot);
       const price=variant?.priceVnd??p?.priceVnd;
       const pack=v.productId?packs.get(v.productId):undefined;
-      const available=(!pack||packAvailable(pack))&&exact&&!!p?.active&&p.group.active&&
-        (p.variants.length===0||!!variant?.active)&&price!==undefined&&price>=0n&&price<=1_000_000_000_000n;
+      const available=exact&&!!p?.active&&p.group.active&&
+        (p.variants.length===0||!!variant?.active)&&price!==undefined&&(pack?packAvailable(pack):retailAllowed(p,price));
       return {productId:v.productId,variantId:variant?.id??null,sku:v.skuSnapshot,
         name:exact?p!.name:v._max.nameSnapshot,unit:exact?p!.unit:v._max.unitSnapshot,
         variantName:variant?[variant.value1,variant.value2].filter(Boolean).join(" · "):"",
@@ -303,7 +307,8 @@ export function orderingRoutes(db:PrismaClient,neon:NeonAuth,wakePush:()=>void=(
             const ref:Ref={productId:item.productId,variantId:original.variantId,quantity:item.quantity};
             try {
               const [line]=await quote(tx,[ref]);
-              if(!line||line.sku!==item.skuSnapshot){skipped.push(item.nameSnapshot);continue;}
+              if(!line||line.sku!==item.skuSnapshot||line.unit!==item.unitSnapshot||
+                 (item.unitsPerCartonSnapshot!==null&&line.unitsPerCarton!==item.unitsPerCartonSnapshot)){skipped.push(item.nameSnapshot);continue;}
             } catch(error){if(error instanceof ApiError&&error.code==="product_unavailable"){skipped.push(item.nameSnapshot);continue;}throw error;}
             const match=refs.find(l=>key(l)===key(ref));
             if(ref.quantity>maxQuantity || (match?match.quantity+ref.quantity>maxQuantity:refs.length>=maxLines)){

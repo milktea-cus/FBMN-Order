@@ -701,6 +701,7 @@ class _OrderProductPickerState extends State<_OrderProductPicker>{
     }catch(e){fail(e);}finally{if(mounted)setState(()=>busy=false);}
   }
   void select(Map<String,dynamic> p,Map<String,dynamic>? v){
+    if(!catalogRetailOrderable(p,v))return;
     Navigator.pop(context,_LineDraft(null,itemId(p),v==null?null:itemId(v),asText(v?['sku']??p['sku']),
       v==null?asText(p['name']):'${p['name']} · ${[v['value1'],v['value2']].whereType<String>().where((x)=>x.isNotEmpty).join(' · ')}',
       asText(p['unit']),1,(v?['priceVnd']??p['priceVnd']) as int));
@@ -751,7 +752,7 @@ class _OrderProductPickerState extends State<_OrderProductPicker>{
                 title:Text(asText(x['name'])),
                 subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
                   Text(x['legacyVariantPriceUnknown']==true?'Chọn phân loại để xem giá':
-                    '${x['matchedPriceVnd'] is int ? money(x['matchedPriceVnd']) : priceRange(x)} / ${asText(x['unit'])}',style:catalogPriceStyle(context)),
+                    '${x['matchedPriceVnd'] is int ? money(x['matchedPriceVnd']) : priceRange(x)} / ${catalogSaleUnit(x)}',style:catalogPriceStyle(context)),
                   if(packPriceLabel(x).isNotEmpty)Text(packPriceLabel(x),style:catalogPriceStyle(context)),
                   if(quickSkuLabel(x).isNotEmpty)Text(quickSkuLabel(x)),
                   if(x['hasVariants']==true)const Text('Có phân loại'),
@@ -759,11 +760,11 @@ class _OrderProductPickerState extends State<_OrderProductPicker>{
                 trailing:const Icon(Icons.chevron_right),onTap:blocked?null:()=>open(x)),
               if(next!=null)TextButton(onPressed:blocked?null:()=>load(more:true),child:const Text('Xem thêm')),
             ]else if(variants.isEmpty&&p['active']==true)...[
-              ListTile(title:Text(asText(p['name'])),trailing:Text(money(p['priceVnd']),style:catalogPriceStyle(context)),onTap:()=>select(p,null)),
+              if(catalogRetailOrderable(p))ListTile(title:Text(asText(p['name'])),trailing:Text(money(p['priceVnd']),style:catalogPriceStyle(context)),onTap:()=>select(p,null)),
               for(final pack in packs)ListTile(title:Text('${pack['unit']} · ${pack['sku']}'),
                 trailing:Text(money(pack['priceVnd']),style:catalogPriceStyle(context)),onTap:()=>selectPack(p,pack,null)),
             ]else for(final v in variants.where((x)=>x['active']==true&&p['active']==true))...[
-              ListTile(title:Text('${v['value1']} ${asText(v['value2'])}'),subtitle:Text(asText(v['sku'])),
+              if(catalogRetailOrderable(p,v))ListTile(title:Text('${v['value1']} ${asText(v['value2'])}'),subtitle:Text(asText(v['sku'])),
                 trailing:Text(money(v['priceVnd']??p['priceVnd']),style:catalogPriceStyle(context)),onTap:()=>select(p,v)),
               for(final pack in packs.where((x)=>x['baseVariantId']==v['id']))
                 ListTile(title:Text('${pack['unit']} · ${pack['sku']}'),

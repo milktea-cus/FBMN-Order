@@ -51,7 +51,7 @@ _ReadPolicy? _readPolicy(String path, String method, Map<String, Object?>? body)
 
 Set<ReadDomain> _writeDomains(String path, String method, Map<String, Object?>? body) {
   if (method == 'GET' || _readPolicy(path, method, body) != null) return {};
-  if (path == '/api/v1/admin/catalog/prices/import' && body?['mode'] == 'preview') return {};
+  if (const ['/api/v1/admin/catalog/prices/import','/api/v1/admin/catalog/catalog/import'].contains(path) && body?['mode'] == 'preview') return {};
   if (path.startsWith('/api/v1/admin/catalog/')) {
     // Reports group and label historical sales using the current catalog.
     return {ReadDomain.groups, ReadDomain.products, ReadDomain.cart, ReadDomain.history, ReadDomain.reports};

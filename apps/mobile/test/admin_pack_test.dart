@@ -33,7 +33,7 @@ void main(){
     FocusManager.instance.primaryFocus?.unfocus();await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Lưu SKU thùng'));
     await tester.tap(find.text('Lưu SKU thùng'));await tester.pumpAndSettle();
-    expect(written,{'priceVnd':650,'expectedPriceVnd':550,'active':false,'expectedActive':false});
+    expect(written,{'priceVnd':650,'expectedPriceVnd':550,'active':false,'expectedActive':false,'unitsPerCarton':6,'expectedUnitsPerCarton':6});
     expect(find.text('650đ / Thùng'),findsOneWidget);
     expect(find.text('100đ / Chai'),findsOneWidget);
   });
@@ -98,7 +98,7 @@ void main(){
     FocusManager.instance.primaryFocus?.unfocus();await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Lưu SKU thùng'));
     await tester.tap(find.text('Lưu SKU thùng'));await tester.pumpAndSettle();
-    expect(writes.single,{'priceVnd':650,'expectedPriceVnd':0,'active':true,'expectedActive':false});
+    expect(writes.single,{'priceVnd':650,'expectedPriceVnd':0,'active':true,'expectedActive':false,'unitsPerCarton':6,'expectedUnitsPerCarton':6});
     expect(find.text('Đang bán'),findsOneWidget);
     expect(find.text('650đ / Thùng'),findsOneWidget);
   });

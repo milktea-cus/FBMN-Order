@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import { parseImageOrigin } from "./config";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Prisma, type PrismaClient } from "@prisma/client";
-import { authenticatedAccount } from "./accounts";
+import { Prisma, type PrismaClient, type ProductLine } from "@prisma/client";
+import { authenticatedAccount, type Account } from "./accounts";
 import { priceProjection, requirePriceApproval, supportsHiddenPrices, userPriceAccess } from "./price-access";
 import { ApiError, NeonAuth, checkOrigin, sessionToken } from "./neon-auth";
 import { json, keys, field, optionalField } from "./request-fields";
+import {retailAllowed,allowedPackUnit} from "./sale-policy";
+import {assertCurrentAdmin,assertNppRunning} from "./admin-access";
 import {assertLegacyProductEdit,listPacks,stagePack,editPack,discardPack,hasPackSchema,catalogPacks,groupedSearchPageIds,loadPackLinks,packImage} from "./product-packs";
 
 type Send = (res: ServerResponse, status: number, data: Record<string, unknown>) => void;
@@ -46,14 +48,14 @@ export async function verifyImages(keys: (string|null|undefined)[], configuredOr
     if(found.some(v=>!v)) throw new ApiError(400,"invalid_image");
   }
 }
-const groupSelect = {id:true,name:true,active:true,sortOrder:true} as const;
+export const groupSelect = {id:true,name:true,code:true,line:true,active:true,sortOrder:true} as const;
 const includes = {details:true,variants:{orderBy:[{sortOrder:"asc"},{id:"asc"}]},group:{select:groupSelect}} satisfies Prisma.ProductInclude;
 type Item = Prisma.ProductGetPayload<{include:typeof includes}>;
 export const summarySelect={id:true,groupId:true,sku:true,name:true,unit:true,active:true,imageKey:true,priceVnd:true,
-  group:{select:{name:true}},variants:{select:{active:true,priceVnd:true}}} satisfies Prisma.ProductSelect;
+  retailEnabled:true,group:{select:{name:true,code:true,line:true,active:true}},variants:{select:{active:true,priceVnd:true}}} satisfies Prisma.ProductSelect;
 type SummaryItem=Prisma.ProductGetPayload<{select:typeof summarySelect}>;
-const searchIndexSelect={...summarySelect,group:{select:{name:true,active:true}},
-  variants:{select:{id:true,active:true,priceVnd:true,sku:true,value1:true,value2:true},
+const searchIndexSelect={...summarySelect,
+  variants:{select:{id:true,active:true,priceVnd:true,sku:true,value1:true,value2:true,imageKey:true},
     orderBy:{id:"asc"}}} satisfies Prisma.ProductSelect;
 const searchIndexPageSize=100;
 // Keep every response below the mobile transport's 256 KiB byte limit.
@@ -82,38 +84,70 @@ function record(value:unknown):Record<string,unknown> {
   return value as Record<string,unknown>;
 }
 function price(value:unknown) { return BigInt(integer(value,0,1_000_000_000_000)); }
+function parseLine(value:unknown):ProductLine {
+  if(value!=="NOTEBOOK"&&value!=="STATIONERY")throw new ApiError(400,"invalid_group_line");
+  return value;
+}
+function groupCode(body:Record<string,unknown>){
+  const code=field(body,"code",32).toUpperCase();
+  if(!/^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(code))throw new ApiError(400,"invalid_group_code");
+  return code;
+}
+function gallery(body:Record<string,unknown>){
+  if(body.galleryKeys===undefined)return undefined;
+  if(!Array.isArray(body.galleryKeys)||body.galleryKeys.length>12)throw new ApiError(400,"invalid_image");
+  const result=body.galleryKeys.map(key=>{
+    if(typeof key!=="string"||!publicImage(key))throw new ApiError(400,"invalid_image");
+    return key;
+  });
+  if(new Set(result).size!==result.length)throw new ApiError(400,"invalid_image");
+  return result;
+}
+function galleryView(json:string){
+  try{const keys:unknown=JSON.parse(json);return Array.isArray(keys)?keys.filter((k):k is string=>typeof k==="string"&&!!publicImage(k)).slice(0,12):[];}
+  catch{return [];}
+}
+function variantRetail(product:SummaryItem,v:{active:boolean;priceVnd:bigint|null}){
+  return product.active&&product.group.active&&v.active&&retailAllowed(product,v.priceVnd??product.priceVnd);
+}
 export function presentSummary(product:SummaryItem,admin:boolean) {
-  const variants=admin?product.variants:product.variants.filter(v=>v.active);
-  const prices=product.variants.length?variants.map(v=>v.priceVnd??product.priceVnd):[product.priceVnd];
-  const min=prices.length?prices.reduce((a,b)=>a<b?a:b):product.priceVnd;
-  const max=prices.length?prices.reduce((a,b)=>a>b?a:b):product.priceVnd;
-  return {id:product.id,groupId:product.groupId,groupName:product.group.name,
+  const active=product.active&&product.group.active;
+  const retailPrices=product.variants.length?product.variants.filter(v=>variantRetail(product,v)).map(v=>v.priceVnd??product.priceVnd):
+    active&&retailAllowed(product,product.priceVnd)?[product.priceVnd]:[];
+  const prices=admin?(product.variants.length?product.variants.map(v=>v.priceVnd??product.priceVnd):[product.priceVnd]):retailPrices;
+  const min=prices.length?prices.reduce((a,b)=>a<b?a:b):null;
+  const max=prices.length?prices.reduce((a,b)=>a>b?a:b):null;
+  return {id:product.id,groupId:product.groupId,groupName:product.group.name,groupCode:product.group.code,productLine:product.group.line,
     sku:product.sku,name:product.name,unit:product.unit,active:product.active,imageKey:publicImage(product.imageKey),
-    priceVnd:Number(product.priceVnd),minPriceVnd:Number(min),maxPriceVnd:Number(max),
+    retailEnabled:product.retailEnabled,retailOrderable:retailPrices.length>0,
+    priceVnd:admin||retailPrices.length?Number(product.priceVnd):null,minPriceVnd:min===null?null:Number(min),maxPriceVnd:max===null?null:Number(max),
     hasVariants:product.variants.length>0};
 }
 function present(product:Item,admin:boolean,detail:boolean) {
   const variants=admin?product.variants:product.variants.filter(v=>v.active);
   return {...presentSummary(product,admin),
-    ...(detail?{groupActive:product.group.active,description:product.details?.description??"",optionName1:product.details?.optionName1??null,
+    ...(detail?{groupActive:product.group.active,galleryKeys:galleryView(product.galleryJson),description:product.details?.description??"",optionName1:product.details?.optionName1??null,
       optionName2:product.details?.optionName2??null,variants:variants.map(v=>({
-        id:v.id,sku:v.sku,value1:v.value1,value2:v.value2,active:v.active,sortOrder:v.sortOrder,imageKey:publicImage(v.imageKey),
-        priceOverrideVnd:v.priceVnd===null?null:Number(v.priceVnd),priceVnd:Number(v.priceVnd??product.priceVnd),
+        id:v.id,sku:v.sku,value1:v.value1,value2:v.value2,active:v.active,sortOrder:v.sortOrder,imageKey:publicImage(v.imageKey),galleryKeys:galleryView(v.galleryJson),
+        retailOrderable:variantRetail(product,v),
+        priceOverrideVnd:(admin||variantRetail(product,v))&&v.priceVnd!==null?Number(v.priceVnd):null,
+        priceVnd:admin||variantRetail(product,v)?Number(v.priceVnd??product.priceVnd):null,
       }))}:{})};
 }
 export const visible:Prisma.ProductWhereInput={active:true,group:{active:true},OR:[{variants:{none:{}}},{variants:{some:{active:true}}}]};
-// Do not reference the additive relation until the schema has been migrated.
 export function retailVisible(schema:boolean):Prisma.ProductWhereInput{
   return schema?{AND:[visible,{cartonPack:{is:null}}]}:visible;
 }
 type CatalogPack=Awaited<ReturnType<typeof catalogPacks>> extends Map<string,infer P>?P:never;
-export function withCatalogPacks<T extends {id:string}>(p:T,packs:Map<string,CatalogPack>){
-  const list=packs.get(p.id);
-  return {...p,...(list?.length?{packs:list}:{})};
+export function withCatalogPacks<T extends {id:string;retailOrderable:boolean;minPriceVnd:number|null;maxPriceVnd:number|null}>(p:T,packs:Map<string,CatalogPack>,admin=false){
+  const list=packs.get(p.id)??[];
+  const sellableAvailable=p.retailOrderable||list.length>0;
+  return {...p,sellableAvailable,...(list.length?{packs:list}:{}),
+    ...(!admin&&!p.retailOrderable&&list.length?{minPriceVnd:Math.min(...list.map(x=>x.priceVnd)),maxPriceVnd:Math.max(...list.map(x=>x.priceVnd))}:{})};
 }
 
 function parseProduct(body:Record<string,unknown>, editing:boolean) {
-  keys(body,["groupId","sku","name","unit","priceVnd","active","description","optionName1","optionName2","variants","imageKey"]);
+  keys(body,["groupId","sku","name","unit","priceVnd","active","description","optionName1","optionName2","variants","imageKey","galleryKeys","retailEnabled"]);
   const optionName1=optionalField(body,"optionName1",40)??null;
   const optionName2=optionalField(body,"optionName2",40)??null;
   if(optionName2 && (!optionName1 || optionName1===optionName2)) throw new ApiError(400,"invalid_field");
@@ -121,29 +155,33 @@ function parseProduct(body:Record<string,unknown>, editing:boolean) {
       (!!optionName1)!==(body.variants.length>0)) throw new ApiError(400,"invalid_variants");
   const variants=body.variants.map((raw,index)=>{
     const v=record(raw);
-    keys(v,["id","sku","value1","value2","priceOverrideVnd","active","imageKey"]);
+    keys(v,["id","sku","value1","value2","priceOverrideVnd","active","imageKey","galleryKeys"]);
     const value1=field(v,"value1",60);
     const value2=optionName2?field(v,"value2",60):field(v,"value2",60,0);
     if(!optionName2 && value2) throw new ApiError(400,"invalid_variants");
     return {id:v.id===undefined?undefined:id(v,"id"),sku:sku(v),value1,value2,active:active(v),
-      sortOrder:index,imageKey:imageKey(v),priceVnd:v.priceOverrideVnd===null?null:price(v.priceOverrideVnd)};
+      sortOrder:index,imageKey:imageKey(v),galleryKeys:gallery(v),priceVnd:v.priceOverrideVnd===null?null:price(v.priceOverrideVnd)};
   });
   // The original schema allowed arbitrary SKU spelling. Updates must echo
   // the exact stored string, not pass it through the new-SKU normalizer.
+  if(body.retailEnabled!==undefined&&typeof body.retailEnabled!=="boolean")throw new ApiError(400,"invalid_field");
   const product={groupId:id(body,"groupId"),sku:editing?field(body,"sku",65536,0,false):sku(body),name:field(body,"name",160),
-    unit:field(body,"unit",40),priceVnd:price(body.priceVnd),active:active(body),imageKey:imageKey(body)};
+    unit:field(body,"unit",40),priceVnd:price(body.priceVnd),active:active(body),imageKey:imageKey(body),retailEnabled:body.retailEnabled as boolean|undefined};
   const all=[product.sku,...variants.map(v=>v.sku)];
   if(new Set(all.map(canonicalSku)).size!==all.length) throw new ApiError(400,"duplicate_sku");
   if(new Set(variants.map(v=>JSON.stringify([v.value1.toLowerCase(),v.value2.toLowerCase()]))).size!==variants.length ||
     new Set(variants.filter(v=>v.id).map(v=>v.id)).size!==variants.filter(v=>v.id).length)
     throw new ApiError(400,"duplicate_variant");
-  return {product,details:{description:field(body,"description",1000,0),optionName1,optionName2},variants};
+  const galleryKeys=gallery(body);
+  if((galleryKeys?.length??0)+variants.reduce((n,v)=>n+(v.galleryKeys?.length??0),0)>80)throw new ApiError(400,"invalid_image");
+  return {product,galleryKeys,details:{description:field(body,"description",1000,0),optionName1,optionName2},variants};
 }
 
-async function saveProduct(db:PrismaClient, productId:string|undefined, body:Record<string,unknown>, verify:typeof verifyImages) {
+async function saveProduct(db:PrismaClient, productId:string|undefined, body:Record<string,unknown>, verify:typeof verifyImages,actor:Account) {
   const data=parseProduct(body,productId!==undefined);
-  await verify([data.product.imageKey,...data.variants.map(v=>v.imageKey)]);
+  await verify([data.product.imageKey,...(data.galleryKeys??[]),...data.variants.flatMap(v=>[v.imageKey,...(v.galleryKeys??[])])]);
   return db.$transaction(async tx=>{
+    await assertNppRunning(tx);await assertCurrentAdmin(tx,actor);
     if(!await tx.productGroup.findUnique({where:{id:data.product.groupId}})) throw new ApiError(400,"invalid_group");
     const existing=productId?await tx.product.findUnique({where:{id:productId},include:includes}):null;
     if(productId&&!existing) throw new ApiError(404,"not_found");
@@ -175,10 +213,12 @@ async function saveProduct(db:PrismaClient, productId:string|undefined, body:Rec
       `);
       if(conflicts.length) throw new ApiError(400,"duplicate_sku");
     }
-    const saved=existing?await tx.product.update({where:{id:existing.id},data:data.product}):await tx.product.create({data:data.product});
+    const productData={...data.product,...(data.galleryKeys===undefined?{}:{galleryJson:JSON.stringify(data.galleryKeys)})};
+    const saved=existing?await tx.product.update({where:{id:existing.id},data:productData}):await tx.product.create({data:productData});
     await tx.productDetails.upsert({where:{productId:saved.id},create:{productId:saved.id,...data.details},update:data.details});
     for(const variant of data.variants) {
-      const {id:variantId,...v}=variant;
+      const {id:variantId,galleryKeys,...rest}=variant;
+      const v={...rest,...(galleryKeys===undefined?{}:{galleryJson:JSON.stringify(galleryKeys)})};
       if(variantId) await tx.productVariant.update({where:{id:variantId},data:v});
       else await tx.productVariant.create({data:{productId:saved.id,...v}});
     }
@@ -187,7 +227,7 @@ async function saveProduct(db:PrismaClient, productId:string|undefined, body:Rec
 }
 // Preview and apply use the same canonical-code lookup across products and
 // variants. A bad or ambiguous row prevents the entire batch from writing.
-async function importPrices(db:PrismaClient,body:Record<string,unknown>) {
+async function importPrices(db:PrismaClient,body:Record<string,unknown>,actor:Account) {
   keys(body,["mode","rows","preview"]);
   if(body.mode!=="preview"&&body.mode!=="apply") throw new ApiError(400,"invalid_field");
   if(!Array.isArray(body.rows)||body.rows.length<1||body.rows.length>200)
@@ -198,6 +238,7 @@ async function importPrices(db:PrismaClient,body:Record<string,unknown>) {
   });
   if(new Set(entries.map(v=>v.sku)).size!==entries.length) throw new ApiError(400,"duplicate_sku");
   return db.$transaction(async tx=>{
+    await assertNppRunning(tx);await assertCurrentAdmin(tx,actor);
     const codes=Prisma.join(entries.map(v=>v.sku));
     const matches=await tx.$queryRaw<{id:string;sku:string;kind:string;name:string;oldPrice:bigint}[]>(Prisma.sql`
       SELECT p.id, p.sku, 'PRODUCT' AS kind, p.name, p.priceVnd AS oldPrice
@@ -231,6 +272,142 @@ async function importPrices(db:PrismaClient,body:Record<string,unknown>) {
     }))};
   });
 }
+
+/** Create-only import of normalized Excel CSV rows. Repeated family rows are
+ * allowed only for distinct themes with identical base data. All validation,
+ * collision checks and writes are server-side; apply is one transaction. */
+export const catalogImportColumns=["line","groupCode","groupName","sku","name","unit","priceVnd","retailEnabled","active",
+  "theme","themeSku","themePriceVnd","themeActive","packSku","packUnit","unitsPerCarton","packPriceVnd","packActive",
+  "imageKey","galleryKeys","themeImageKey","themeGalleryKeys","description"] as const;
+type ImportPack={sku:string;themeSku:string|null;unit:string;unitsPerCarton:number;priceVnd:number;active:boolean};
+type ImportGroup={code:string;name:string;line:ProductLine};
+type ImportFamily={group:ImportGroup;base:Record<string,unknown>;variants:Record<string,unknown>[];packs:ImportPack[];rowNumbers:number[]};
+function importInteger(value:string,min=0,max=1_000_000_000_000){
+  if(!/^\d{1,13}$/.test(value))throw new ApiError(400,"invalid_field");
+  return integer(Number(value),min,max);
+}
+function importBoolean(value:string){
+  if(value!=="1"&&value!=="0")throw new ApiError(400,"invalid_field");
+  return value==="1";
+}
+function parseCatalogImport(raw:unknown){
+  if(!Array.isArray(raw)||raw.length<1||raw.length>40)throw new ApiError(400,"invalid_field");
+  const groups=new Map<string,ImportGroup>(),families=new Map<string,ImportFamily>(),usedSkus=new Set<string>();
+  const reserve=(sku:string)=>{
+    if(usedSkus.has(sku))throw new ApiError(400,"duplicate_sku");
+    usedSkus.add(sku);
+  };
+  const display:{row:number;sku:string;themeSku:string|null;packSku:string|null;groupCode:string;name:string}[]=[];
+  for(let i=0;i<raw.length;i++){
+    const b=record(raw[i]);keys(b,[...catalogImportColumns]);
+    const s=(key:typeof catalogImportColumns[number],max=1024)=>field(b,key,max,0);
+    const line=parseLine(s("line")),code=groupCode({code:s("groupCode")});
+    const group={code,name:field(b,"groupName",120),line};
+    const previousGroup=groups.get(code);
+    if(previousGroup&&JSON.stringify(previousGroup)!==JSON.stringify(group))throw new ApiError(400,"duplicate_group");
+    if([...groups.values()].some(g=>g.code!==code&&g.name===group.name))throw new ApiError(400,"duplicate_group");
+    groups.set(code,group);
+    const baseSku=sku(b),retailEnabled=importBoolean(s("retailEnabled")),baseActive=importBoolean(s("active"));
+    if(line==="NOTEBOOK"&&retailEnabled)throw new ApiError(400,"invalid_sale_unit");
+    const galleryList=(value:string)=>value?value.split("|").map(k=>k.trim()):[];
+    const base={groupId:"pending",sku:baseSku,name:field(b,"name",160),unit:field(b,"unit",40),
+      priceVnd:importInteger(s("priceVnd")),active:baseActive,retailEnabled,
+      imageKey:s("imageKey")||null,galleryKeys:galleryList(s("galleryKeys")),description:s("description",1000)};
+    if(base.unit==="Thùng")throw new ApiError(400,"invalid_sale_unit");
+    const theme=s("theme",60),themeSku=s("themeSku",64);
+    const themed=!!theme;
+    if(themed!==!!themeSku||(!themed&&[s("themePriceVnd"),s("themeActive"),s("themeImageKey"),s("themeGalleryKeys")].some(Boolean)))
+      throw new ApiError(400,"invalid_variants");
+    let family=families.get(baseSku);
+    if(family){
+      if(family.group.code!==code||JSON.stringify(family.base)!==JSON.stringify(base)||!themed||!family.variants.length)
+        throw new ApiError(400,"catalog_import_conflict");
+    }else{
+      reserve(baseSku);
+      family={group,base,variants:[],packs:[],rowNumbers:[]};families.set(baseSku,family);
+    }
+    let normalizedThemeSku:string|null=null;
+    if(themed){
+      normalizedThemeSku=sku({sku:themeSku});reserve(normalizedThemeSku);
+      family.variants.push({sku:normalizedThemeSku,value1:theme,value2:"",
+        priceOverrideVnd:s("themePriceVnd")?importInteger(s("themePriceVnd")):null,
+        active:importBoolean(s("themeActive")),imageKey:s("themeImageKey")||null,
+        galleryKeys:galleryList(s("themeGalleryKeys"))});
+    }
+    let normalizedPackSku:string|null=null;
+    if(s("packSku")){
+      normalizedPackSku=sku({sku:s("packSku")});reserve(normalizedPackSku);
+      const unit=field(b,"packUnit",40),packActive=importBoolean(s("packActive")),packPrice=importInteger(s("packPriceVnd"));
+      if(!allowedPackUnit(line,unit))throw new ApiError(400,"invalid_pack_unit");
+      if(packActive&&(!baseActive||packPrice===0||(themed&&family.variants.at(-1)?.active!==true)))
+        throw new ApiError(400,"pack_activation_unavailable");
+      if([base.name,theme].filter(Boolean).join(" · ").length>160)throw new ApiError(400,"invalid_pack_name");
+      family.packs.push({sku:normalizedPackSku,themeSku:normalizedThemeSku,unit,unitsPerCarton:importInteger(s("unitsPerCarton"),1,1_000_000),priceVnd:packPrice,active:packActive});
+    }else if([s("packUnit"),s("unitsPerCarton"),s("packPriceVnd"),s("packActive")].some(Boolean))
+      throw new ApiError(400,"invalid_pack_base");
+    family.rowNumbers.push(i+2);
+    display.push({row:i+2,sku:baseSku,themeSku:normalizedThemeSku,packSku:normalizedPackSku,groupCode:code,name:base.name});
+  }
+  const products=[...families.values()].map(f=>({group:f.group,packs:f.packs,rowNumbers:f.rowNumbers,
+    data:parseProduct({...f.base,optionName1:f.variants.length?"Chủ đề":null,optionName2:null,variants:f.variants},false)}));
+  const images=products.flatMap(({data})=>[data.product.imageKey,...(data.galleryKeys??[]),...data.variants.flatMap(v=>[v.imageKey,...(v.galleryKeys??[])])]);
+  if(new Set(images.filter(Boolean)).size>80)throw new ApiError(400,"invalid_image");
+  return {groups:[...groups.values()],products,images,codes:[...usedSkus],display};
+}
+export async function importCatalog(db:PrismaClient,body:Record<string,unknown>,actor:Account,verify:typeof verifyImages) {
+  keys(body,["mode","rows","preview"]);
+  if(body.mode!=="preview"&&body.mode!=="apply")throw new ApiError(400,"invalid_field");
+  const batch=parseCatalogImport(body.rows);
+  await verify(batch.images);
+  try{
+    return await db.$transaction(async tx=>{
+      await assertNppRunning(tx);await assertCurrentAdmin(tx,actor);
+      const existingGroups=await tx.productGroup.findMany({where:{OR:[{code:{in:batch.groups.map(g=>g.code)}},{name:{in:batch.groups.map(g=>g.name)}}]},
+        select:{id:true,code:true,name:true,line:true,active:true},orderBy:{id:"asc"}});
+      const conflicts=await tx.$queryRaw<{sku:string}[]>(Prisma.sql`
+        SELECT UPPER(TRIM(sku,char(9,10,11,12,13,32))) AS sku FROM products
+        WHERE UPPER(TRIM(sku,char(9,10,11,12,13,32))) IN (${Prisma.join(batch.codes)})
+        UNION ALL SELECT UPPER(TRIM(sku,char(9,10,11,12,13,32))) AS sku FROM product_variants
+        WHERE UPPER(TRIM(sku,char(9,10,11,12,13,32))) IN (${Prisma.join(batch.codes)})`);
+      const invalidGroups=new Set(batch.groups.filter(g=>existingGroups.some(e=>(e.code===g.code||e.name===g.name)&&
+        (e.code!==g.code||e.name!==g.name||e.line!==g.line||!e.active))).map(g=>g.code));
+      const duplicateCodes=new Set(conflicts.map(c=>c.sku));
+      const result=batch.display.map(row=>({...row,status:invalidGroups.has(row.groupCode)?"GROUP_CONFLICT":
+        [row.sku,row.themeSku,row.packSku].some(s=>s!==null&&duplicateCodes.has(s))?"DUPLICATE_SKU":"OK"}));
+      const valid=result.every(row=>row.status==="OK");
+      const preview=valid?createHash("sha256").update(JSON.stringify([body.rows,existingGroups])).digest("hex"):null;
+      if(body.mode==="apply"){
+        if(!valid||body.preview!==preview)throw new ApiError(409,"catalog_import_changed");
+        const ids=new Map<string,string>();
+        for(const group of batch.groups){
+          const prior=existingGroups.find(e=>e.code===group.code);
+          ids.set(group.code,prior?.id??(await tx.productGroup.create({data:{...group,active:true}})).id);
+        }
+        for(const f of batch.products){
+          const {data}=f;
+          const saved=await tx.product.create({data:{...data.product,groupId:ids.get(f.group.code)!,galleryJson:JSON.stringify(data.galleryKeys??[])}});
+          await tx.productDetails.create({data:{productId:saved.id,...data.details}});
+          const variantIds=new Map<string,string>();
+          for(const v of data.variants){
+            const {id:_,galleryKeys,...fields}=v;
+            const created=await tx.productVariant.create({data:{...fields,productId:saved.id,galleryJson:JSON.stringify(galleryKeys??[])}});
+            variantIds.set(v.sku,created.id);
+          }
+          for(const pack of f.packs){
+            const {themeSku,active:open,...input}=pack;
+            const staged=await stagePack(tx,saved.id,{...input,baseVariantId:themeSku===null?null:variantIds.get(themeSku)!});
+            if(open)await editPack(tx,saved.id,staged.productId,{expectedPriceVnd:pack.priceVnd,expectedActive:false,priceVnd:pack.priceVnd,active:true});
+          }
+        }
+      }
+      return {valid,preview,updated:body.mode==="apply"?result.length:0,rows:result};
+    },{timeout:30000});
+  }catch(e){
+    if(e&&typeof e==="object"&&"code" in e&&e.code==="P2002")throw new ApiError(409,"catalog_import_changed");
+    throw e;
+  }
+}
+
 export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()=>{},verify:typeof verifyImages=verifyImages) {
   return async(req:IncomingMessage,res:ServerResponse,respond:Send):Promise<boolean>=>{
     const route=req.url?.split("?")[0]??"";
@@ -242,13 +419,14 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
     const packBaseId=/^products\/([A-Za-z0-9_-]{1,100})\/packs$/.exec(path)?.[1];
     const packItem=/^products\/([A-Za-z0-9_-]{1,100})\/packs\/([A-Za-z0-9_-]{1,100})$/.exec(path);
     const priceImport=path==="prices/import";
+    const catalogImport=path==="catalog/import";
     const searchIndex=path==="search-index";
-    if(!["groups","products","products/search"].includes(path)&&!groupId&&!productId&&!packBaseId&&!packItem&&!priceImport&&!searchIndex) return false;
+    if(!["groups","products","products/search"].includes(path)&&!groupId&&!productId&&!packBaseId&&!packItem&&!priceImport&&!catalogImport&&!searchIndex) return false;
     checkOrigin(req,neon.config.origin);
     const token=sessionToken(req);
     if(!token) throw new ApiError(401,"unauthorized");
     const user=await authenticatedAccount(db, neon, token, req, res, admin?((method==="GET"||path==="products/search"||searchIndex)?"ADMIN_CHANNEL":"ADMIN"):"CUSTOMER");
-    const allowed=packItem?(admin?["PUT","DELETE"]:[]):packBaseId?(admin?["GET","POST"]:["GET"]):searchIndex?["POST"]:priceImport?(admin?["POST"]:[]):path==="groups"?(admin?["GET","POST"]:["GET"]):
+    const allowed=packItem?(admin?["PUT","DELETE"]:[]):packBaseId?(admin?["GET","POST"]:["GET"]):searchIndex?["POST"]:(priceImport||catalogImport)?(admin?["POST"]:[]):path==="groups"?(admin?["GET","POST"]:["GET"]):
       path==="products/search"?["POST"]:path==="products"?(admin?["POST"]:[]):
       groupId?(admin?["PUT"]:[]):admin?["GET","PUT"]:["GET"];
     if(!allowed.includes(method)) throw new ApiError(405,"method_not_allowed");
@@ -261,13 +439,15 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
       const b=await json(req);const baseId=packItem[1]!,cartonId=packItem[2]!;
       const expectedPriceVnd=integer(b.expectedPriceVnd,0,1_000_000_000_000);
       if(method==="PUT"){
-        keys(b,["priceVnd","expectedPriceVnd","active","expectedActive"]);
+        keys(b,["priceVnd","expectedPriceVnd","active","expectedActive","unitsPerCarton","expectedUnitsPerCarton"]);
         const input={expectedPriceVnd,priceVnd:integer(b.priceVnd,0,1_000_000_000_000),active:active(b),
-          expectedActive:active({active:b.expectedActive})};
-        send(res,200,{pack:await db.$transaction(tx=>editPack(tx,baseId,cartonId,input))});
+          expectedActive:active({active:b.expectedActive}),
+           unitsPerCarton:b.unitsPerCarton===undefined?undefined:integer(b.unitsPerCarton,1,1_000_000),
+           expectedUnitsPerCarton:b.expectedUnitsPerCarton===undefined?undefined:integer(b.expectedUnitsPerCarton,1,1_000_000)};
+        send(res,200,{pack:await db.$transaction(async tx=>{await assertNppRunning(tx);await assertCurrentAdmin(tx,user);return editPack(tx,baseId,cartonId,input);})});
       }else{
         keys(b,["expectedPriceVnd"]);
-        send(res,200,await db.$transaction(tx=>discardPack(tx,baseId,cartonId,expectedPriceVnd)));
+        send(res,200,await db.$transaction(async tx=>{await assertNppRunning(tx);await assertCurrentAdmin(tx,user);return discardPack(tx,baseId,cartonId,expectedPriceVnd);}));
       }
     } else if(packBaseId) {
       if(method==="GET")send(res,200,{packs:await db.$transaction(tx=>listPacks(tx,packBaseId,admin))});
@@ -276,23 +456,29 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
         const input={sku:sku(b),baseVariantId:b.baseVariantId===null?null:id(b,"baseVariantId"),
           unitsPerCarton:integer(b.unitsPerCarton,1,1_000_000),priceVnd:integer(b.priceVnd,0,1_000_000_000_000),
           unit:b.unit===undefined?"Thùng":field(b,"unit",40)};
-        try{send(res,201,{pack:await db.$transaction(tx=>stagePack(tx,packBaseId,input))});}
+        try{send(res,201,{pack:await db.$transaction(async tx=>{await assertNppRunning(tx);await assertCurrentAdmin(tx,user);return stagePack(tx,packBaseId,input);})});}
         catch(e){if(e&&typeof e==="object"&&"code" in e&&e.code==="P2002")throw new ApiError(400,"duplicate_sku");throw e;}
       }
+    } else if(catalogImport) {
+      send(res,200,await importCatalog(db,await json(req,262144),user,verify));
     } else if(priceImport) {
-      send(res,200,await importPrices(db,await json(req,65536)));
+      send(res,200,await importPrices(db,await json(req,65536),user));
     } else if(path==="groups" && method==="GET") {
       const groups=await db.productGroup.findMany({where:admin?{}:{active:true},select:groupSelect,
         orderBy:[{sortOrder:"asc"},{name:"asc"}],take:300});
       send(res,200,{groups});
     } else if(path==="groups" || groupId) {
       const body=await json(req);
-      keys(body,["name","active","sortOrder"]);
+      keys(body,["name","active","sortOrder","code","line"]);
       const data={name:field(body,"name",120),active:active(body),sortOrder:integer(body.sortOrder,0,100000)};
-      if(groupId&&!await db.productGroup.findUnique({where:{id:groupId}})) throw new ApiError(404,"not_found");
+      const classification=body.code===undefined&&body.line===undefined&&groupId?{}:{code:groupCode(body),line:parseLine(body.line)};
       try {
-        const group=groupId?await db.productGroup.update({where:{id:groupId},data,select:groupSelect}):
-          await db.productGroup.create({data,select:groupSelect});
+        const group=await db.$transaction(async tx=>{
+          await assertNppRunning(tx);await assertCurrentAdmin(tx,user);
+          if(groupId&&!await tx.productGroup.findUnique({where:{id:groupId}}))throw new ApiError(404,"not_found");
+          return groupId?tx.productGroup.update({where:{id:groupId},data:{...data,...classification},select:groupSelect}):
+            tx.productGroup.create({data:{...data,...classification},select:groupSelect});
+        });
         send(res,groupId?200:201,{group});
       } catch (error) {
         // Translate the actual unique-index conflict, including concurrent writes.
@@ -306,23 +492,26 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
       const body=await json(req);keys(body,["cursor"]);
       const cursor=body.cursor===null?undefined:id(body,"cursor");
       const schema=await hasPackSchema(db);
-      const candidates=await db.product.findMany({
-        where:{AND:[admin?{}:retailVisible(schema),...(cursor?[{id:{gt:cursor}}]:[])]},
-        select:searchIndexSelect,orderBy:{id:"asc"},take:searchIndexPageSize+1});
+      const candidates=await db.$transaction(async tx=>{
+        const ids=!admin&&schema?await groupedSearchPageIds(tx,"",undefined,0,{index:true,cursor}):undefined;
+        return tx.product.findMany({where:ids?{id:{in:ids}}:{AND:[admin?{}:retailVisible(schema),...(cursor?[{id:{gt:cursor}}]:[])]},
+          select:searchIndexSelect,orderBy:{id:"asc"},take:searchIndexPageSize+1});
+      });
       const ids=candidates.slice(0,searchIndexPageSize).map(p=>p.id);
       const packs=await catalogPacks(db,ids,schema);
       const links=admin&&schema?await loadPackLinks(db,ids):new Map();
       const products:Record<string,unknown>[]=[];
       let bytes=256;
       for(const p of candidates.slice(0,searchIndexPageSize)){
-        const sellable=presentSummary(p,false);
+        const sellable=withCatalogPacks(presentSummary(p,false),packs);
         const link=links.get(p.id);
-        const item={...withCatalogPacks(presentSummary(p,admin),packs),groupActive:p.group.active,
+        const item={...withCatalogPacks(presentSummary(p,admin),packs,admin),groupActive:p.group.active,
           ...(link?{packBaseProductId:link.baseProductId,imageKey:publicImage(packImage(link))}:{}),
-          sellableMinPriceVnd:sellable.minPriceVnd,sellableMaxPriceVnd:sellable.maxPriceVnd,
+          sellableMinPriceVnd:sellable.minPriceVnd,sellableMaxPriceVnd:sellable.maxPriceVnd,sellableAvailable:sellable.sellableAvailable&&!link,
           searchVariants:(admin?p.variants:p.variants.filter(v=>v.active)).map(v=>({
             id:v.id,sku:v.sku,value1:v.value1,value2:v.value2,active:v.active,
-            priceVnd:Number(v.priceVnd??p.priceVnd),
+            retailOrderable:variantRetail(p,v),imageKey:publicImage(v.imageKey),
+            priceVnd:admin||variantRetail(p,v)?Number(v.priceVnd??p.priceVnd):null,
           }))};
         const size=Buffer.byteLength(JSON.stringify(item),"utf8")+1;
         if(bytes+size>searchIndexBudget) break;
@@ -332,22 +521,23 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
       send(res,200,{products,nextCursor:products.length<candidates.length
         ?products[products.length-1]!.id:null});
     } else if(path==="products/search") {
-      const body=await json(req);keys(body,["query","groupId","offset","sellableOnly"]);
+      const body=await json(req);keys(body,["query","groupId","offset","sellableOnly","productLine"]);
       if(body.sellableOnly!==undefined&&typeof body.sellableOnly!=="boolean") throw new ApiError(400,"invalid_field");
       const selling=!admin||body.sellableOnly===true;
       const query=field(body,"query",100,0);
       const filter=body.groupId===null?undefined:id(body,"groupId");
+      const productLine=body.productLine===undefined?undefined:parseLine(body.productLine);
       const offset=integer(body.offset,0,100000);
       const schema=await hasPackSchema(db);
       const search:Prisma.ProductWhereInput=query?{OR:[
-        {name:{contains:query}},{sku:{contains:query.toUpperCase()}},
+        {name:{contains:query}},{sku:{contains:query.toUpperCase()}},{group:{code:{contains:query.toUpperCase()}}},{group:{name:{contains:query}}},
         {variants:{some:{...(selling?{active:true}:{}),OR:[{sku:{contains:query.toUpperCase()}},{value1:{contains:query}},{value2:{contains:query}}]}}}
       ]}:{};
-      const candidates=selling&&schema&&query?await db.$transaction(async tx=>{
-        const page=await groupedSearchPageIds(tx,query,filter,offset);
+      const candidates=selling&&schema?await db.$transaction(async tx=>{
+        const page=await groupedSearchPageIds(tx,query,filter,offset,{line:productLine});
         return tx.product.findMany({where:{id:{in:page}},select:summarySelect,
           orderBy:[{name:"asc"},{id:"asc"}]});
-      }):await db.product.findMany({where:{AND:[selling?retailVisible(schema):{},search,...(filter?[{groupId:filter}]:[])]},
+      }):await db.product.findMany({where:{AND:[selling?retailVisible(schema):{},search,...(filter?[{groupId:filter}]:[]),...(productLine?[{group:{line:productLine}}]:[])]},
         select:summarySelect,orderBy:[{name:"asc"},{id:"asc"}],skip:offset,take:31});
       const ids=candidates.slice(0,30).map(p=>p.id);
       const packs=await catalogPacks(db,ids,schema);
@@ -356,7 +546,7 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
       let bytes=256;
       for(const p of candidates.slice(0,30)){
         const link=links.get(p.id);
-        const item={...withCatalogPacks(presentSummary(p,!selling),packs),
+        const item={...withCatalogPacks(presentSummary(p,!selling),packs,!selling),
           ...(link?{packBaseProductId:link.baseProductId,imageKey:publicImage(packImage(link))}:{})};
         const size=Buffer.byteLength(JSON.stringify(item),"utf8")+1;
         if(bytes+size>searchIndexBudget)break;
@@ -372,9 +562,11 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
       // Direct it to the base management screen instead of the legacy editor.
       const pack=admin&&schema?(await loadPackLinks(db,[product.id])).get(product.id):undefined;
       const packs=await catalogPacks(db,[product.id],schema);
-      send(res,200,{product:{...withCatalogPacks(present(product,admin,true),packs),...(pack?{packBaseProductId:pack.baseProductId,imageKey:publicImage(packImage(pack))}:{})}});
+      const projected=withCatalogPacks(present(product,admin,true),packs,admin);
+      if(!admin&&!projected.sellableAvailable)throw new ApiError(404,"not_found");
+      send(res,200,{product:{...projected,...(pack?{packBaseProductId:pack.baseProductId,imageKey:publicImage(packImage(pack))}:{})}});
     } else {
-      const saved=await saveProduct(db,productId,await json(req,65536),verify);
+      const saved=await saveProduct(db,productId,await json(req,65536),verify,user);
       send(res,productId?200:201,{product:present(saved,true,true)});
     }
     if(method!=="GET"&&path!=="products/search"&&!searchIndex)onChange();

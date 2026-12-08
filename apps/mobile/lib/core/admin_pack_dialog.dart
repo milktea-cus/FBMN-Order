@@ -174,8 +174,8 @@ class _PackEditorState extends State<_PackEditor>{
       return;
     }
     if(price==null||price<0||price>1000000000000||
-      (!_editing&&(!RegExp(r'^[A-Z0-9][A-Z0-9._-]{0,63}$').hasMatch(sku)||
-        factor==null||factor<1||factor>1000000||(_variants.isNotEmpty&&_variant==null)))){
+      factor==null||factor<1||factor>1000000||
+      (!_editing&&(!RegExp(r'^[A-Z0-9][A-Z0-9._-]{0,63}$').hasMatch(sku)||(_variants.isNotEmpty&&_variant==null)))){
       setState(()=>_error='Kiểm tra mã SKU, SKU lẻ, số lượng quy đổi và giá (VND).');
       return;
     }
@@ -185,6 +185,7 @@ class _PackEditorState extends State<_PackEditor>{
       if(pack!=null){
         await widget.call('${widget.path}/${itemId({'id':pack['productId']})}',method:'PUT',body:{
           'priceVnd':price,'expectedPriceVnd':pack['priceVnd'],'active':_active,'expectedActive':pack['active'],
+          'unitsPerCarton':factor,'expectedUnitsPerCarton':pack['unitsPerCarton'],
         });
       }else{
         await widget.call(widget.path,method:'POST',body:{
@@ -230,11 +231,11 @@ class _PackEditorState extends State<_PackEditor>{
           _field(_sku,'Mã SKU thùng',64),
           DropdownButtonFormField<String>(initialValue:_unit,isExpanded:true,
             decoration:const InputDecoration(labelText:'Đơn vị bán'),
-            items:[for(final u in const ['Thùng','Cây','Bao'])DropdownMenuItem(value:u,child:Text(u))],
+            items:[for(final u in (widget.product['productLine']=='NOTEBOOK'?const ['Thùng']:const ['Thùng','Cây','Bao']))DropdownMenuItem(value:u,child:Text(u))],
             onChanged:_busy?null:(u){if(u!=null)setState(()=>_unit=u);}),
           const SizedBox(height:10),
-          _field(_factor,'Số lượng lẻ / quy cách',7,numeric:true),
         ],
+        _field(_factor,'Số lượng lẻ / quy cách',7,numeric:true),
         _field(_price,'Giá quy cách (đ)',13,numeric:true),
         const Text('Giá 0: chưa có giá. Không tự nhân giá lẻ.'),
         if(_editing)SwitchListTile(

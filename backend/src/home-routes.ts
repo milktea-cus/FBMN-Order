@@ -4,7 +4,7 @@ import { authenticatedAccount } from "./accounts";
 import { priceProjection, supportsHiddenPrices, userPriceAccess } from "./price-access";
 import { ApiError, NeonAuth, checkOrigin, sessionToken } from "./neon-auth";
 import { json, keys } from "./request-fields";
-import { presentSummary, summarySelect, retailVisible, withCatalogPacks, verifyImages } from "./catalog-routes";
+import { presentSummary, summarySelect, retailVisible, withCatalogPacks, verifyImages, groupSelect } from "./catalog-routes";
 import {catalogPacks,hasPackSchema} from "./product-packs";
 import { activeAt, catalogIds, emptyHome, enabledBlock, homeId, homeImages, homeInteger, parseHome, visibleAction, type HomeContent } from "./home-content";
 
@@ -42,20 +42,22 @@ export function homeRoutes(db:PrismaClient,neon:NeonAuth,options:Options={}){
     const [products,categories]=await Promise.all([
       ids.products.length?db.product.findMany({where:{AND:[retailVisible(schema),{id:{in:ids.products}}]},select:summarySelect}):[],
       ids.categories.length?db.productGroup.findMany({where:{id:{in:ids.categories},active:true},
-        select:{id:true,name:true,active:true,sortOrder:true}}):[],
+        select:groupSelect}):[],
     ]);
     const packs=await catalogPacks(db,products.map(p=>p.id),schema);
     // The home payload only needs prices by selling unit; avoid multiplying
     // its bounded payload by every variant/pack identity.
-    const summaries=products.map(p=>{
+    const summaries=products.flatMap(p=>{
       const summary=withCatalogPacks(presentSummary(p,false),packs);
+      if(!summary.sellableAvailable)return [];
       const packPrices:Record<string,{min:number,max:number}>={};
       for(const pack of summary.packs??[]){
         const old=packPrices[pack.unit];
         packPrices[pack.unit]={min:Math.min(old?.min??pack.priceVnd,pack.priceVnd),
           max:Math.max(old?.max??pack.priceVnd,pack.priceVnd)};
       }
-      return {...presentSummary(p,false),...(Object.keys(packPrices).length?{packPrices}:{})};
+      const {packs:_packs,...base}=summary;
+      return [{...base,...(Object.keys(packPrices).length?{packPrices}:{})}];
     });
     return {content,revision:row.publishedRevision,products:summaries,categories};
   }

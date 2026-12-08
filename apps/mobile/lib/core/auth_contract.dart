@@ -34,12 +34,14 @@ class AuthFailure implements Exception {
     'access_conflict' => 'Quyền hoặc phân công đã thay đổi. Vui lòng tải lại.',
     'try_later' => 'Thao tác quá nhiều. Hãy thử lại sau.',
     'invalid_field' || 'invalid_email' || 'invalid_otp' || 'invalid_coordinates' ||
-      'invalid_sku' || 'invalid_group' || 'invalid_variants' || 'invalid_image' => 'Kiểm tra lại thông tin nhập.',
+      'invalid_sku' || 'invalid_group' || 'invalid_group_line' || 'invalid_group_code' || 'invalid_pack_unit' || 'invalid_variants' || 'invalid_image' => 'Kiểm tra lại thông tin nhập.',
     'duplicate_group' => 'Tên danh mục đã tồn tại. Vui lòng chọn tên khác.',
     'duplicate_sku' || 'duplicate_variant' => 'Mã sản phẩm hoặc mã phân loại bị trùng.',
     'invalid_phone' => 'Nhập số điện thoại Việt Nam hợp lệ hoặc để trống.',
     'price_import_invalid' => 'Có mã không tìm thấy hoặc bị trùng. Chưa cập nhật giá.',
     'price_import_changed' => 'Dữ liệu giá đã thay đổi. Chọn lại file để kiểm tra.',
+    'catalog_import_changed' || 'catalog_import_conflict' => 'Dữ liệu danh mục không khớp hoặc đã thay đổi. Kiểm tra lại file; chưa nhập dòng nào.',
+    'invalid_sale_unit' => 'Tập Vở chỉ bán thùng; dùng SKU quy cách riêng.',
     'sku_immutable' || 'variant_identity_immutable' || 'disable_variant_instead' =>
       'Không đổi mã hoặc tên phân loại đã lưu. Hãy ngừng bán và tạo phân loại mới.',
     'pack_schema_unavailable' => 'Quy cách thùng chưa được triển khai dữ liệu. Các sản phẩm lẻ vẫn dùng bình thường.',

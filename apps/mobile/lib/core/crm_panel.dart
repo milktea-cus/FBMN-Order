@@ -356,7 +356,7 @@ class _CustomerHistoryState extends State<_CustomerHistory> with RetainedReads<_
 }
 
 const _periods={'DAY':'Ngày','WEEK':'Tuần','MONTH':'Tháng','QUARTER':'Quý','YEAR':'Năm','RANGE':'Khoảng ngày'};
-const _dimensions={'TIME':'Thời gian','CUSTOMER':'Khách hàng','PRODUCT':'Sản phẩm','SKU':'SKU / phân loại','GROUP':'Danh mục'};
+const _dimensions={'TIME':'Thời gian','CUSTOMER':'Khách hàng','PRODUCT':'Sản phẩm','SKU':'SKU / phân loại','GROUP':'Danh mục','LINE':'Nhóm lớn Tập Vở / VPP'};
 
 class SalesOverviewCard extends StatefulWidget {
   const SalesOverviewCard({super.key,required this.client,required this.sessionError});

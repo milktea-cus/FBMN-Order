@@ -62,7 +62,9 @@ class TandoAuthApi implements AuthApi {
     // Publish may validate 100 images in sequential batches of eight (8s each).
     // Login: 10s connection + 35s server work + up to 10s denial cleanup,
     // with 5s margin for transport. Ordinary API deadlines stay unchanged.
-    final deadline = path == '/api/v1/admin/settings/home/publish' && method == 'POST'
+    final catalogSave=(method=='POST'&&const ['/api/v1/admin/catalog/products','/api/v1/admin/catalog/catalog/import'].contains(path)) ||
+      (method=='PUT'&&RegExp(r'^/api/v1/admin/catalog/products/[^/]+$').hasMatch(path));
+    final deadline = (path == '/api/v1/admin/settings/home/publish' && method == 'POST') || catalogSave
         ? const Duration(seconds: 120)
         : (path == '/api/v1/auth/login' || path == '/api/v1/auth/admin-login') && method == 'POST'
           ? const Duration(seconds: 60) : const Duration(seconds: 20);
