@@ -92,6 +92,18 @@ export function handler(transport=fetch) {
       const api=httpsOrigin(env.FBMN_API_ORIGIN),site=httpsOrigin(env.FBMN_WEB_ORIGIN);
       if(!api||!site||api===site||!env.IMAGES)return error(503,'not_configured');
       const bucket=env.IMAGES;
+      // Only this explicitly provisioned branding object is exposed; the
+      // private R2 bucket itself is never public. No arbitrary branding upload.
+      if(url.pathname==='/branding/fbmn-transparent-logo.webp'&&!url.search&&['GET','HEAD'].includes(req.method)){
+        const key='branding/fbmn-transparent-logo.webp';
+        const obj=req.method==='HEAD'?await bucket.head(key):await bucket.get(key);
+        if(!obj||obj.httpMetadata?.contentType!=='image/webp'||obj.size<12||obj.size>256*1024)return error(404,'not_found');
+        return new Response(req.method==='HEAD'?null:obj.body,{headers:{
+          'content-type':'image/webp','content-length':String(obj.size),'cache-control':'public, max-age=3600',
+          'access-control-allow-origin':site,'x-content-type-options':'nosniff',
+          'content-security-policy':"default-src 'none'; sandbox",
+        }});
+      }
       if(url.pathname==='/v1/images'&&req.method==='POST'){
         const checked=await admin(req,transport,api);
         if(checked.status!==200) return error(checked.status,checked.code);

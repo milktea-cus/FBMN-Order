@@ -183,6 +183,7 @@ test("FCM sender uses fixed OAuth/project, minimal payload and classified retry"
       new Response("",{status:outcome});
   },"fbmn-fixture-a");
   assert.ok(sender);const message={token:"synthetic-token",notificationId:"notice",recipientId:"user",channel:"ADMIN"};
+  assert.equal(await sender({...message,channel:"CUSTOMER"}),"retry");assert.equal(tokens,0);assert.equal(sends,0);
   assert.equal(await sender(message),"accepted");outcome=429;assert.equal(await sender(message),"retry");
   outcome=404;assert.equal(await sender(message),"unregistered");assert.equal(tokens,1);assert.equal(sends,3);
   assert.equal(createFcmSender(undefined),null);

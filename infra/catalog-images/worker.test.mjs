@@ -145,3 +145,20 @@ test('public entrypoint remains locked until independent production bindings are
   const result=await worker.fetch(new Request('https://worker.example.invalid/health'),env);
   assert.equal(result.status,503);
 });
+
+test('public email logo reads exactly one fixed private R2 object',async()=>{
+ const {call,objects,calls}=setup();
+ const path='/branding/fbmn-transparent-logo.webp',bytes=Uint8Array.from([82,73,70,70,4,0,0,0,87,69,66,80]);
+ assert.equal((await call(path)).status,404);
+ objects.set(path.slice(1),{size:bytes.length,httpMetadata:{contentType:'image/webp'},body:bytes});
+ const logo=await call(path);assert.equal(logo.status,200);
+ assert.equal(logo.headers.get('content-type'),'image/webp');
+ assert.deepEqual(new Uint8Array(await logo.arrayBuffer()),bytes);
+ const head=await call(path,'HEAD');assert.equal(head.status,200);assert.equal((await head.arrayBuffer()).byteLength,0);
+ assert.equal((await call(path,'PUT',bytes)).status,404);
+ assert.equal((await call(path+'?other=1')).status,404);
+ assert.equal((await call('/branding/secret.json')).status,404);
+ assert.equal(calls.length,0);
+ objects.get(path.slice(1)).httpMetadata.contentType='text/html';
+ assert.equal((await call(path)).status,404);
+});

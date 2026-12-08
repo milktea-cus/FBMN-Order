@@ -1,3 +1,4 @@
+import {createFixtureOwner} from "./support/access-fixtures";
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {generateKeyPairSync,verify} from "node:crypto";
@@ -147,6 +148,7 @@ test("11F native FCM progresses while Web Push is stalled and backlogged",{timeo
   assert.ok(config.url.startsWith("file:"));
   const db=createDb(config),now=new Date(),unique=randomUUID();
   const user=await db.user.create({data:{authSubject:unique,email:unique+"@lane.example.invalid"}});
+  const admin=await createFixtureOwner(db,{data:{authSubject:"native-"+unique,email:"native-"+unique+"@lane.example.invalid",role:"ADMIN"}});
   let release!:()=>void,started!:()=>void;
   const blocked=new Promise<void>(resolve=>{release=resolve;});
   const waiting=new Promise<void>(resolve=>{started=resolve;});
@@ -158,9 +160,12 @@ test("11F native FCM progresses while Web Push is stalled and backlogged",{timeo
       return {id:webDeviceId(gen),userId:user.id,token:webToken("https://web.push.apple.com/"+gen.replaceAll("-","")),channel:"CUSTOMER" as const,active:false,updatedAt:new Date(now.getTime()-4000)};
     });
     await db.deviceToken.createMany({data:devices});
-    await db.deviceToken.create({data:{id:nativeId,userId:user.id,token:nativeToken,channel:"CUSTOMER",active:true,updatedAt:new Date(now.getTime()-2000)}});
+    await db.deviceToken.create({data:{id:nativeId,userId:admin.id,token:nativeToken,channel:"ADMIN",active:true,updatedAt:new Date(now.getTime()-2000)}});
+    const legacyId=randomUUID();
+    await db.deviceToken.create({data:{id:legacyId,userId:user.id,token:"legacy-"+unique,channel:"CUSTOMER",active:true,updatedAt:new Date(now.getTime()-2000)}});
     const older=await db.notification.create({data:{userId:user.id,kind:"ORDER_STATUS",title:"synthetic",body:"synthetic",dedupeKey:unique+"-old",createdAt:new Date(now.getTime()-3000)}});
     const newer=await db.notification.create({data:{userId:user.id,kind:"ORDER_STATUS",title:"synthetic",body:"synthetic",dedupeKey:unique+"-new",createdAt:now}});
+    const nativeNotice=await db.notification.create({data:{userId:admin.id,kind:"ORDER_NEW",title:"synthetic",body:"synthetic",dedupeKey:unique+"-admin",createdAt:now}});
     const nativeTokens:string[]=[];
     webRun=deliverPushBatch(db,async message=>{
       assert.ok(message.token.startsWith(webTokenPrefix));
@@ -171,12 +176,18 @@ test("11F native FCM progresses while Web Push is stalled and backlogged",{timeo
     assert.equal(await db.pushDelivery.count({where:{notificationId:older.id}}),100);
     await deliverPushBatch(db,async message=>{nativeTokens.push(message.token);return "accepted";},now,false,"native");
     assert.ok(nativeTokens.includes(nativeToken));
-    assert.ok(nativeTokens.every(token=>!token.startsWith(webTokenPrefix)));
-    assert.equal((await db.pushDelivery.findUniqueOrThrow({where:{notificationId_deviceId:{notificationId:newer.id,deviceId:nativeId}}})).state,"SENT");
+    assert.ok(nativeTokens.every(token=>!token.startsWith(webTokenPrefix)&&token!=="legacy-"+unique));
+    assert.equal(await db.pushDelivery.count({where:{notificationId:newer.id,deviceId:legacyId}}),0);
+    assert.equal((await db.pushDelivery.findUniqueOrThrow({where:{notificationId_deviceId:{notificationId:nativeNotice.id,deviceId:nativeId}}})).state,"SENT");
     assert.equal(await db.pushDelivery.count({where:{notificationId:older.id,state:"SENT"}}),0);
     assert.equal(await db.pushDelivery.count({where:{notificationId:older.id,attempts:{gt:0}}}),1);
   }finally{
     release();await webRun?.catch(()=>{});
+    await db.pushDelivery.deleteMany({where:{notification:{is:{userId:admin.id}}}});
+    await db.notification.deleteMany({where:{userId:admin.id}});
+    await db.deviceToken.deleteMany({where:{userId:admin.id}});
+    await db.adminGrant.deleteMany({where:{userId:admin.id}});
+    await db.user.delete({where:{id:admin.id}});
     await db.pushDelivery.deleteMany({where:{notification:{is:{userId:user.id}}}});
     await db.notification.deleteMany({where:{userId:user.id}});
     await db.deviceToken.deleteMany({where:{userId:user.id}});

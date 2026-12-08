@@ -16,18 +16,18 @@
     "prismaServiceId": null,
     "apiOrigin": null,
     "tursoUrl": "libsql://fbmn-order-milktea.aws-ap-southeast-1.turso.io",
-    "neonAuthUrl": null
+    "neonAuthUrl": "https://ep-tiny-boat-bi1044kr.neonauth.c-5.ap-southeast-1.aws.neon.tech/neondb/auth"
   },
   "cloudflare": {
     "accountId": "e29ec156139b3750d875a9c45ed477ec",
-    "pagesProject": null,
-    "pagesOrigin": null,
+    "pagesProject": "fbmn-order",
+    "pagesOrigin": "https://fbmn-order.pages.dev",
     "imageWorker": null,
     "imageOrigin": null,
-    "imageBucket": null,
+    "imageBucket": "fbmn-order-images",
     "releaseWorker": null,
     "releaseOrigin": null,
-    "releaseBucket": null
+    "releaseBucket": "fbmn-order-admin-releases"
   },
   "admin": {
     "applicationId": "vn.fbmn.sales",
