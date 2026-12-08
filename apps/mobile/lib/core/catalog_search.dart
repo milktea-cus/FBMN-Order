@@ -55,8 +55,11 @@ bool _internalSku(Object? raw) => RegExp(r'^TD-FAM-[A-F0-9]{12}$').hasMatch(raw?
     {required bool sellableOnly,required bool groupPacks}) {
   final name = foldCatalogText(p['name']);
   final sku = foldCatalogText(p['sku']);
-  final base = [name, sku, foldCatalogText(p['unit']), foldCatalogText(p['groupName'])];
-  final variants = _rows(p['searchVariants']).where((v) => !sellableOnly || v['active'] == true);
+  final base = [name, sku, foldCatalogText(p['unit']), foldCatalogText(p['groupName']),foldCatalogText(p['groupCode'])];
+  final selling=sellableOnly||groupPacks;
+  final packs=groupPacks?catalogPackRows(p):<Map<String,dynamic>>[];
+  final variants = _rows(p['searchVariants']).where((v) => !selling || (v['active']==true &&
+    (catalogRetailOrderable(p,v)||packs.any((pack)=>pack['baseVariantId']==v['id']))));
   bool matches(List<String> fields) => tokens.every((t) => fields.any((f) => f.contains(t)));
   (int, String?, int?)? best;
   if (matches(base)) {
@@ -68,14 +71,14 @@ bool _internalSku(Object? raw) => RegExp(r'^TD-FAM-[A-F0-9]{12}$').hasMatch(raw?
     if (!matches([...base, code, label])) continue;
     final rank = code == term ? 0 : label == term ? 3 : label.startsWith(term) ? 5 : 6;
     if (best == null || rank < best.$1) {
-      best = (rank, v['sku'] as String, v['priceVnd'] as int?);
+      best = (rank, v['sku'] as String, !selling||catalogRetailOrderable(p,v)?v['priceVnd'] as int?:null);
     } else if (rank == best.$1 && best.$2 != null && best.$2 != v['sku']) {
       // Equal-quality matches are still grouped; never suggest an arbitrary flavor.
       best = (rank, null, null);
     }
   }
   if(groupPacks){
-    for(final pck in catalogPackRows(p)){
+    for(final pck in packs){
       final variantId=pck['baseVariantId'];
       SearchProduct? linked;
       for(final v in variants){if(v['id']==variantId){linked=v;break;}}
@@ -95,12 +98,14 @@ bool _internalSku(Object? raw) => RegExp(r'^TD-FAM-[A-F0-9]{12}$').hasMatch(raw?
 /// Customer role eligibility is enforced on the server before sending rows;
 /// direct sales additionally excludes disabled groups/products/variants.
 AuthReply filterCatalogIndex(List<SearchProduct> index, {required String query,
-    String? groupId, required int offset, bool sellableOnly = false,bool groupPacks=true}) {
+    String? groupId, String? productLine, required int offset, bool sellableOnly = false,bool groupPacks=true}) {
   final term = foldCatalogText(query);
   final tokens = term.isEmpty ? <String>[] : term.split(' ');
   final matches = <(SearchProduct, int)>[];
   for (final p in index) {
     if (groupId != null && p['groupId'] != groupId) continue;
+    if (productLine != null && p['productLine'] != productLine) continue;
+    if ((sellableOnly||groupPacks)&&p['sellableAvailable']==false)continue;
     if (groupPacks&&p['packBaseProductId']!=null)continue;
     final variants = _rows(p['searchVariants']);
     if (sellableOnly && (p['active'] != true || p['groupActive'] != true ||
@@ -235,9 +240,9 @@ class CatalogSearch {
       (e.status >= 500 && e.status < 600));
 
   Future<AuthReply> _serverPage(String query, String? groupId, int offset,
-      bool sellableOnly, CatalogReadRequest? request) async {
+      bool sellableOnly, CatalogReadRequest? request,{String? productLine}) async {
     request?.check();
-    final body = <String,Object?>{'query':query,'groupId':groupId,'offset':offset};
+    final body = <String,Object?>{'query':query,'groupId':groupId,'offset':offset,if(productLine!=null)'productLine':productLine};
     if (!sellableOnly) return call('products/search',method:'POST',body:body);
     // New servers filter sellable products/variants before pagination. On an
     // older server, retain the original request contract. Do not infer group
@@ -323,11 +328,11 @@ class CatalogSearch {
   }
 
   Future<AuthReply> page({required String query, String? groupId,
-      required int offset, bool sellableOnly = false,
+      required int offset, bool sellableOnly = false,String? productLine,
       CatalogReadRequest? request}) async {
     request?.check();
     if ((_offline==null && query.trim().isEmpty) || _serverFallback) {
-      return _waitFor(_serverPage(query,groupId,offset,sellableOnly,request),request);
+      return _waitFor(_serverPage(query,groupId,offset,sellableOnly,request,productLine:productLine),request);
     }
     await _waitFor(_checkSession(),request);
     final manager = _manager;
@@ -355,7 +360,7 @@ class CatalogSearch {
       if (error is AuthFailure && offset == 0 && _canFallback(error)) {
         request?.check();
         final reply = await _waitFor(
-          _serverPage(query,groupId,offset,sellableOnly,request),request);
+          _serverPage(query,groupId,offset,sellableOnly,request,productLine:productLine),request);
         _serverFallback = true;
         return reply;
       }
@@ -370,7 +375,7 @@ class CatalogSearch {
     _indexDeadline=deadline;
     if(_expired)throw const AuthFailure('data_changed');
     _localIndex=index;
-    return filterCatalogIndex(index, query:query,groupId:groupId,offset:offset,sellableOnly:sellableOnly,groupPacks:allowOffline||sellableOnly);
+    return filterCatalogIndex(index, query:query,groupId:groupId,productLine:productLine,offset:offset,sellableOnly:sellableOnly,groupPacks:allowOffline||sellableOnly);
   }
 }
 

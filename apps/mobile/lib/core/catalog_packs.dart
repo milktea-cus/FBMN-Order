@@ -16,7 +16,7 @@ List<Map<String,dynamic>> catalogPackRows(Map<String,dynamic> product){
        (product['hasVariants']==true)!=(baseId!=null)||(baseId!=null&&!id(baseId))||
        (baseId!=null&&variantRows is List&&!variantRows.any((v)=>v is Map&&v['id']==baseId&&v['active']!=false))||
        sku is! String||!RegExp(r'^[A-Z0-9][A-Z0-9._-]{0,63}$').hasMatch(sku)||
-       !const ['Thùng','Cây','Bao'].contains(x['unit'])||(price!=null&&(price is! int||price<=0||price>1000000000000))||
+       !const ['Thùng','Cây','Bao'].contains(x['unit'])||(product['productLine']=='NOTEBOOK'&&x['unit']!='Thùng')||(price!=null&&(price is! int||price<=0||price>1000000000000))||
        factor is! int||factor<1||factor>1000000){
       throw const AuthFailure('invalid_response');
     }
@@ -24,3 +24,11 @@ List<Map<String,dynamic>> catalogPackRows(Map<String,dynamic> product){
   }
   return result;
 }
+
+/// Missing flags are tolerated for old cached/API fixtures; known notebook
+/// families can never be selected as retail, even on an offline draft.
+bool catalogRetailOrderable(Map<String,dynamic> p,[Map<String,dynamic>? variant]) =>
+    p['productLine']!='NOTEBOOK' && p['retailEnabled']!=false && p['retailOrderable']!=false &&
+    variant?['retailOrderable']!=false;
+String catalogSaleUnit(Map<String,dynamic> p) =>
+    p['productLine']=='NOTEBOOK'?'Thùng':catalogRetailOrderable(p)?(p['unit']?.toString()??''):'Quy cách';
