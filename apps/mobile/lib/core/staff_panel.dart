@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'admin_client.dart';
 import 'auth_api.dart';
 import 'catalog_panel.dart' show rows, asText, itemId;
-import 'retained_tabs.dart';
 
 const allStaff = '__all__';
 const unassignedStaff = '__unassigned__';

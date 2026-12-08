@@ -49,6 +49,9 @@ test("LOT 02 verified owner, staff isolation, transfer, immutable sales, notific
     assert.equal((await call("admin/staff/invite",ownerToken,{email:email("staff-a")})).status,200);
     assert.equal((await call("admin/staff/invite",ownerToken,{email:email("staff-b")})).status,200);
     assert.equal((await call("admin/session",issue("staff-a",false))).status,403);
+    const registration={email:email("stranger"),password:"Example-1234",name:"Fixture"};
+    assert.equal((await call("auth/staff-signup",aToken,registration)).status,403);
+    assert.equal((await call("auth/staff-signup",aToken,{...registration,role:"OWNER"})).status,400);
     const a=(await call("admin/session",aToken)).data.user;
     const b=(await call("admin/session",bToken)).data.user;
     assert.equal(a.adminRole,"STAFF");assert.equal(b.adminRole,"STAFF");
