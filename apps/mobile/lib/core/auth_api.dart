@@ -378,7 +378,7 @@ class SessionManager implements AuthApi {
   Future<AuthReply> _call(String path, {required String method,
       Map<String,Object?>? body,String? token,void Function()? onDispatch}) async {
     // A reassignment can be made remotely: STAFF must re-authorize each request.
-    final policy = staffScoped ? null : _readPolicy(path, method, body);
+    final policy = _readPolicy(path, method, body);
     Future<AuthReply> send() async {
       final priceEpoch = _priceDenialEpoch;
       final reply = await request(token, (used) {
@@ -388,7 +388,11 @@ class SessionManager implements AuthApi {
       _observePriceAccess(priceAccessFrom(reply.data), priceEpoch);
       return reply;
     }
-    if (policy != null) {
+    if (staffScoped && policy?.$1 == ReadDomain.notifications) {
+      // Never cache staff reads, but do not publish data from before a local write.
+      return _reads.liveRead(ReadDomain.notifications, send);
+    }
+    if (!staffScoped && policy != null) {
       // A cache hit must not bypass the existing session barrier, including
       // storage rotation and foreground revalidation. Never key on a bearer.
       await credential(token);

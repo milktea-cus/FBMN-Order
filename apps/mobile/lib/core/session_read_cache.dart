@@ -59,6 +59,9 @@ Set<ReadDomain> _writeDomains(String path, String method, Map<String, Object?>? 
   if (path.startsWith('/api/v1/admin/customers/')) {
     return {ReadDomain.crm, ReadDomain.orders, ReadDomain.history, ReadDomain.reports};
   }
+  if (path == '/api/v1/admin/staff/assign') {
+    return {ReadDomain.crm, ReadDomain.orders, ReadDomain.history, ReadDomain.reports, ReadDomain.notifications};
+  }
   if (path == '/api/v1/admin/settings/contact') return {ReadDomain.contact};
   if (path.startsWith('/api/v1/me/notifications/')) return {ReadDomain.notifications};
   if (path == '/api/v1/me/cart' || path.endsWith('/reorder')) return {ReadDomain.cart};
@@ -161,6 +164,23 @@ class _SessionReadCache {
     invalidate(ReadDomain.values.toSet(), notify: false);
     _entries.clear();
     _flights.clear();
+  }
+
+  Future<AuthReply> liveRead(ReadDomain domain, Future<AuthReply> Function() send) async {
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (_cleared) throw const AuthFailure('session_changed');
+      final writes = _writes[domain];
+      if (writes != null && writes.isNotEmpty) {
+        await Future.wait(writes.map((write) => write.future).toList());
+        if (_cleared) throw const AuthFailure('session_changed');
+        if (writes.isNotEmpty) continue;
+      }
+      final revision = revisions[domain] ?? 0;
+      final reply = await send();
+      if (_cleared) throw const AuthFailure('session_changed');
+      if ((revisions[domain] ?? 0) == revision && !hasWrites(domain)) return reply;
+    }
+    throw const AuthFailure('data_changed');
   }
 
   Future<AuthReply> read(_ReadPolicy policy, String path, String method,

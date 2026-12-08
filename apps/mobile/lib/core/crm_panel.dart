@@ -497,7 +497,7 @@ class _AdminSalesPageState extends State<AdminSalesPage> with RetainedReads<Admi
     await load();
   }
   Future<void> selectStaff()async{
-    final picked=await pickStaffFilter(context,widget.client,widget.sessionError,staffFilter);
+    final picked=await pickStaffFilter(context,widget.client,widget.sessionError,staffFilter,historicalSales:true);
     if(!mounted||picked==null)return;
     setState((){staffFilter=picked;report=null;entries=[];});await load();
   }

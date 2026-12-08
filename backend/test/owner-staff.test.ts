@@ -119,19 +119,39 @@ test("LOT 02 verified owner, staff isolation, transfer, immutable sales, notific
     await setOwnerLocked(db,owner.userId,false,"control-test");
     assert.equal((await call("admin/session",ownerToken)).status,403);
     await new Promise(resolve=>setTimeout(resolve,5));ownerToken=issue("owner");
+    const interrupted=issue("interrupted"),released=issue("released"),expired=issue("expired");
+    for(const person of ["interrupted","released","expired"]){
+      assert.equal((await call("admin/staff/invite",ownerToken,{email:email(person)})).status,200);
+    }
+    await db.staffInvitation.update({where:{email:email("expired")},data:{expiresAt:new Date(0)}});
+    assert.equal((await call("me",expired)).data.user.role,"CUSTOMER");
     const state=await db.nppAccessState.findUniqueOrThrow({where:{id:"local"}});
     const paused=await setNppPaused(db,true,"control-test",state.revision);
     assert.equal((await call("admin/orders",bToken)).status,503);
     assert.equal((await call("admin/session",ownerToken)).status,503);
+    assert.equal((await call("admin/staff/"+b.id+"/lock",ownerToken,{locked:true})).status,200);
+    assert.equal((await call("admin/staff/"+b.id+"/lock",ownerToken,{locked:false})).status,503);
+    assert.equal((await db.user.findUniqueOrThrow({where:{id:b.id}})).active,false);
     const independent=createDb(config);
     try{assert.equal((await independent.nppAccessState.findUniqueOrThrow({where:{id:"local"}})).paused,true);}
     finally{await independent.$disconnect();}
     await setNppPaused(db,false,"control-test",paused.revision);
     assert.equal((await call("admin/session",ownerToken)).status,200);
-    const newOwner=await provisionOwner(db,provider,issue("new-owner"),owner.userId,"control-test");
+    const newOwner=await provisionOwner(db,provider,issue("staff-a"),owner.userId,"control-test");
     assert.notEqual(newOwner.userId,owner.userId);
     assert.equal((await call("admin/session",ownerToken)).status,403);
     assert.equal(await db.adminGrant.count({where:{role:"OWNER"}}),1);
+    assert.equal((await call("admin/session",interrupted)).status,403);
+    assert.equal(await db.user.findUnique({where:{email:email("interrupted")}}),null);
+    await new Promise(resolve=>setTimeout(resolve,5));
+    const newToken=issue("staff-a");
+    const listing=(await call("admin/staff",newToken)).data;
+    assert.ok(listing.salesStaff.some((s:{id:string;former?:boolean})=>s.id===a.id&&s.former));
+    assert.ok(!listing.staff.some((s:{id:string})=>s.id===a.id));
+    assert.equal((await call("admin/staff/invite",newToken,{email:email("interrupted")})).status,200);
+    assert.equal((await call("admin/session",interrupted)).data.user.adminRole,"STAFF");
+    assert.equal((await call("admin/staff/invite/release",newToken,{email:email("released")})).status,200);
+    assert.equal((await call("me",released)).data.user.role,"CUSTOMER");
     assert.ok(await db.accessAudit.count({where:{targetId:c.id,kind:"ASSIGN_CUSTOMER"}})>=2);
   }finally{
     await db.nppAccessState.update({where:{id:"local"},data:{paused:false}});

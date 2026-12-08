@@ -10,15 +10,16 @@ Map<String,Object?> staffFilterBody(String value) => {
 };
 
 Future<String?> pickStaffFilter(BuildContext context, AdminOrderClient client,
-    ValueChanged<AuthFailure> sessionError, String current) =>
+    ValueChanged<AuthFailure> sessionError, String current,{bool historicalSales=false}) =>
   showDialog<String>(context:context,builder:(_)=>_StaffFilterDialog(
-    client:client,sessionError:sessionError,current:current));
+    client:client,sessionError:sessionError,current:current,historicalSales:historicalSales));
 
 class _StaffFilterDialog extends StatefulWidget {
-  const _StaffFilterDialog({required this.client,required this.sessionError,required this.current});
+  const _StaffFilterDialog({required this.client,required this.sessionError,required this.current,required this.historicalSales});
   final AdminOrderClient client;
   final ValueChanged<AuthFailure> sessionError;
   final String current;
+  final bool historicalSales;
   @override
   State<_StaffFilterDialog> createState()=>_StaffFilterDialogState();
 }
@@ -32,7 +33,7 @@ class _StaffFilterDialogState extends State<_StaffFilterDialog> {
     setState((){busy=true;error=null;});
     try{
       final reply=await widget.client.call('staff');
-      if(mounted)setState(()=>staff=rows(reply.data['staff']));
+      if(mounted)setState(()=>staff=rows(reply.data[widget.historicalSales?'salesStaff':'staff']));
     }catch(e){
       if(mounted){
         setState(()=>error=authMessage(e));
@@ -46,9 +47,9 @@ class _StaffFilterDialogState extends State<_StaffFilterDialog> {
       if(busy)const LinearProgressIndicator(),
       if(error!=null)Text(error!),
       ListTile(title:const Text('Tất cả'),onTap:()=>Navigator.pop(context,allStaff)),
-      ListTile(title:const Text('Chưa phân công'),onTap:()=>Navigator.pop(context,unassignedStaff)),
+      ListTile(title:Text(widget.historicalSales?'Không có nhân viên ghi nhận doanh số':'Chưa phân công'),onTap:()=>Navigator.pop(context,unassignedStaff)),
       for(final s in staff)ListTile(title:Text(asText(s['email'])),
-        subtitle:Text(s['active']==true?'Đang hoạt động':'Đã khóa'),
+        subtitle:Text(s['former']==true?'Nhân viên cũ':s['active']==true?'Đang hoạt động':'Đã khóa'),
         trailing:widget.current==itemId(s)?const Icon(Icons.check):null,
         onTap:()=>Navigator.pop(context,itemId(s))),
     ]))),
@@ -105,11 +106,18 @@ class _StaffManagementPanelState extends State<StaffManagementPanel> {
       next=reply.data['nextOffset'] as int?;
     });
   }
-  Future<void> load()=>run(()async{await refreshStaff();if(mounted)await fetchCustomers();});
+  Future<void> load()=>run(()async{
+    refreshReads(widget.client.api,{ReadDomain.crm});
+    await refreshStaff();if(mounted)await fetchCustomers();
+  });
   Future<void> invite()=>run(()async{
     await widget.client.call('staff/invite',method:'POST',body:{'email':email.text.trim()});
     if(!mounted)return;
     email.clear();await refreshStaff();
+  });
+  Future<void> release(Map<String,dynamic> invitation)=>run(()async{
+    await widget.client.call('staff/invite/release',method:'POST',body:{'email':asText(invitation['email'])});
+    if(mounted)await refreshStaff();
   });
   Future<void> lock(Map<String,dynamic> s)=>run(()async{
     await widget.client.call('staff/${itemId(s)}/lock',method:'POST',body:{'locked':s['active']==true});
@@ -150,7 +158,9 @@ class _StaffManagementPanelState extends State<StaffManagementPanel> {
       const SizedBox(height:8),
       TextField(controller:email,enabled:!busy,keyboardType:TextInputType.emailAddress,decoration:const InputDecoration(labelText:'Email nhân viên')),
       FilledButton.icon(onPressed:busy?null:invite,icon:const Icon(Icons.person_add),label:const Text('Cấp lời mời')),
-      for(final i in invitations)ListTile(title:Text(asText(i['email'])),subtitle:const Text('Chờ xác minh email')),
+      for(final i in invitations)ListTile(title:Text(asText(i['email'])),
+        subtitle:Text(i['renewalRequired']==true?'Cần cấp lại lời mời':'Chờ xác minh email'),
+        trailing:TextButton(onPressed:busy?null:()=>release(i),child:const Text('Hủy lời mời'))),
       const Divider(),
       Text('Nhân viên',style:Theme.of(context).textTheme.titleMedium),
       for(final s in staff)Card(child:ListTile(title:Text(asText(s['email'])),
