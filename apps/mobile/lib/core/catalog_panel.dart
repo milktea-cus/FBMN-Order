@@ -122,9 +122,11 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
   List<Map<String, dynamic>> _groups = [];
   List<Map<String, dynamic>> _products = [];
   late String? _group = widget.initialGroupId;
+  String? _line;
+  Iterable<Map<String,dynamic>> get _visibleGroups => _groups.where((g)=>_line==null||g['line']==_line);
   // The requested category may arrive before the asynchronously loaded groups.
   // Keep the request for _load, but never give the dropdown an unknown value.
-  String get _visibleGroup => _groups.any((g) => itemId(g) == _group) ? _group! : '';
+  String get _visibleGroup => _visibleGroups.any((g) => itemId(g) == _group) ? _group! : '';
   int? _next;
   int _pages = 1;
   String _appliedQuery = '';
@@ -231,10 +233,10 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
       final query = more || retain ? _appliedQuery : _query.text.trim();
       final groups = more ? _groups : await request.waitFor(_loadGroups(forceNetwork:forceNetwork));
       for (final g in groups) { itemId(g); }
-      final group = groups.any((g) => itemId(g) == _group) ? _group : null;
+      final group = groups.any((g) => itemId(g) == _group && (_line==null||g['line']==_line)) ? _group : null;
       final search = more ? _activeSearch! :
         CatalogSearch(widget.api, _call, token:widget.token,startWithServer:_serverMode,indexFlight:_indexFlight,forceNetwork:forceNetwork,allowOffline:!widget.admin);
-      final reply = await retainedPages((offset)=>search.page(groupId:group,query:query,offset:offset,request:request),
+      final reply = await retainedPages((offset)=>search.page(groupId:group,productLine:_line,query:query,offset:offset,request:request),
         'products', retain && group==_group ? _pages : 1,start:more?_next!:0);
       request.check();
       final products = rows(reply.data['products']);
@@ -323,7 +325,7 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
           crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Center(child: CatalogImage(imageKey: detail['imageKey'], size: 200)),
             Text(priceRange(detail), style: catalogPriceStyle(ctx, base: Theme.of(ctx).textTheme.titleLarge)),
-            Text('Đơn vị: ${asText(detail['unit'])}'),
+            Text('Đơn vị bán: ${catalogSaleUnit(detail)}'),
             const SizedBox(height: 12),
             if (catalogPackNote(detail).isNotEmpty) catalogPackHint(ctx, catalogPackNote(detail)),
             if (catalogDescription(detail).isNotEmpty) Text(catalogDescription(detail)),
@@ -386,7 +388,7 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
     if (_blocked || widget.onAdd == null) {
       return;
     }
-    if (product['minPriceVnd'] is! int || product['hasVariants'] == true || catalogPackRows(product).isNotEmpty) {
+    if (!catalogRetailOrderable(product) || product['minPriceVnd'] is! int || product['hasVariants'] == true || catalogPackRows(product).isNotEmpty) {
       await _open(product);
       return;
     }
@@ -434,7 +436,7 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
     double detailsHeight(Map<String,dynamic> p) =>
       textHeight(asText(p['name']), nameStyle, 2) +
       textHeight(priceRange(p), priceStyle, 2) +
-      textHeight(asText(p['unit']), unitStyle, 1) + 24 +
+      textHeight(catalogSaleUnit(p), unitStyle, 1) + 24 +
       (packPriceLabel(p).isEmpty?0:textHeight(packPriceLabel(p),priceStyle,6)+4);
     Widget card(Map<String,dynamic> p) => Card(
       key: ValueKey('catalog-card-${itemId(p)}'), margin: EdgeInsets.zero,
@@ -451,7 +453,7 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
               const SizedBox(height: 4),
               Text(priceRange(p), style: priceStyle, maxLines: 2, overflow: TextOverflow.ellipsis),
               const SizedBox(height: 2),
-              Text(asText(p['unit']), style: unitStyle, maxLines: 1, overflow: TextOverflow.ellipsis),
+              Text(catalogSaleUnit(p), style: unitStyle, maxLines: 1, overflow: TextOverflow.ellipsis),
               if(packPriceLabel(p).isNotEmpty)...[
                 const SizedBox(height:4),
                 Text(packPriceLabel(p),style:priceStyle,maxLines:6,overflow:TextOverflow.ellipsis),
@@ -501,8 +503,8 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
           items: [
             const DropdownMenuItem(value: '', child: Text('Tất cả',
               maxLines: 1, overflow: TextOverflow.ellipsis)),
-            for (final g in _groups) DropdownMenuItem(value: itemId(g), child: Text(
-              '${asText(g['name'])}${g['active'] == false ? ' (Ngừng bán)' : ''}',
+            for (final g in _visibleGroups) DropdownMenuItem(value: itemId(g), child: Text(
+              '${g['code']==null?'':'${g['code']} · '}${asText(g['name'])}${g['active'] == false ? ' (Ngừng bán)' : ''}',
               maxLines: 1, overflow: TextOverflow.ellipsis)),
           ],
           onChanged: _busy ? null : (value) => _changeGroup(value == '' ? null : value),
@@ -514,6 +516,13 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
   @override
   Widget build(BuildContext context) => Column(children: [
     Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), child: Column(children: [
+      if(_groups.any((g)=>g['line']!=null)) Wrap(spacing:8,children:[
+        for(final line in const <String?,String>{null:'Tất cả','NOTEBOOK':'Tập Vở','STATIONERY':'VPP'}.entries)
+          ChoiceChip(label:Text(line.value),selected:_line==line.key,onSelected:_busy?null:(_){
+            setState((){_line=line.key;_group=null;_products=[];_next=null;_pages=1;});
+            _queueSearch(immediate:true);
+          }),
+      ]),
       _catalogFilters(context),
       if(widget.admin&&!widget.readOnly&&_visibleGroup.isNotEmpty)
         Align(alignment: Alignment.centerRight, child: Tooltip(message: 'Sửa danh mục',
@@ -550,11 +559,11 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
           leading: widget.quick ? null : CatalogImage(imageKey: p['imageKey'], size: 56),
           title: Text(asText(p['name'])),
           subtitle: widget.quick ? Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Text('${p['matchedPriceVnd'] is int ? money(p['matchedPriceVnd']) : priceRange(p)} / ${asText(p['unit'])}',style:catalogPriceStyle(context)),
+            Text('${p['matchedPriceVnd'] is int ? money(p['matchedPriceVnd']) : priceRange(p)} / ${catalogSaleUnit(p)}',style:catalogPriceStyle(context)),
             if(packPriceLabel(p).isNotEmpty)Text(packPriceLabel(p),style:catalogPriceStyle(context)),
             Text([if(quickSkuLabel(p).isNotEmpty) quickSkuLabel(p),
               if(p['hasVariants']==true) 'Có phân loại'].join(' · ')),
-          ]) : Text('${priceRange(p)} / ${asText(p['unit'])}\n'
+          ]) : Text('${priceRange(p)} / ${catalogSaleUnit(p)}\n'
             '${internalCatalogSku(p['sku']) && p['hasVariants'] == true ? '' : '${asText(p['sku'])} · '}${asText(p['groupName'])}${p['hasVariants'] == true ? ' · Có phân loại' : ''}'
             '${p['active'] == false ? ' · Ngừng bán' : ''}'),
           trailing: widget.quick ? Row(mainAxisSize:MainAxisSize.min,children:[
@@ -582,15 +591,416 @@ class _GroupEditor extends StatefulWidget {
 }
 class _GroupEditorState extends State<_GroupEditor> {
   late final _name = TextEditingController(text: asText(widget.group?['name']));
+  late final _code = TextEditingController(text: asText(widget.group?['code']));
+  late String? _line = widget.group?['line'] as String?;
   late final _sort = TextEditingController(text: asText(widget.group?['sortOrder'] ?? 0));
   late bool _active = widget.group?['active'] != false;
   bool _busy = false;
   @override
-  void dispose() { _name.dispose(); _sort.dispose(); super.dispose(); }
+  void dispose() { _name.dispose(); _code.dispose(); _sort.dispose(); super.dispose(); }
   Future<void> _save() async {
     final sort = int.tryParse(_sort.text);
-    if (_name.text.trim().isEmpty || sort == null || sort < 0) {
-      tandoToast(context, 'Kiểm tra tên và thứ tự danh mục.', error: true); return;
+    if (_name.text.trim().isEmpty || sort == null || sort < 0 || _line==null ||
+        !RegExp(r'^[A-Z0-9][A-Z0-9._-]{0,31}, error: true); return;
+    }
+    setState(() { _busy = true; });
+    try {
+      final existing = widget.group;
+      final reply = await widget.call(existing == null ? 'groups' : 'groups/${itemId(existing)}',
+        method: existing == null ? 'POST' : 'PUT', body: {
+          'name': _name.text.trim(), 'code':_code.text.trim().toUpperCase(), 'line':_line, 'active': _active, 'sortOrder': sort,
+        });
+      final saved = row(reply.data['group']);
+      itemId(saved);
+      if (mounted) Navigator.pop(context, saved);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _busy = false);
+        tandoToast(context, authMessage(error), error: true);
+      }
+      if (error is AuthFailure && error.invalidSession) widget.sessionError(error);
+    }
+  }
+  @override
+  Widget build(BuildContext context) => PopScope(canPop: !_busy, child: AlertDialog(
+    insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+    titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+    contentPadding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+    actionsPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+    title: Text(widget.group == null ? 'Thêm danh mục' : 'Sửa danh mục'),
+    content: SizedBox(width:420,child:SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      CompactPair(firstFlex:2,secondFlex:1,
+        first:TextField(controller:_name,enabled:!_busy,maxLength:120,
+          decoration:const InputDecoration(labelText:'Tên danh mục',counterText:'')),
+        second:TextField(controller:_sort,enabled:!_busy,keyboardType:TextInputType.number,
+          decoration:const InputDecoration(labelText:'Thứ tự'))),
+      DropdownButtonFormField<String>(initialValue:_line,decoration:const InputDecoration(labelText:'Nhóm lớn'),
+        items:const [DropdownMenuItem(value:'NOTEBOOK',child:Text('Tập Vở')),DropdownMenuItem(value:'STATIONERY',child:Text('VPP'))],
+        onChanged:_busy?null:(v)=>setState(()=>_line=v)),
+      TextField(controller:_code,enabled:!_busy,maxLength:32,decoration:const InputDecoration(labelText:'Mã danh mục')),
+      SwitchListTile(title: const Text('Đang kinh doanh'), value: _active,
+        onChanged: _busy ? null : (v) => setState(() => _active = v)),
+      if (_busy) const LinearProgressIndicator(),
+    ]))),
+    actions: [TextButton(onPressed: _busy ? null : () => Navigator.pop(context), child: const Text('Hủy')),
+      FilledButton(onPressed: _busy ? null : _save, child: const Text('Lưu'))],
+  ));
+}
+
+class _VariantDraft {
+  _VariantDraft([Map<String, dynamic>? source]) :
+    id = source?['id'] as String?,
+    sku = TextEditingController(text: asText(source?['sku'])),
+    first = TextEditingController(text: asText(source?['value1'])),
+    second = TextEditingController(text: asText(source?['value2'])),
+    price = TextEditingController(text: asText(source?['priceOverrideVnd'])),
+    imageKey = source?['imageKey'] as String?,
+    galleryKeys = (source?['galleryKeys'] as List? ?? []).whereType<String>().toList(),
+    active = source?['active'] != false;
+  final String? id;
+  final TextEditingController sku, first, second, price;
+  String? imageKey;
+  final List<String> galleryKeys;
+  bool active;
+  void dispose() { sku.dispose(); first.dispose(); second.dispose(); price.dispose(); }
+  Map<String, Object?> data(bool two) {
+    final override = price.text.trim().isEmpty ? null : int.tryParse(price.text.trim());
+    if (sku.text.trim().isEmpty || first.text.trim().isEmpty ||
+        (two && second.text.trim().isEmpty) ||
+        (price.text.trim().isNotEmpty && (override == null || override < 0))) {
+      throw const FormatException('variant');
+    }
+    return {if (id != null) 'id': id, 'sku': sku.text.trim(), 'value1': first.text.trim(),
+      'value2': two ? second.text.trim() : '', 'priceOverrideVnd': override, 'active': active,
+      'imageKey': imageKey,'galleryKeys':galleryKeys};
+  }
+}
+
+class _ProductEditor extends StatefulWidget {
+  const _ProductEditor({required this.product, required this.groups, required this.call, required this.sessionError,
+    required this.token, required this.api, required this.imagesEnabled, this.preferredGroup});
+  final Map<String, dynamic>? product;
+  final List<Map<String, dynamic>> groups;
+  final String? preferredGroup;
+  final String token;
+  final AuthApi api;
+  final bool imagesEnabled;
+  final CatalogCall call;
+  final ValueChanged<AuthFailure> sessionError;
+  @override
+  State<_ProductEditor> createState() => _ProductEditorState();
+}
+class _ProductEditorState extends State<_ProductEditor> {
+  late final _sku = TextEditingController(text: asText(widget.product?['sku']));
+  late final _name = TextEditingController(text: asText(widget.product?['name']));
+  late final _unit = TextEditingController(text: asText(widget.product?['unit']));
+  late final _price = TextEditingController(text: asText(widget.product?['priceVnd']));
+  late final _desc = TextEditingController(text: asText(widget.product?['description']));
+  late final _first = TextEditingController(text: asText(widget.product?['optionName1']));
+  late final _second = TextEditingController(text: asText(widget.product?['optionName2']));
+  late final List<Map<String,dynamic>> _groups = List.of(widget.groups);
+  late String? _group = _initialGroup();
+  String? _initialGroup() {
+    final wanted = widget.product?['groupId'] ?? widget.preferredGroup;
+    if (_groups.any((g) => itemId(g) == wanted)) return wanted as String;
+    return _groups.isEmpty ? null : itemId(_groups.first);
+  }
+  Future<void> _createGroup() async {
+    if (_locked) return;
+    final group = await showDialog<Map<String,dynamic>>(context: context, barrierDismissible: false,
+      builder: (_) => _GroupEditor(group: null, call: widget.call, sessionError: widget.sessionError));
+    if (!mounted || group == null) return;
+    final id = itemId(group);
+    setState(() {
+      _groups.removeWhere((g) => itemId(g) == id);
+      _groups.add(group); _group = id;
+    });
+  }
+  late bool _active = widget.product?['active'] != false;
+  late String? _imageKey = widget.product?['imageKey'] as String?;
+  late final _gallery = (widget.product?['galleryKeys'] as List? ?? []).whereType<String>().toList();
+  late bool _retailEnabled=widget.product?['retailEnabled']!=false;
+  bool get _notebook=>_groups.any((g)=>itemId(g)==_group&&g['line']=='NOTEBOOK');
+  bool _uploading = false;
+  bool get _locked => _busy || _uploading;
+  late final List<_VariantDraft> _variants = [
+    for (final v in rows(widget.product?['variants'] ?? [])) _VariantDraft(v),
+  ];
+  bool _busy = false;
+  bool get _fixedOptions => _variants.any((v) => v.id != null);
+  bool get _two => _second.text.trim().isNotEmpty;
+  @override
+  void dispose() {
+    for (final c in [_sku, _name, _unit, _price, _desc, _first, _second]) { c.dispose(); }
+    for (final v in _variants) { v.dispose(); }
+    super.dispose();
+  }
+  Widget _input(TextEditingController c, String label, int max,
+    {bool numeric = false, bool fixed = false, ValueChanged<String>? change}) => Padding(
+    padding: const EdgeInsets.only(bottom: 12), child: TextField(controller: c, enabled: !_locked && !fixed,
+      maxLength: max, keyboardType: numeric ? TextInputType.number : TextInputType.text,
+      onChanged: change, decoration: InputDecoration(labelText: label,
+        border: const OutlineInputBorder(), counterText: '')),
+  );
+  Future<void> _upload(ValueChanged<String> apply) async {
+    if (_locked || !widget.imagesEnabled) return;
+    setState(() { _uploading = true; });
+    try {
+      final key = await CatalogImages.pickAndUpload(widget.api, widget.token);
+      if (mounted && key != null) {
+        setState(() => apply(key));
+        tandoToast(context, 'Đã chọn ảnh.');
+      }
+    } catch (error) {
+      if (mounted) {
+        tandoToast(context, authMessage(error), error: true);
+      }
+      if (error is AuthFailure && error.invalidSession) widget.sessionError(error);
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+  Widget _galleryEditor(List<String> keys)=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+    Text('Ảnh chi tiết (${keys.length}/12)'),
+    Wrap(spacing:8,runSpacing:6,children:[for(final key in keys) Column(mainAxisSize:MainAxisSize.min,children:[
+      CatalogImage(imageKey:key,size:64),
+      IconButton(tooltip:'Bỏ ảnh chi tiết',onPressed:_locked?null:()=>setState(()=>keys.remove(key)),icon:const Icon(Icons.close)),
+    ])]),
+    TextButton.icon(onPressed:_locked||!widget.imagesEnabled||keys.length>=12?null:()=>_upload((key){if(!keys.contains(key))keys.add(key);}),
+      icon:const Icon(Icons.add_photo_alternate_outlined),label:const Text('Thêm ảnh chi tiết')),
+  ]);
+  Widget _photo(String? key, ValueChanged<String> apply, VoidCallback clear) => Row(children: [
+    CatalogImage(imageKey: key, size: 64),
+    const SizedBox(width: 8),
+    Expanded(child: TextButton.icon(onPressed: _locked || !widget.imagesEnabled ? null : () => _upload(apply),
+      icon: const Icon(Icons.add_photo_alternate_outlined), label: const Text('Chọn ảnh'))),
+    if (key != null) IconButton(tooltip: 'Bỏ ảnh', onPressed: _locked ? null : () => setState(clear),
+      icon: const Icon(Icons.close)),
+  ]);
+  Future<void> _save() async {
+    if (_locked) return;
+    if (_group == null) { tandoToast(context, 'Chọn hoặc tạo danh mục trước khi lưu sản phẩm.', error: true); return; }
+    final price = int.tryParse(_price.text.trim());
+    if (price == null || price < 0 || [_name, _unit].any((c) => c.text.trim().isEmpty) ||
+        (widget.product == null && _sku.text.trim().isEmpty) ||
+        (_variants.isNotEmpty && _first.text.trim().isEmpty)) {
+      tandoToast(context, 'Vui lòng nhập đủ tên, mã sản phẩm, đơn vị, giá và tên phân loại.', error: true); return;
+    }
+    List<Map<String, Object?>> variants;
+    try { variants = _variants.map((v) => v.data(_two)).toList(); }
+    catch (_) { tandoToast(context, 'Kiểm tra mã, tên và giá từng phân loại.', error: true); return; }
+    setState(() { _busy = true; });
+    try {
+      final existing = widget.product;
+      await widget.call(existing == null ? 'products' : 'products/${itemId(existing)}',
+        method: existing == null ? 'POST' : 'PUT', body: {
+          'groupId': _group, 'sku': existing == null ? _sku.text.trim() : existing['sku'],
+          'name': _name.text.trim(), 'unit': _unit.text.trim(),
+          'priceVnd': price, 'description': _desc.text.trim(), 'active': _active, 'imageKey': _imageKey,
+          'retailEnabled':!_notebook&&_retailEnabled,'galleryKeys':_gallery,
+          'optionName1': variants.isEmpty ? null : _first.text.trim(),
+          'optionName2': variants.isEmpty || !_two ? null : _second.text.trim(),
+          'variants': variants,
+        });
+      if (mounted) Navigator.pop(context, true);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _busy = false);
+        tandoToast(context, authMessage(error), error: true);
+      }
+      if (error is AuthFailure && error.invalidSession) widget.sessionError(error);
+    }
+  }
+  @override
+  Widget build(BuildContext context) => PopScope(canPop: !_locked, child: AlertDialog(
+    insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+    titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+    contentPadding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+    actionsPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+    title: Text(widget.product == null ? 'Thêm sản phẩm' : 'Sửa sản phẩm'),
+    content: SizedBox(width: 520, child: SingleChildScrollView(child: Column(
+      mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        DropdownButtonFormField<String>(key: ValueKey(_group), initialValue: _group, isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Danh mục'),
+          items: [for (final g in _groups) DropdownMenuItem(value: itemId(g),
+            child: Text(asText(g['name']), overflow: TextOverflow.ellipsis))],
+          onChanged: _locked ? null : (v) { if (v != null) setState(() => _group = v); }),
+        if (_groups.isEmpty) const Text('Chưa có danh mục. Tạo danh mục mới để lưu sản phẩm.'),
+        TextButton.icon(onPressed: _locked ? null : _createGroup, icon: const Icon(Icons.create_new_folder_outlined),
+          label: const Text('Tạo danh mục mới')),
+        if(widget.product!=null) ...[
+          OutlinedButton.icon(onPressed:_locked?null:()=>showDialog<void>(context:context,barrierDismissible:false,
+            builder:(_)=>AdminPackDialog(product:widget.product!,call:widget.call,sessionError:widget.sessionError)),
+            icon:const Icon(Icons.inventory_2_outlined),label:const Text('Quy cách lẻ / thùng')),
+          const Text('Quản lý theo dữ liệu sản phẩm đã lưu.'),
+        ],
+        const SizedBox(height: 8),
+        _input(_sku, internalCatalogSku(widget.product?['sku']) ? 'Mã nhóm nội bộ' : 'Mã sản phẩm',
+          64, fixed: widget.product != null),
+        _input(_name, 'Tên sản phẩm', 160),
+        CompactPair(first:_input(_unit, 'Đơn vị tính', 40),
+          second:_input(_price, 'Giá mặc định (đ)', 13, numeric: true)),
+        _input(_desc, 'Mô tả', 1000),
+        _photo(_imageKey, (key) => _imageKey = key, () => _imageKey = null),
+        _galleryEditor(_gallery),
+        if(_notebook) const Text('Tập Vở chỉ bán thùng. SKU gốc dùng để liên kết quy cách.')
+        else SwitchListTile(title:const Text('Cho phép bán lẻ'),value:_retailEnabled,
+          onChanged:_locked?null:(v)=>setState(()=>_retailEnabled=v)),
+        SwitchListTile(title: const Text('Đang kinh doanh'), value: _active,
+          onChanged: _locked ? null : (v) => setState(() => _active = v)),
+        const Divider(),
+        Text('Phân loại sản phẩm',style:Theme.of(context).textTheme.titleSmall),
+        const Text('Giá riêng để trống: dùng giá chung.'),
+        const SizedBox(height:8),
+        if (_variants.isNotEmpty) ...[
+          CompactPair(first:_input(_first,'Thuộc tính 1',40,fixed:_fixedOptions),
+            second:_input(_second,'Thuộc tính 2',40,fixed:_fixedOptions,change:(_)=>setState(() {}))),
+        ],
+        for (final v in _variants) Card(key: ObjectKey(v), child: Padding(padding: const EdgeInsets.all(8),
+          child: Column(children: [
+            CompactPair(first:_input(v.sku,'Mã phân loại',64,fixed:v.id!=null),
+              second:_input(v.price,'Giá riêng (đ)',13,numeric:true)),
+            if(_two)CompactPair(first:_input(v.first,'Lựa chọn 1',60,fixed:v.id!=null),
+              second:_input(v.second,'Lựa chọn 2',60,fixed:v.id!=null))
+            else _input(v.first,'Lựa chọn 1',60,fixed:v.id!=null),
+            _photo(v.imageKey, (key) => v.imageKey = key, () => v.imageKey = null),
+            _galleryEditor(v.galleryKeys),
+            SwitchListTile(title: const Text('Đang bán'), value: v.active,
+              onChanged: _locked ? null : (value) => setState(() => v.active = value)),
+            if (v.id == null) TextButton(onPressed: _locked ? null : () {
+              setState(() => _variants.remove(v));
+              // Controllers are disposed after the removed field leaves the tree.
+              WidgetsBinding.instance.addPostFrameCallback((_) => v.dispose());
+            }, child: const Text('Bỏ phân loại mới')),
+          ]),
+        )),
+        TextButton.icon(onPressed: _locked || _variants.length >= 40 ? null : () =>
+          setState(() => _variants.add(_VariantDraft())), icon: const Icon(Icons.add),
+          label: const Text('Thêm phân loại')),
+          if (_locked) const LinearProgressIndicator(),
+      ],
+    ))),
+    actions: [TextButton(onPressed: _locked ? null : () => Navigator.pop(context), child: const Text('Hủy')),
+      FilledButton(onPressed: _locked ? null : _save, child: const Text('Lưu sản phẩm'))],
+  ));
+}
+
+class ProductCartDialog extends StatefulWidget {
+  const ProductCartDialog({super.key, required this.product, required this.onAdd, required this.sessionError,
+    this.onDraft,this.draftOnly=false});
+  final Map<String,dynamic> product;
+  final Future<void> Function(List<Map<String,Object?>>) onAdd;
+  final Future<void> Function(List<Map<String,Object?>>)? onDraft;
+  final bool draftOnly;
+  final ValueChanged<AuthFailure> sessionError;
+  @override
+  State<ProductCartDialog> createState() => _ProductCartDialogState();
+}
+class _ProductCartDialogState extends State<ProductCartDialog> {
+  final Map<(String,String?),int> quantities = {};
+  bool busy = false;
+  bool get variants => widget.product['hasVariants'] == true;
+  bool get canOrder => !widget.draftOnly && widget.product['sellableAvailable']!=false && widget.product['minPriceVnd'] is int;
+  bool get canDraft => widget.onDraft!=null && (canOrder || widget.draftOnly);
+  void change((String,String?) id, int delta) {
+    setState(() {
+      final next = (quantities[id] ?? 0) + delta;
+      if (next >= 0 && next <= 999) quantities[id] = next;
+    });
+  }
+  Future<void> add({bool draft=false}) async {
+    if (busy || (draft ? !canDraft : !canOrder)) return;
+    setState(() => busy = true);
+    try {
+      await (draft?widget.onDraft!:widget.onAdd)([
+        for (final entry in quantities.entries)
+          if (entry.value > 0) {'productId': entry.key.$1,
+            'variantId': entry.key.$2, 'quantity': entry.value},
+      ]);
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => busy = false);
+      tandoToast(context, authMessage(e), error: true);
+      if (e is AuthFailure && e.invalidSession) {
+        Navigator.pop(context);
+        widget.sessionError(e);
+      }
+    }
+  }
+  Widget quantity((String,String?) id, String label, Object? price, {String packNote = '',String? unit}) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label, style: Theme.of(context).textTheme.titleSmall),
+      if (packNote.isNotEmpty) catalogPackHint(context, packNote),
+      if(canOrder||canDraft) Row(children: [
+        Expanded(child: Text(price==null?'Giá khi kết nối':unit==null?money(price):'${money(price)} / $unit', style: catalogPriceStyle(context))),
+        IconButton(tooltip: 'Giảm số lượng', onPressed: busy || (quantities[id] ?? 0) == 0 ? null : () => change(id,-1),
+          icon: const Icon(Icons.remove_circle_outline)),
+        Text('${quantities[id] ?? 0}'),
+        IconButton(tooltip: 'Tăng số lượng', onPressed: busy || (quantities[id] ?? 0) >= 999 ? null : () => change(id,1),
+          icon: const Icon(Icons.add_circle_outline)),
+      ]),
+    ]);
+  Widget packQuantity(Map<String,dynamic> pack)=>quantity(
+    (itemId({'id':pack['productId']}),null),
+    '${pack['unit']} · ${pack['sku']}',pack['priceVnd'],unit:asText(pack['unit']),
+    packNote:'1 ${pack['unit']} = ${pack['unitsPerCarton']} ${widget.product['unit']}');
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.product;
+    final options = variants ? rows(p['variants']) : <Map<String,dynamic>>[];
+    final packs=catalogPackRows(p);
+    return PopScope(canPop: !busy, child: AlertDialog(
+    insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+    titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+    contentPadding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+    actionsPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      title: Text(asText(p['name'])),
+      content: SizedBox(width: 420, child: SingleChildScrollView(child: Column(
+        mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Center(child: CatalogImage(imageKey: p['imageKey'], size: 180)),
+          Text(priceRange(p), style: catalogPriceStyle(context, base: Theme.of(context).textTheme.titleLarge)),
+          Text('Đơn vị bán: ${catalogSaleUnit(p)}'),
+          if(widget.draftOnly) const Text('Mất kết nối · Giá khi kết nối lại.'),
+          if (catalogPackNote(p).isNotEmpty) catalogPackHint(context, catalogPackNote(p)),
+          if (catalogDescription(p).isNotEmpty) Text(catalogDescription(p)),
+          const Divider(),
+          if (variants) ...[
+            Text([p['optionName1'],p['optionName2']].whereType<String>().join(' / ')),
+            for (final v in options) ...[
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                CatalogImage(imageKey: v['imageKey'] ?? p['imageKey'], size: 48),
+                const SizedBox(width: 8),
+                Expanded(child: Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                  if(catalogRetailOrderable(p,v)) quantity((itemId(p),itemId(v)), [v['value1'],v['value2'],v['sku']]
+                    .map(asText).where((s) => s.isNotEmpty).join(' · '),v['priceVnd'],unit:asText(p['unit']),
+                    packNote: catalogPackNote(p, v['sku']))
+                  else Text([v['value1'],v['value2']].map(asText).where((s)=>s.isNotEmpty).join(' · ')),
+                  for(final pack in packs.where((x)=>x['baseVariantId']==v['id']))
+                    packQuantity(pack),
+                ])),
+              ]),
+              const Divider(),
+            ],
+          ] else ...[
+            if(catalogRetailOrderable(p)) quantity((itemId(p),null), 'Mã sản phẩm: ${asText(p['sku'])}', p['priceVnd'],unit:asText(p['unit'])),
+            for(final pack in packs)packQuantity(pack),
+          ],
+          if (busy) const LinearProgressIndicator(),
+        ],
+      ))),
+      actions: [
+        TextButton(onPressed: busy ? null : () => Navigator.pop(context), child: const Text('Đóng')),
+        if(canDraft) OutlinedButton(onPressed:busy||!quantities.values.any((q)=>q>0)?null:()=>add(draft:true),
+          child:const Text('Lưu nháp')),
+        if(canOrder) FilledButton(onPressed: busy || !quantities.values.any((q) => q > 0) ? null : ()=>add(),
+          child: const Text('Thêm vào giỏ')),
+      ],
+    ));
+  }
+}
+).hasMatch(_code.text.trim().toUpperCase())) {
+      tandoToast(context, 'Kiểm tra nhóm lớn, mã, tên và thứ tự danh mục.', error: true); return;
     }
     setState(() { _busy = true; });
     try {
@@ -925,7 +1335,7 @@ class _ProductCartDialogState extends State<ProductCartDialog> {
         mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Center(child: CatalogImage(imageKey: p['imageKey'], size: 180)),
           Text(priceRange(p), style: catalogPriceStyle(context, base: Theme.of(context).textTheme.titleLarge)),
-          Text('Đơn vị: ${asText(p['unit'])}'),
+          Text('Đơn vị bán: ${catalogSaleUnit(p)}'),
           if(widget.draftOnly) const Text('Mất kết nối · Giá khi kết nối lại.'),
           if (catalogPackNote(p).isNotEmpty) catalogPackHint(context, catalogPackNote(p)),
           if (catalogDescription(p).isNotEmpty) Text(catalogDescription(p)),

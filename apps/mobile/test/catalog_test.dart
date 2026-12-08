@@ -310,6 +310,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(input('Tên danh mục'),findsOneWidget);
     await tester.enterText(input('Tên danh mục'),'Danh mục thử');
+    await tester.ensureVisible(input('Mã danh mục'));
+    await tester.enterText(input('Mã danh mục'),'F01');
+    FocusManager.instance.primaryFocus?.unfocus();await tester.pumpAndSettle();
+    final lineField=find.byWidgetPredicate((w)=>w is DropdownButtonFormField<String> && w.initialValue==null);
+    await tester.ensureVisible(lineField);await tester.tap(lineField);await tester.pumpAndSettle();
+    await tester.tap(find.text('VPP').last);await tester.pumpAndSettle();
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton,'Lưu'));
     await tester.pumpAndSettle();
