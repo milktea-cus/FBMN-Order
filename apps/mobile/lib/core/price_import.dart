@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'auth_api.dart';
 import 'catalog_panel.dart';
 import 'ui_feedback.dart';
@@ -59,8 +60,58 @@ List<Map<String,Object?>> parsePriceFile(List<int> bytes) {
   return result;
 }
 
+
+const catalogImportColumns=['line','groupCode','groupName','sku','name','unit','priceVnd','retailEnabled','active',
+  'theme','themeSku','themePriceVnd','themeActive','packSku','packUnit','unitsPerCarton','packPriceVnd','packActive',
+  'imageKey','galleryKeys','themeImageKey','themeGalleryKeys','description'];
+
+// Excel CSV UTF-8; quoted separators and doubled quotes are supported.
+// Reject multiline cells rather than silently shifting rows.
+List<Map<String,Object?>> parseCatalogFile(List<int> bytes){
+  if(bytes.isEmpty||bytes.length>262144)throw const FormatException('Tệp trống hoặc lớn hơn 256 KB.');
+  final decoded=utf8.decode(bytes);
+  final content=decoded.startsWith('\uFEFF')?decoded.substring(1):decoded;
+  final lines=const LineSplitter().convert(content);
+  if(lines.length<2||lines.length>41)throw const FormatException('Cần tiêu đề và từ 1 đến 40 dòng danh mục.');
+  final first=lines.first;
+  final separator=first.contains('\t')?'\t':first.contains(';')?';':',';
+  List<String> cells(String line){
+    final result=<String>[];
+    var value=StringBuffer();
+    var quoted=false,closed=false;
+    for(var i=0;i<line.length;i++){
+      final ch=line[i];
+      if(quoted){
+        if(ch=='"'){
+          if(i+1<line.length&&line[i+1]=='"'){value.write('"');i++;}
+          else{quoted=false;closed=true;}
+        }else{value.write(ch);}
+      }else if(ch==separator){
+        result.add(value.toString().trim());value=StringBuffer();closed=false;
+      }else if(ch=='"'&&value.isEmpty&&!closed){quoted=true;}
+      else if(closed||ch=='"'){throw const FormatException('Ô CSV có dấu ngoặc kép không hợp lệ.');}
+      else{value.write(ch);}
+    }
+    if(quoted)throw const FormatException('Không hỗ trợ nội dung xuống dòng trong ô CSV.');
+    result.add(value.toString().trim());return result;
+  }
+  final header=cells(first);
+  if(header.length!=catalogImportColumns.length||
+     !List.generate(header.length,(i)=>header[i]==catalogImportColumns[i]).every((v)=>v)){
+    throw const FormatException('Sai tiêu đề CSV danh mục. Sao chép tiêu đề mẫu vào Excel.');
+  }
+  final result=<Map<String,Object?>>[];
+  for(var i=1;i<lines.length;i++){
+    final row=cells(lines[i]);
+    if(row.length!=header.length)throw FormatException('Sai số cột ở dòng '+(i+1).toString()+'.');
+    result.add({for(var j=0;j<header.length;j++)header[j]:row[j]});
+  }
+  return result;
+}
+
 class PriceImportDialog extends StatefulWidget {
-  const PriceImportDialog({super.key, required this.call, required this.sessionError});
+  const PriceImportDialog({super.key, required this.call, required this.sessionError,this.catalog=false});
+  final bool catalog;
   final CatalogCall call;
   final ValueChanged<AuthFailure> sessionError;
   @override
@@ -71,6 +122,7 @@ class _PriceImportDialogState extends State<PriceImportDialog> {
   List<Map<String,dynamic>> preview = [];
   String? confirmation;
   bool busy = false, valid = false;
+  String get endpoint=>widget.catalog?'catalog/import':'prices/import';
   void fail(Object e) {
     if (!mounted) {
       return;
@@ -90,8 +142,8 @@ class _PriceImportDialogState extends State<PriceImportDialog> {
       if (bytes == null || !mounted) {
         return;
       }
-      final data = parsePriceFile(bytes);
-      final reply = await widget.call('prices/import', method: 'POST', body: {'mode': 'preview', 'rows': data});
+      final data = widget.catalog?parseCatalogFile(bytes):parsePriceFile(bytes);
+      final reply = await widget.call(endpoint, method: 'POST', body: {'mode': 'preview', 'rows': data});
       final items = rows(reply.data['rows']);
       final fingerprint = reply.data['preview'];
       if (mounted) {
@@ -115,7 +167,7 @@ class _PriceImportDialogState extends State<PriceImportDialog> {
     }
     setState(() => busy = true);
     try {
-      final reply = await widget.call('prices/import', method: 'POST',
+      final reply = await widget.call(endpoint, method: 'POST',
         body: {'mode': 'apply', 'rows': input, 'preview': confirmation});
       if (reply.data['updated'] != input.length) {
         throw const AuthFailure('invalid_response');
@@ -140,29 +192,38 @@ class _PriceImportDialogState extends State<PriceImportDialog> {
     titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
     contentPadding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
     actionsPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-    title: const Text('Nhập file cập nhật giá'),
+    title: Text(widget.catalog?'Nhập danh mục từ Excel':'Nhập file cập nhật giá'),
     content: SizedBox(width: 520, child: SingleChildScrollView(child: Column(
       mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Text('CSV UTF-8: Mã SP, Giá (VND nguyên), tối đa 200 dòng.'),
-        const SizedBox(height: 6),
-        const Text('Không thay đổi giá đơn cũ.'),
+        if(widget.catalog)...[
+          const Text('CSV UTF-8 lưu từ Excel, tối đa 40 dòng. Chỉ tạo SKU mới; SKU đã có thì dùng nhập file giá.'),
+          const Text('line: NOTEBOOK/STATIONERY; cột bật/tắt: 1/0; galleryKeys: phân cách bằng |. Chủ đề và thùng phải có SKU thật. Giá 0 là chưa có giá; Tập Vở chỉ bán thùng.'),
+          TextButton.icon(onPressed:busy?null:()async{
+            await Clipboard.setData(ClipboardData(text:catalogImportColumns.join(',')));
+            if(mounted)tandoToast(context,'Đã sao chép tiêu đề mẫu CSV.');
+          },icon:const Icon(Icons.copy),label:const Text('Sao chép tiêu đề mẫu CSV')),
+        ]else ...[
+          const Text('CSV UTF-8: Mã SP, Giá (VND nguyên), tối đa 200 dòng.'),
+          const SizedBox(height: 6),
+          const Text('Không thay đổi giá đơn cũ.'),
+        ],
         OutlinedButton.icon(onPressed: busy ? null : pick, icon: const Icon(Icons.upload_file), label: const Text('Chọn file CSV')),
         if (busy) const LinearProgressIndicator(),
         if (preview.isNotEmpty) ...[
           Text('Kiểm tra ${preview.length} dòng. ${valid ? 'Sẵn sàng cập nhật.' : 'Có lỗi hoặc dữ liệu đã thay đổi, cần chọn lại file.'}'),
           for (final item in preview) ListTile(contentPadding: EdgeInsets.zero,
             title: Text(asText(item['sku'])),
-            subtitle: Text(item['status'] == 'OK'
+            subtitle: Text(widget.catalog?'Dòng ${item['row']} · ${asText(item['name'])} · ${asText(item['themeSku'])} ${asText(item['packSku'])} · ${asText(item['status'])}':item['status'] == 'OK'
               ? '${asText(item['name'])} · ${item['kind'] == 'VARIANT' ? 'Phân loại' : 'Sản phẩm'}'
               : item['status'] == 'AMBIGUOUS' ? 'Mã không duy nhất' : 'Không tìm thấy mã'),
-            trailing: Text(item['status'] == 'OK'
+            trailing: Text(widget.catalog?(item['status']=='OK'?'Hợp lệ':'Không hợp lệ'):item['status'] == 'OK'
               ? '${money(item['oldPriceVnd'])} → ${money(item['priceVnd'])}' : 'Không hợp lệ')),
         ],
       ],
     ))),
     actions: [
       TextButton(onPressed: busy ? null : () => Navigator.pop(context), child: const Text('Đóng')),
-      FilledButton(onPressed: busy || !valid ? null : apply, child: const Text('Xác nhận cập nhật')),
+      FilledButton(onPressed: busy || !valid ? null : apply, child: Text(widget.catalog?'Xác nhận tạo danh mục':'Xác nhận cập nhật')),
     ],
   ));
 }

@@ -375,11 +375,11 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
     }
   }
 
-  Future<void> _importPrices() async {
+  Future<void> _importPrices({bool catalog=false}) async {
     final count = await showDialog<int>(context: context, barrierDismissible: false, builder: (_) =>
-      PriceImportDialog(call: _call, sessionError: widget.sessionError));
+      PriceImportDialog(call: _call, sessionError: widget.sessionError,catalog:catalog));
     if (mounted && count != null) {
-      tandoToast(context, 'Đã cập nhật giá $count mã.');
+      tandoToast(context, catalog?'Đã nhập $count dòng danh mục.':'Đã cập nhật giá $count mã.');
       await _load(retain:true);
     }
   }
@@ -535,6 +535,8 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
         addGroup:_busy?null:()=>_editGroup(null),
         importPrices:_busy?null:_importPrices,
       )),
+      if(widget.admin&&!widget.readOnly) Align(alignment:Alignment.centerRight,child:TextButton.icon(
+        onPressed:_busy?null:()=>_importPrices(catalog:true),icon:const Icon(Icons.upload_file),label:const Text('Nhập danh mục Excel (CSV)'))),
     ])),
     if (_offline!=null)
       const Padding(padding:EdgeInsets.symmetric(horizontal:12,vertical:4),
