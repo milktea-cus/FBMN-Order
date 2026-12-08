@@ -65,13 +65,19 @@ class _AdminCrmPanelState extends State<AdminCrmPanel> with RetainedReads<AdminC
   int pages=1;
   bool busy=false;
   String? error;
+  Future<void>? _activeLoad;
   @override
   void initState(){super.initState();load();}
   @override
   void dispose(){query.dispose();super.dispose();}
   Future<void> refresh()async{refreshReads(retainedApi,retainedDomains);await load(retain:true);}
   Future<void> load({bool more=false,bool retain=false})async{
-    if(busy||(more&&next==null))return;
+    if(_activeLoad!=null||busy||(more&&next==null)||!mounted)return;
+    final operation=_load(more:more,retain:retain);
+    _activeLoad=operation;
+    try{await operation;}finally{_activeLoad=null;}
+  }
+  Future<void> _load({required bool more,required bool retain})async{
     final search=more||retain?appliedQuery:query.text.trim();
     retainedReadStarted();
     setState((){busy=true;error=null;});
@@ -101,6 +107,8 @@ class _AdminCrmPanelState extends State<AdminCrmPanel> with RetainedReads<AdminC
   Future<void> selectStaff()async{
     final picked=await pickStaffFilter(context,widget.client,widget.sessionError,staffFilter);
     if(!mounted||picked==null)return;
+    while(mounted&&_activeLoad!=null){await _activeLoad;}
+    if(!mounted)return;
     setState((){staffFilter=picked;customers=[];next=null;});await load();
   }
   Future<void> addCustomer()async{
@@ -499,6 +507,8 @@ class _AdminSalesPageState extends State<AdminSalesPage> with RetainedReads<Admi
   Future<void> selectStaff()async{
     final picked=await pickStaffFilter(context,widget.client,widget.sessionError,staffFilter,historicalSales:true);
     if(!mounted||picked==null)return;
+    while(mounted&&_activeLoad!=null){await _activeLoad;}
+    if(!mounted)return;
     setState((){staffFilter=picked;report=null;entries=[];});await load();
   }
   Future<void> pickFilters()async{

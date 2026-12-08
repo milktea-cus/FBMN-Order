@@ -538,7 +538,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     try {
       switch (mode) {
         case _Mode.login:
-          final reply = await widget.api.call('/api/v1/auth/login', method: 'POST',
+          final reply = await widget.api.call(widget.admin?'/api/v1/auth/admin-login':'/api/v1/auth/login', method: 'POST',
               body: {'email': email, 'password': password});
           final initial = reply.token;
           candidate = initial;

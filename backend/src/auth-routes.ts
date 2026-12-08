@@ -32,7 +32,7 @@ function otp(body: Record<string, unknown>) {
 function password(body: Record<string, unknown>, min = 8) {
   return field(body, "password", 128, min, false);
 }
-const authPaths = new Set(["signup", "staff-signup", "login", "verify-email", "resend-verification", "forgot-password", "reset-password", "logout"]);
+const authPaths = new Set(["signup", "staff-signup", "login", "admin-login", "verify-email", "resend-verification", "forgot-password", "reset-password", "logout"]);
 const addressSelect = {id: true, label: true, recipient: true, phone: true, address: true, isDefault: true} as const;
 const profileSelect = {id: true, code: true, name: true, storeName: true, phone: true} as const;
 function addressFields(body: Record<string, unknown>) {
@@ -110,14 +110,17 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
           if(!native(req))throw new ApiError(403,"forbidden");
           const address=email(body);
           const invite=await db.staffInvitation.findUnique({where:{email:address}});
-          if(!invite||invite.expiresAt.getTime()<=Date.now())throw new ApiError(403,"account_unavailable");
+          if(!invite||invite.revoked||invite.expiresAt.getTime()<=Date.now())throw new ApiError(403,"account_unavailable");
           await requireOwner(db,invite.invitedBy);
           // Only create a provider identity; the verified sign-in still consumes the invite.
           await neon.action("/sign-up/email",{email:address,password:password(body),name:field(body,"name",120)});
           break;
         }
+        case "admin-login":
         case "login": {
           keys(body, ["email", "password"]);
+          const adminLogin=auth==="admin-login";
+          if(adminLogin&&!native(req))throw new ApiError(403,"wrong_role");
           await traceAuth("login", native(req) ? "android" : "browser", async step => {
             const within = loginBudget();
             // Sign-in is a mutation. Never automatically replay a password.
@@ -129,7 +132,7 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
               () => within(() => neon.identity(signed))), transientProvider);
             const credential = identity.renewedToken ?? signed;
             const user = await retry(() => step("local_account",
-              () => within(() => accountFor(db, identity, native(req)))), transientAccount).catch(async error=>{
+              () => within(() => accountFor(db, identity, adminLogin, adminLogin))), transientAccount).catch(async error=>{
                 if(error instanceof ApiError&&(error.status===403||error.status===409)){
                   try{await neon.action("/sign-out",{},credential);}catch{/* Never expose a denied login credential. */}
                 }

@@ -417,6 +417,8 @@ model StaffInvitation {
   email String @id
   expiresAt DateTime
   invitedBy String
+  revoked Boolean @default(false)
+  revision String @default(uuid())
   createdAt DateTime @default(now())
   @@map("staff_invitations")
 }

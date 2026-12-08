@@ -11,7 +11,7 @@ export async function directSalesReady(db: Prisma.TransactionClient) {
 }
 export type Account = User & {adminRole?:"OWNER"|"STAFF";adminSessionCreatedAt?:Date};
 export type RequiredRole = "ADMIN" | "ADMIN_CHANNEL" | "CUSTOMER";
-export async function accountFor(db: PrismaClient, identity: Identity, allowAdmin=true): Promise<Account> {
+export async function accountFor(db: PrismaClient, identity: Identity, allowAdmin=true, requireAdmin=false): Promise<Account> {
   let user=await db.user.findUnique({where:{authSubject:identity.subject}});
   if(!user){
     try{
@@ -27,6 +27,7 @@ export async function accountFor(db: PrismaClient, identity: Identity, allowAdmi
           if(!staff)throw new ApiError(403,"account_unavailable");
           return staff;
         }
+        if(requireAdmin)throw new ApiError(403,"wrong_role");
         if(invite)await tx.staffInvitation.deleteMany({where:{email:identity.email,expiresAt:{lte:new Date()}}});
         const pending=await directSalesReady(tx)?await tx.customerActivation.findUnique({where:{email:identity.email}}):null;
         if(!pending)return tx.user.create({data:{authSubject:identity.subject,email:identity.email,role:"CUSTOMER",
@@ -58,6 +59,7 @@ export async function accountFor(db: PrismaClient, identity: Identity, allowAdmi
           identity.sessionCreatedAt<=grant.sessionValidAfter))) throw new ApiError(403,"account_unavailable");
     return {...user,adminRole:grant.role,adminSessionCreatedAt:identity.sessionCreatedAt};
   }
+  if(requireAdmin)throw new ApiError(403,"wrong_role");
   return user;
 }
 export function requireRole(user: Account, role: RequiredRole) {
@@ -72,7 +74,7 @@ export async function authenticatedAccount(db: PrismaClient, neon: NeonAuth, tok
   req: IncomingMessage, res: ServerResponse, role?: RequiredRole, step: AuthStep = withoutAuthTrace) {
   const identity = await step("provider_session", () => neon.identity(token));
   try {
-    const user = await step("local_account", () => accountFor(db, identity, native(req)));
+    const user = await step("local_account", () => accountFor(db, identity, native(req)&&role!=="CUSTOMER", role==="ADMIN"||role==="ADMIN_CHANNEL"));
     // Cookie clients are Customer-only, including direct API requests.
     if (!native(req)) requireRole(user, "CUSTOMER");
     if (role) requireRole(user, role);

@@ -10,6 +10,8 @@ CREATE TABLE "staff_invitations" (
   "email" TEXT NOT NULL PRIMARY KEY,
   "expiresAt" DATETIME NOT NULL,
   "invitedBy" TEXT NOT NULL,
+  "revoked" BOOLEAN NOT NULL DEFAULT false,
+  "revision" TEXT NOT NULL,
   "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE "npp_access_state" (

@@ -18,7 +18,7 @@ export function staffRoutes(db:PrismaClient,neon:NeonAuth){
     if(list){send(res,200,await listStaff(db,owner.id,owner));return true;}
     const b=await json(req);
     if(invite){keys(b,["email"]);await inviteStaff(db,owner.id,field(b,"email",254),new Date(Date.now()+7*86400000-1000),owner);}
-    else if(release){keys(b,["email"]);await releaseStaffInvite(db,owner.id,field(b,"email",254),owner);}
+    else if(release){keys(b,["email","revision"]);await releaseStaffInvite(db,owner.id,field(b,"email",254),field(b,"revision",64),owner);}
     else if(assign){
       keys(b,["customerIds","staffId"]);
       if(!Array.isArray(b.customerIds)||b.customerIds.some(x=>typeof x!=="string")||

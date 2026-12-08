@@ -116,7 +116,7 @@ class _StaffManagementPanelState extends State<StaffManagementPanel> {
     email.clear();await refreshStaff();
   });
   Future<void> release(Map<String,dynamic> invitation)=>run(()async{
-    await widget.client.call('staff/invite/release',method:'POST',body:{'email':asText(invitation['email'])});
+    await widget.client.call('staff/invite/release',method:'POST',body:{'email':asText(invitation['email']),'revision':asText(invitation['revision'])});
     if(mounted)await refreshStaff();
   });
   Future<void> lock(Map<String,dynamic> s)=>run(()async{
