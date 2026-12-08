@@ -1,0 +1,120 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tando/core/auth_api.dart';
+import 'package:tando/core/npp_customer.dart';
+
+Map<String,dynamic> config(String id,DateTime now)=> {
+  'instanceId': 'npp-$id', 'code':'NPP-${id.toUpperCase()}','name':'NPP $id',
+  'status':'active','protocolVersion':1,'apiVersion':1,
+  'apiOrigin':'https://api-$id.example.com','authOrigin':'https://auth-$id.example.com',
+  'authIssuer':'https://auth-$id.example.com/auth','imageOrigin':'https://images-$id.example.com',
+  'revision':1,'expiresAt':now.add(const Duration(hours:1)).toIso8601String()
+};
+NppRoute fixture(String id,DateTime now)=>NppRoute.parse(config(id,now),'NPP-${id.toUpperCase()}',clock:now);
+class Api implements AuthApi{
+  Api(this.id);
+  final String id;
+  final calls=<String?>[];
+  Completer<AuthReply>? pending;
+  @override
+  Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token})async{
+    calls.add(token);
+    return pending==null?AuthReply({'id':'same-id','instance':id}):await pending!.future;
+  }
+}
+class Memory extends NppRouteMemory{
+  String? code;
+  @override Future<String?> read()async=>code;
+  @override Future<void> write(String value)async{code=value;}
+  @override Future<void> clear()async{code=null;}
+  @override Future<String?> initialLink()async=>null;
+  @override Future<String?> scan()async=>'NPP-B';
+}
+class Store implements SessionStore{
+  String? token;
+  int clears=0;
+  @override Future<String?> read()async=>token;
+  @override Future<void> write(String value)async{token=value;}
+  @override Future<void> clear()async{token=null;clears++;}
+}
+void main(){
+  test('only a code or the exact trusted link is accepted',(){
+    const origin='https://join.example.com';
+    expect(nppCode('npp-a',linkOrigin:origin),'NPP-A');
+    expect(nppCode('$origin/npp/NPP-B',linkOrigin:origin),'NPP-B');
+    for(final value in ['https://evil.example.com/npp/NPP-A','$origin/npp/NPP-A?api=other',
+      '$origin/npp/NPP-A#x','$origin/npp/%4EPP-A','http://join.example.com/npp/NPP-A',
+      'https://join.example.com@evil.example.com/npp/NPP-A','A']){
+      expect(nppCode(value,linkOrigin:origin),isNull);
+    }
+  });
+  test('rejects pending, expired, mismatched, unsupported and untrusted origins',(){
+    final now=DateTime.utc(2026,12,8);
+    for(final overrides in <Map<String,dynamic>>[
+      {'status':'pending'},{'expiresAt':now.toIso8601String()},{'apiVersion':99},
+      {'code':'NPP-B'},{'apiOrigin':'http://api-a.example.com'},
+      {'apiOrigin':'https://api-a.example.com/path'},{'authIssuer':'https://auth-b.example.com/auth'},
+      {'apiOrigin':'https://127.0.0.1'},{'imageOrigin':'https://images-a.example.com?x=y'},
+    ]){
+      expect(()=>NppRoute.parse({...config('a',now),...overrides},'NPP-A',clock:now),
+        throwsA(isA<AuthFailure>()));
+    }
+  });
+  test('A/B same user and SKU identifiers never share credentials or late replies',()async{
+    final now=DateTime.utc(2026,12,8);
+    final a=fixture('a',now), b=fixture('b',now);
+    expect(a.namespace,isNot(b.namespace));
+    final ta=Api('a'),tb=Api('b');
+    final apiA=NppBoundApi(a,ta,clock:()=>now),apiB=NppBoundApi(b,tb,clock:()=>now);
+    ta.pending=Completer<AuthReply>();
+    final request=apiA.call('/api/v1/me/cart',token:'token-a');
+    final rejected=expectLater(request,throwsA(isA<AuthFailure>()));
+    await Future<void>.delayed(Duration.zero);
+    apiA.close();
+    final reply=await apiB.call('/api/v1/me/cart',token:'token-b');
+    expect(reply.data['instance'],'b');
+    ta.pending!.complete(const AuthReply({'instance':'a'}));
+    await rejected;
+    expect(ta.calls,['token-a']);expect(tb.calls,['token-b']);
+    await expectLater(apiA.call('/api/v1/me/cart',token:'token-a'),throwsA(isA<AuthFailure>()));
+    await expectLater(apiB.call('/api/v1/me/devices/register',token:'token-b'),throwsA(isA<AuthFailure>()));
+    expect(tb.calls,['token-b']);
+  });
+  test('expired route refreshes only the identical trusted target',()async{
+    var now=DateTime.utc(2026,12,8);
+    final a=fixture('a',now),transport=Api('a');
+    final bound=NppBoundApi(a,transport,clock:()=>now,resolver:(_)=>Future.value(fixture('a',now)));
+    now=now.add(const Duration(hours:2));
+    expect((await bound.call('/api/v1/me/cart',token:'a')).data['instance'],'a');
+    final replaced=NppBoundApi(a,transport,clock:()=>now,resolver:(_)=>Future.value(fixture('b',now)));
+    await expectLater(replaced.call('/api/v1/me/cart',token:'a'),throwsA(isA<AuthFailure>()));
+    expect(transport.calls,['a']);
+  });
+  testWidgets('switch from confirmed A to QR B creates a separate session store',(tester)async{
+    final memory=Memory(),stores=<String,Store>{},api=<String,Api>{};
+    await tester.pumpWidget(NppCustomerApp(memory:memory,
+      resolver:(code)async=>fixture(code=='NPP-A'?'a':'b',DateTime.now()),
+      storeFactory:(route)=>stores.putIfAbsent(route.id,Store.new),
+      apiFactory:(route)=>api.putIfAbsent(route.id,()=>Api(route.id))));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField),'NPP-A');
+    await tester.tap(find.text('Tra cứu NPP'));await tester.pumpAndSettle();
+    expect(find.text('NPP a'),findsOneWidget);
+    await tester.tap(find.text('Xác nhận nhà phân phối'));await tester.pumpAndSettle();
+    expect(memory.code,'NPP-A');
+    expect(stores.keys,['npp-a']);
+    await tester.tap(find.byTooltip('Đổi NPP'));await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton,'Đổi NPP'));await tester.pumpAndSettle();
+    expect(stores['npp-a']!.clears,1);
+    expect(memory.code,isNull);
+    await tester.tap(find.text('Quét QR'));await tester.pumpAndSettle();
+    expect(find.text('NPP b'),findsOneWidget);
+    await tester.tap(find.text('Xác nhận nhà phân phối'));await tester.pumpAndSettle();
+    expect(memory.code,'NPP-B');
+    expect(stores.keys,['npp-a','npp-b']);
+    expect(identical(stores['npp-a'],stores['npp-b']),isFalse);
+    expect(api['npp-b']!.calls,isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}
