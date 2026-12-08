@@ -23,4 +23,5 @@ jobs:
       - name: Read-only protected policy and reviewed main preflight
         env:
           GH_TOKEN: ${{ github.token }}
+          FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}
         run: python3 infra/instance/release_policy.py database

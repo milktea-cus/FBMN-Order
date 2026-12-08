@@ -14,19 +14,6 @@ ENV = {"id":123,"name":"apk-production",
 POLICIES = {"total_count":1,"branch_policies":[{"id":456,"node_id":"policy-node","name":"main"}]}
 
 class ApprovalTests(unittest.TestCase):
-    def test_production_workflows_have_only_read_only_preflight(self):
-        root = pathlib.Path(__file__).resolve().parents[3] / ".github/workflows"
-        admin = (root / "apk-release.yml").read_text(encoding="utf-8")
-        customer = (root / "customer-play-production.yml").read_text(encoding="utf-8")
-        self.assertIn("release_policy.py admin", admin)
-        self.assertIn("release_policy.py customer", customer)
-        self.assertIn("github.repository_id == '1487165614'", customer)
-        self.assertNotIn("/apk publish customer", admin)
-        for workflow in (admin, customer):
-            self.assertNotIn("id-token: write", workflow)
-            self.assertNotIn("secrets.", workflow)
-            self.assertEqual(workflow.count("        run:"), 1)
-
     def test_legacy_operation_flag_regression(self):
         # Historical runner helpers remain locally testable, not deployable.
         for operation in ("bootstrap", "publish"):

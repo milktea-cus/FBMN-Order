@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only protected release preflight. No provider mutation or secret handling.
+"""Read-only protected release preflight. No provider mutation or provider credentials.
 
 Only GitHub's environment-scoped variable API can supply trusted policy.
 A matching policy is necessary, not a live provider verification or release
@@ -12,7 +12,7 @@ import os
 import re
 import subprocess
 from urllib.parse import quote
-from manifest import (ROOT, keys, require, load_json, validate_instance,
+from manifest import (ROOT, PACKAGE, LEGACY, keys, require, load_json, validate_instance,
                       validate_platform, authorize_instance_issue,
                       authorize_customer_repository)
 
@@ -25,8 +25,17 @@ WORKFLOW = ".github/workflows/ci.yml"
 
 
 def api(path):
-    result = subprocess.run(["gh", "api", path], capture_output=True, check=True,
-                            text=True, timeout=30)
+    # The built-in job token lacks Environments:read. Use the dedicated,
+    # repository-scoped read token only for this exact environment-variable GET.
+    # Remove it from every other child process environment; never print stderr.
+    child = dict(os.environ)
+    policy_token = child.pop("FBMN_POLICY_READ_TOKEN", "")
+    if re.fullmatch(r"repos/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+/environments/"
+                    r"fbmn-(?:instance|customer-play)-production/variables/FBMN_RELEASE_POLICY", path):
+        require(bool(policy_token), "environment policy read credential missing")
+        child["GH_TOKEN"] = policy_token
+    result = subprocess.run(["gh", "api", "--hostname", "github.com", "--method", "GET", path],
+                            env=child, capture_output=True, check=True, text=True, timeout=30)
     return json.loads(result.stdout)
 
 
@@ -116,9 +125,25 @@ def verify_environment(prefix, name, get):
 def verify_ci_jobs(jobs, admin_package):
     base = {"scope", "ci-result", "release-policy", "backend", "flutter",
             "customer-web", "release-infra"}
-    android = {"android (admin, lib/main_admin.dart, " + admin_package + ")",
-               "android (customer, lib/main_customer.dart, vn.fbmn.order)"}
     names = {j.get("name") for j in jobs}
+    android = {"android (customer, lib/main_customer.dart, vn.fbmn.order)"}
+    if admin_package is not None:
+        android.add("android (admin, lib/main_admin.dart, " + admin_package + ")")
+    else:
+        # Customer proof does not load or validate a distributor's Admin
+        # manifest. Allow at most one syntactically valid Admin matrix job
+        # alongside Customer; aggregate CI still validates the selected scope.
+        admin_jobs = []
+        for name in names:
+            match = re.fullmatch(r"android \(admin, lib/main_admin\.dart, (" + PACKAGE + r")\)",
+                                 name) if isinstance(name, str) else None
+            if match:
+                package = match[1]
+                require(package not in ("vn.fbmn.order", "vn.fbmn.control")
+                        and not any(old in package.lower() for old in LEGACY), "Admin CI package")
+                admin_jobs.append(name)
+        require(len(admin_jobs) <= 1, "ambiguous Admin CI jobs")
+        android.update(admin_jobs)
     # Existing CI's scope/aggregate checks enforce exactly the selected jobs.
     # GitHub represents an entirely skipped matrix by the single name android.
     require(len(names) == len(jobs) and base <= names
@@ -198,7 +223,6 @@ def verify_reviewed_main(repo, env, admin_package, get):
 
 
 def preflight(kind, instance, platform, env, event, get=api):
-    validate_instance(instance)
     validate_platform(platform)
     if kind == "customer":
         repo = platform["customer"]["releaseRepository"]
@@ -207,11 +231,18 @@ def preflight(kind, instance, platform, env, event, get=api):
                 and env.get("GITHUB_REPOSITORY_ID") == str(repo["id"]), "canonical Customer repository")
         name = CUSTOMER_ENV
     else:
+        validate_instance(instance)
         require(kind in COMMANDS and instance["productionEnabled"], "instance production disabled")
         repo = instance["repository"]
         require(env.get("GITHUB_REPOSITORY") == repo["fullName"]
                 and env.get("GITHUB_REPOSITORY_ID") == str(repo["id"]), "instance repository")
         name = INSTANCE_ENV
+    # Reject unauthorized initiators before accessing the protected variable.
+    require(env.get("GITHUB_ACTOR_ID") == str(repo["releaseActorId"])
+            and env.get("GITHUB_REPOSITORY_OWNER_ID") == str(repo["ownerId"])
+            and env.get("GITHUB_REF") == "refs/heads/main"
+            and not env.get("GITHUB_HEAD_REF") and env.get("GITHUB_RUN_ATTEMPT") == "1",
+            "authorized fresh main context")
     trusted = verify_environment("repos/" + repo["fullName"], name, get)
     if kind == "customer":
         authorize_customer_repository(platform, trusted["target"], env)
@@ -236,7 +267,7 @@ def preflight(kind, instance, platform, env, event, get=api):
     if kind == "admin":
         plan["oidcPolicy"] = admin_worker_policy(instance)
     verify_observed_targets(expected, trusted["inventory"])
-    proof = verify_reviewed_main(repo, env, instance["admin"]["applicationId"], get)
+    proof = verify_reviewed_main(repo, env, None if kind == "customer" else instance["admin"]["applicationId"], get)
     return {"revision": env["GITHUB_SHA"], "policy": name, "plan": plan, **proof,
             "productionAuthorized": False}
 
@@ -246,7 +277,7 @@ def main():
     parser.add_argument("kind", choices=(*COMMANDS, "customer"))
     args = parser.parse_args()
     try:
-        result = preflight(args.kind, load_json(ROOT / "config/instance.json"),
+        result = preflight(args.kind, None if args.kind == "customer" else load_json(ROOT / "config/instance.json"),
                            load_json(ROOT / "config/platform.json"), os.environ,
                            load_json(os.environ["GITHUB_EVENT_PATH"]))
         print(json.dumps(result, sort_keys=True))

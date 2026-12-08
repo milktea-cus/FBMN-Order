@@ -1,13 +1,14 @@
 import copy
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from urllib.parse import urlparse
 from test_instance import fixture, event
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "infra/instance"))
-from release_policy import (preflight, inventory, customer_inventory, verify_observed_targets,
+from release_policy import (api, preflight, inventory, customer_inventory, verify_observed_targets,
                             verify_ci_jobs, verify_environment, INSTANCE_ENV, CUSTOMER_ENV)
 from manifest import load_json
 
@@ -117,6 +118,23 @@ class ProtectedReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 preflight("api", self.a, self.platform, {**env, "GITHUB_ACTOR_ID": actor}, e, get)
 
+    def test_environment_credential_is_used_only_for_exact_read(self):
+        path = "repos/example/fbmn-a/environments/fbmn-instance-production/variables/FBMN_RELEASE_POLICY"
+        with patch.dict("os.environ", {"GH_TOKEN": "job-fixture", "FBMN_POLICY_READ_TOKEN": "policy-fixture"}, clear=True), \
+                patch("release_policy.subprocess.run") as run:
+            run.return_value.stdout = "{}"
+            api(path)
+            self.assertEqual(run.call_args.kwargs["env"]["GH_TOKEN"], "policy-fixture")
+            self.assertNotIn("FBMN_POLICY_READ_TOKEN", run.call_args.kwargs["env"])
+            self.assertEqual(run.call_args.args[0], ["gh", "api", "--hostname", "github.com", "--method", "GET", path])
+            api("repos/example/fbmn-a")
+            self.assertEqual(run.call_args.kwargs["env"]["GH_TOKEN"], "job-fixture")
+            self.assertNotIn("FBMN_POLICY_READ_TOKEN", run.call_args.kwargs["env"])
+        with patch.dict("os.environ", {"GH_TOKEN": "job-fixture"}, clear=True), patch("release_policy.subprocess.run") as run:
+            with self.assertRaises(ValueError):
+                api(path)
+            run.assert_not_called()
+
     def test_cross_instance_and_protected_policy_mismatch(self):
         env, e = event(self.a)
         wrong = FakeGithub(self.a, self.platform)
@@ -155,12 +173,30 @@ class ProtectedReleaseTests(unittest.TestCase):
         self.assertEqual(plan["plan"]["distribution"], "google-play")
         self.assertNotIn("resources", plan["plan"])
         self.assertNotIn("instanceId", plan["plan"])
+        for unrelated in (None, {"admin": {"applicationId": None}}, {"admin": {"applicationId": "vn.fbmn.order"}}, {}):
+            self.assertEqual(preflight("customer", unrelated, self.platform, env, e, get), plan)
         for change in ({"GITHUB_REPOSITORY_ID": "102"}, {"GITHUB_REPOSITORY": self.b["repository"]["fullName"]},
                        {"GITHUB_EVENT_NAME": "issue_comment"}, {"GITHUB_REF": "refs/heads/pr"}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 preflight("customer", self.a, self.platform, {**env, **change}, e, get)
         with self.assertRaises(ValueError):
             preflight("customer", self.a, self.platform, env, {"inputs": {"confirm": "PUBLISH-CUSTOMER"}}, get)
+
+    def test_customer_ci_allows_only_one_valid_admin_job(self):
+        names = ["scope", "ci-result", "release-policy", "backend", "flutter", "customer-web", "release-infra",
+                 "android (customer, lib/main_customer.dart, vn.fbmn.order)"]
+        def jobs(extra):
+            return [{"name": n, "status": "completed", "conclusion": "success"} for n in names + extra]
+        verify_ci_jobs(jobs([]), None)
+        verify_ci_jobs(jobs(["android (admin, lib/main_admin.dart, vn.fbmn.sales.a)"]), None)
+        for extra in (["android (admin, lib/main_admin.dart, vn.fbmn.order)"],
+                      ["android (admin, lib/main_admin.dart, vn.tando.sales)"],
+                      ["android (admin, lib/main_admin.dart, vn.fbmn.sales.a)",
+                       "android (admin, lib/main_admin.dart, vn.fbmn.sales.b)"]):
+            with self.assertRaises(ValueError):
+                verify_ci_jobs(jobs(extra), None)
+        with self.assertRaises(ValueError):
+            verify_ci_jobs(jobs(["android (admin, lib/main_admin.dart, vn.fbmn.sales.b)"]), "vn.fbmn.sales.a")
 
     def test_provider_identity_is_exact_not_a_partial_match(self):
         expected = inventory(self.a)
