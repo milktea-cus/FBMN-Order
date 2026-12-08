@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient, User } from "@prisma/client";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ApiError, type Identity, type NeonAuth, native, stageSessionRenewal } from "./neon-auth";
-import { enrollStaffIdentity } from "./admin-access";
+import { assertNppRunning, enrollStaffIdentity } from "./admin-access";
 import { type AuthStep, withoutAuthTrace } from "./auth-diagnostics";
 
 export async function directSalesReady(db: Prisma.TransactionClient) {
@@ -18,14 +18,16 @@ export async function accountFor(db: PrismaClient, identity: Identity, allowAdmi
       user=await db.$transaction(async tx=>{
         const previous=await tx.user.findUnique({where:{authSubject:identity.subject}});
         if(previous)return previous;
+        await assertNppRunning(tx);
         if(await tx.user.findUnique({where:{email:identity.email}}))throw new ApiError(409,"account_conflict");
         const invite=await tx.staffInvitation.findUnique({where:{email:identity.email}});
-        if(invite){
+        if(invite&&invite.expiresAt.getTime()>Date.now()){
           if(!allowAdmin)throw new ApiError(403,"wrong_role");
           const staff=await enrollStaffIdentity(tx,identity);
           if(!staff)throw new ApiError(403,"account_unavailable");
           return staff;
         }
+        if(invite)await tx.staffInvitation.deleteMany({where:{email:identity.email,expiresAt:{lte:new Date()}}});
         const pending=await directSalesReady(tx)?await tx.customerActivation.findUnique({where:{email:identity.email}}):null;
         if(!pending)return tx.user.create({data:{authSubject:identity.subject,email:identity.email,role:"CUSTOMER",
           customer:{create:{code:"KH-"+randomUUID(),name:identity.name}}}});

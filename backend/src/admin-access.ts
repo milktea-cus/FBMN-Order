@@ -57,7 +57,9 @@ export async function provisionOwner(db: PrismaClient, neon: NeonAuth, verifiedS
     await tx.adminGrant.upsert({where:{userId:account.id},create:{userId:account.id,role:"OWNER",ownerSlot,sessionValidAfter:now},
       update:{role:"OWNER",ownerSlot,sessionValidAfter:now}});
     await tx.user.update({where:{id:account.id},data:{active:true}});
-    await tx.staffInvitation.deleteMany({where:{OR:[{email:identity.email},...(prior?[{invitedBy:prior.userId}]:[])]}});
+    // Retain unexpired invitations from the outgoing owner as reservations only.
+    // requireOwner prevents enrollment until the new owner renews or releases them.
+    await tx.staffInvitation.deleteMany({where:{email:identity.email}});
     await audit(tx,prior?"OWNER_TRANSFER":"OWNER_BOOTSTRAP",actorId,account.id,{previousOwnerId:prior?.userId??null});
     return {userId:account.id};
   });
@@ -96,6 +98,18 @@ export async function inviteStaff(db: PrismaClient, ownerId: string, email: stri
   });
 }
 
+export async function releaseStaffInvite(db:PrismaClient,ownerId:string,email:string,actor:AdminActor) {
+  const normalized=email.trim().toLowerCase();
+  return db.$transaction(async tx=>{
+    await assertNppRunning(tx);
+    await requireOwner(tx,ownerId);
+    if(actor.id!==ownerId)throw unavailable();
+    await assertCurrentAdmin(tx,actor);
+    const removed=await tx.staffInvitation.deleteMany({where:{email:normalized}});
+    if(removed.count)await audit(tx,"STAFF_INVITE_RELEASE",ownerId,normalized);
+  });
+}
+
 // Called only with a verified provider session; never use an unverified signup email.
 export async function acceptStaffInvite(db: PrismaClient, neon: NeonAuth, session: string) {
   const identity = await neon.identity(session);
@@ -106,6 +120,7 @@ export async function acceptStaffInvite(db: PrismaClient, neon: NeonAuth, sessio
 
 // Internal only: identity must be the result of NeonAuth.identity.
 export async function enrollStaffIdentity(tx: Tx, identity: Identity) {
+  await assertNppRunning(tx);
   const pending = await tx.staffInvitation.findUnique({where:{email:identity.email}});
   if(!pending) return null;
   if(pending.expiresAt.getTime()<=Date.now()) throw unavailable();
@@ -120,7 +135,8 @@ export async function enrollStaffIdentity(tx: Tx, identity: Identity) {
 
 export async function setStaffLocked(db: PrismaClient, ownerId: string, staffId: string, locked: boolean, actor?:AdminActor) {
   return db.$transaction(async tx => {
-    await assertNppRunning(tx);
+    // Revocation is safe during pause; granting access is not.
+    if(!locked)await assertNppRunning(tx);
     await requireOwner(tx,ownerId);
     if(actor){if(actor.id!==ownerId)throw unavailable();await assertCurrentAdmin(tx,actor);}
     const grant = await tx.adminGrant.findUnique({where:{userId:staffId},include:{user:true}});
@@ -195,8 +211,12 @@ export async function listStaff(db:PrismaClient,ownerId:string,actor?:AdminActor
     if(actor){if(actor.id!==ownerId)throw unavailable();await assertCurrentAdmin(tx,actor);}
     const grants=await tx.adminGrant.findMany({where:{role:"STAFF"},orderBy:{userId:"asc"},
       select:{user:{select:{id:true,email:true,active:true,_count:{select:{assignedCustomers:true}}}}}});
-    const invitations=await tx.staffInvitation.findMany({where:{invitedBy:ownerId},orderBy:{email:"asc"},
-      select:{email:true,expiresAt:true}});
-    return {staff:grants.map(({user})=>({id:user.id,email:user.email,active:user.active,customerCount:user._count.assignedCustomers})),invitations};
+    const invitations=await tx.staffInvitation.findMany({orderBy:{email:"asc"},
+      select:{email:true,expiresAt:true,invitedBy:true}});
+    const historical=await tx.user.findMany({where:{attributedOrders:{some:{}}},select:{id:true,email:true,active:true},orderBy:{email:"asc"}});
+    const staff=grants.map(({user})=>({id:user.id,email:user.email,active:user.active,customerCount:user._count.assignedCustomers}));
+    const staffIds=new Set(staff.map(s=>s.id));
+    return {staff,salesStaff:[...staff,...historical.filter(u=>!staffIds.has(u.id)).map(u=>({...u,former:true}))],
+      invitations:invitations.map(i=>({email:i.email,expiresAt:i.expiresAt,renewalRequired:i.invitedBy!==ownerId||i.expiresAt.getTime()<=Date.now()}))};
   });
 }
