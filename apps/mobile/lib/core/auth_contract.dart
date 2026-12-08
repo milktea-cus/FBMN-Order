@@ -28,6 +28,9 @@ class AuthFailure implements Exception {
     'price_approval_required' => 'Tài khoản đang chờ duyệt xem giá. Vui lòng liên hệ Tân Đô.',
     'price_access_not_ready' => 'Chưa sẵn sàng quản lý quyền xem giá. Vui lòng thử lại.',
     'direct_sales_not_ready' => 'Chưa sẵn sàng bán hàng trực tiếp. Vui lòng thử lại.',
+    'npp_paused' => 'Nhà phân phối đang tạm ngừng hoạt động. Vui lòng thử lại sau.',
+    'staff_price_override' => 'Nhân viên chỉ được dùng giá bán do hệ thống xác định.',
+    'access_conflict' => 'Quyền hoặc phân công đã thay đổi. Vui lòng tải lại.',
     'try_later' => 'Thao tác quá nhiều. Hãy thử lại sau.',
     'invalid_field' || 'invalid_email' || 'invalid_otp' || 'invalid_coordinates' ||
       'invalid_sku' || 'invalid_group' || 'invalid_variants' || 'invalid_image' => 'Kiểm tra lại thông tin nhập.',
@@ -99,8 +102,10 @@ PriceAccess? priceAccessFrom(Map data) {
 }
 
 class AuthAccount {
-  const AuthAccount({required this.id, required this.email, required this.role, this.priceAccess});
+  const AuthAccount({required this.id, required this.email, required this.role, this.priceAccess, this.adminRole});
   final PriceAccess? priceAccess;
+  final String? adminRole;
+  bool get isStaff => adminRole == 'STAFF';
   final String id;
   final String email;
   final String role;
@@ -111,8 +116,12 @@ class AuthAccount {
         !['ADMIN', 'CUSTOMER'].contains(user['role'])) {
       throw const AuthFailure('invalid_response');
     }
+    final grant = user['adminRole'];
+    if (grant != null && (user['role'] != 'ADMIN' || !['OWNER', 'STAFF'].contains(grant))) {
+      throw const AuthFailure('invalid_response');
+    }
     return AuthAccount(id: user['id'] as String, email: user['email'] as String,
-        role: user['role'] as String, priceAccess: priceAccessFrom(user));
+        role: user['role'] as String, priceAccess: priceAccessFrom(user), adminRole: grant as String?);
   }
 }
 

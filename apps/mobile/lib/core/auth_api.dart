@@ -330,7 +330,7 @@ class SessionManager implements AuthApi {
       _observeRenewal(used, reply.token);
       if (_closed) throw const AuthFailure('session_changed');
       final account = AuthAccount.fromReply(reply);
-      if (account.role != expected.role) throw const AuthFailure('wrong_role', 403);
+      if (account.role != expected.role || account.adminRole != expected.adminRole) throw const AuthFailure('wrong_role', 403);
       if (account.id != expected.id) throw const AuthFailure('unauthorized', 401);
       await _renew(used, reply.token);
       if (_closed) throw const AuthFailure('session_changed');

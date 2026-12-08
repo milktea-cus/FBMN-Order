@@ -93,7 +93,8 @@ Widget catalogPackHint(BuildContext context, String note) => Text(note,
 
 class CatalogPanel extends StatefulWidget {
   const CatalogPanel({super.key, required this.admin, required this.api, required this.token,
-    required this.sessionError, this.onAdd, this.quick = false, this.initialGroupId});
+    required this.sessionError, this.onAdd, this.quick = false, this.initialGroupId, this.readOnly = false});
+  final bool readOnly;
   final String? initialGroupId;
   final bool quick;
   final Future<void> Function(List<Map<String, Object?>>)? onAdd;
@@ -281,7 +282,7 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
     try {
       product = row((await _call('products/${itemId(summary)}')).data['product']);
       final baseId=product['packBaseProductId'];
-      if(widget.admin&&baseId!=null){
+      if(widget.admin&&!widget.readOnly&&baseId!=null){
         cartonResult=true;
         product=null;
         final safeId=itemId({'id':baseId});
@@ -297,7 +298,7 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
     }
     finally { if (mounted) setState(() => _busy = false); }
     if (!mounted || product == null) return;
-    if (widget.admin) {
+    if (widget.admin && !widget.readOnly) {
       if(cartonResult){
         final detail=product;
         await showDialog<void>(context:context,barrierDismissible:false,builder:(_)=>AdminPackDialog(
@@ -514,13 +515,13 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
   Widget build(BuildContext context) => Column(children: [
     Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), child: Column(children: [
       _catalogFilters(context),
-      if(widget.admin&&_visibleGroup.isNotEmpty)
+      if(widget.admin&&!widget.readOnly&&_visibleGroup.isNotEmpty)
         Align(alignment: Alignment.centerRight, child: Tooltip(message: 'Sửa danh mục',
           child: TextButton.icon(
             onPressed: _busy ? null : () => _editGroup(_groups.firstWhere((g) => itemId(g) == _group)),
             icon: const Icon(Icons.edit_outlined, size: 18),
             label: const Text('Sửa danh mục')))),
-      if(widget.admin)Padding(padding:const EdgeInsets.only(top:6),child:CompactCatalogActions(
+      if(widget.admin&&!widget.readOnly)Padding(padding:const EdgeInsets.only(top:6),child:CompactCatalogActions(
         addProduct:_busy?null:()=>_editProduct(null),
         addGroup:_busy?null:()=>_editGroup(null),
         importPrices:_busy?null:_importPrices,
@@ -561,7 +562,7 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
               icon:const Icon(Icons.edit_note)),
             IconButton(tooltip: 'Thêm nhanh', onPressed: _blocked || p['minPriceVnd'] is! int ? null : () => _quickAdd(p),
               icon: const Icon(Icons.add_shopping_cart)),
-          ]) : Icon(widget.admin ? Icons.edit_outlined : Icons.chevron_right),
+          ]) : Icon(widget.admin && !widget.readOnly ? Icons.edit_outlined : Icons.chevron_right),
           onTap: _blocked ? null : () => _open(p),
         )),
         if (_next != null) TextButton(onPressed: _blocked ? null : () => _load(more: true),
