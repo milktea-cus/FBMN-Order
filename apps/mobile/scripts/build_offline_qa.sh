@@ -12,7 +12,7 @@ out="$(pwd)/build/offline-qa"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 test -z "${TANDO_SIGNING_STORE:-}" && test -z "${TANDO_SIGNING_PASSWORD:-}"
-unset FBMN_ADMIN_RELEASE_ORIGIN FBMN_ADMIN_APPLICATION_ID
+unset FBMN_ADMIN_RELEASE_ORIGIN FBMN_ADMIN_APPLICATION_ID FBMN_LINK_HOST
 mkdir -p "$out" "$tmp/mobile/scripts"
 cp -R lib qa assets android_source pubspec.yaml pubspec.lock "$tmp/mobile/"
 cp scripts/bootstrap_android.sh "$tmp/mobile/scripts/"
@@ -35,6 +35,11 @@ for old, new in pairs.items():
 firebase = '    implementation("com.google.firebase:firebase-messaging:24.1.2")\n'
 assert source.count(firebase) == 1
 source = source.replace(firebase, '')
+# Google Code Scanner brings Play Services and network-capable components.
+# The synthetic offline fixture has no routing or camera/scanner integration.
+scanner = '    add("customerImplementation", "com.google.android.gms:play-services-code-scanner:16.1.0")\n'
+assert source.count(scanner) == 1
+source = source.replace(scanner, '')
 gradle.write_text(source)
 
 # Includes Flutter-generated debug/profile manifests. Verify final merged APK too.
@@ -47,7 +52,7 @@ for path in Path("android/app/src").rglob("AndroidManifest.xml"):
         if elem.tag.startswith("uses-permission") and elem.get(f"{{{ns}}}name") in {
             "android.permission.INTERNET", "android.permission.REQUEST_INSTALL_PACKAGES",
             "android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION",
-            "android.permission.POST_NOTIFICATIONS"
+            "android.permission.POST_NOTIFICATIONS", "android.permission.CAMERA"
         }:
             root.remove(elem)
     app = root.find('application')
@@ -56,11 +61,19 @@ for path in Path("android/app/src").rglob("AndroidManifest.xml"):
             name = elem.get(f'{{{ns}}}name', '')
             if (elem.tag == 'service' and name == '.TandoMessagingService') or (elem.tag == 'meta-data' and name.startswith('firebase_')):
                 app.remove(elem)
+        # Keep the QA launcher only; never claim production invitation URLs.
+        for activity in app.findall('activity'):
+            for intent_filter in activity.findall('intent-filter'):
+                if any(action.get(f"{{{ns}}}name") == "android.intent.action.VIEW"
+                       for action in intent_filter.findall('action')):
+                    activity.remove(intent_filter)
     tree.write(path, encoding="unicode")
-# The isolated fixture has no native auth or push bridge; remove their sources.
+# The isolated fixture has no native auth, push or NPP bridge; remove their sources.
 kotlin = Path('android/app/src/main/kotlin/vn/tando/tando')
 (kotlin / 'TandoMessagingService.kt').unlink()
 (kotlin / 'AuthSession.kt').unlink()
+for flavor in ("admin", "customer"):
+    (Path("android/app/src") / flavor / "kotlin/vn/tando/tando/CustomerRouteBridge.kt").unlink()
 activity = Path("android/app/src/main/kotlin/vn/tando/tando/MainActivity.kt")
 activity.write_text(
     "package vn.tando.tando\n\n"
@@ -85,8 +98,9 @@ badging="$("$aapt" dump badging "$apk")"
 grep -F "package: name='$package'" <<< "$badging"
 grep -F "application-label:'$label'" <<< "$badging"
 permissions="$("$aapt" dump permissions "$apk")"
-if grep -Eq 'android\.permission\.(INTERNET|REQUEST_INSTALL_PACKAGES|ACCESS_COARSE_LOCATION|ACCESS_FINE_LOCATION|POST_NOTIFICATIONS)|com\.google\.android\.c2dm\.permission\.RECEIVE' <<< "$permissions"; then
+if grep -Eq 'android\.permission\.(INTERNET|REQUEST_INSTALL_PACKAGES|ACCESS_COARSE_LOCATION|ACCESS_FINE_LOCATION|POST_NOTIFICATIONS|CAMERA)|com\.google\.android\.c2dm\.permission\.RECEIVE' <<< "$permissions"; then
   echo "QA APK contains a forbidden permission" >&2
+  printf '%s\n' "$permissions" >&2
   exit 1
 fi
 cp "$apk" "$out/tando-$flavor-qa.apk"
