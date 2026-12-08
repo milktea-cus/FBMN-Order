@@ -200,10 +200,15 @@ jobs:
           [[ "$minimum_sdk" =~ ^[0-9]+$ ]]
           test "$minimum_sdk" -ge 23
           permissions="$("$aapt" dump permissions "$apk")"
+          manifest="$("$aapt" dump xmltree "$apk" AndroidManifest.xml)"
           if [ "$FLAVOR" = customer ]; then
+            ! grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' <<< "$permissions"
+            ! grep -F "$EXPECTED_PACKAGE.updates" <<< "$manifest"
             grep -F 'android.permission.ACCESS_COARSE_LOCATION' <<< "$permissions"
             grep -F 'android.permission.ACCESS_FINE_LOCATION' <<< "$permissions"
           else
+            grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' <<< "$permissions"
+            grep -F "$EXPECTED_PACKAGE.updates" <<< "$manifest"
             ! grep -Eq 'android\.permission\.(ACCESS_COARSE_LOCATION|ACCESS_FINE_LOCATION)' <<< "$permissions"
           fi
           ! grep -F 'android.permission.ACCESS_BACKGROUND_LOCATION' <<< "$permissions"

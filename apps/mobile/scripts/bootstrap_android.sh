@@ -17,7 +17,8 @@ case "${1:-}" in
     cp -R android_play_source/. android/
     rm -f android/app/src/main/kotlin/vn/tando/tando/UpdateContract.kt \
       android/app/src/test/kotlin/vn/tando/tando/UpdateContractTest.kt \
-      android/app/src/main/res/xml/tando_update_paths.xml
+      android/app/src/main/res/xml/tando_update_paths.xml \
+      android/app/src/admin/AndroidManifest.xml
     touch android/app/tando-play-build
     ;;
   *) echo "Unknown Android distribution" >&2; exit 1 ;;

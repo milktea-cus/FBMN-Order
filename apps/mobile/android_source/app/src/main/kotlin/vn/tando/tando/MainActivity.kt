@@ -30,9 +30,12 @@ class MainActivity : FlutterActivity() {
             )).also { it.bind() }
         }
         push = PushBridge(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vn.tando/push")).also { it.bind() }
-        updater = NativeUpdater(this, MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger, "vn.tando/app_update"
-        )).also { it.bind() }
+        if ((packageName == BuildConfig.FBMN_ADMIN_APPLICATION_ID && !BuildConfig.FBMN_PLAY_BUILD) ||
+            (packageName == "vn.fbmn.order" && BuildConfig.FBMN_PLAY_BUILD)) {
+            updater = NativeUpdater(this, MethodChannel(
+                flutterEngine.dartExecutor.binaryMessenger, "vn.tando/app_update"
+            )).also { it.bind() }
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

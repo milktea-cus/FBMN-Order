@@ -23,7 +23,13 @@ class BrandingTest(unittest.TestCase):
                 self.assertEqual(asset, (MOBILE / "assets/branding/fbmn-transparent-logo.webp").read_bytes())
                 resources = SOURCE / channel / "res"
                 self.assertEqual(asset, (resources / "drawable-nodpi/tando_brand.webp").read_bytes())
-                self.assertEqual(asset, (resources / "mipmap-nodpi/tando_launcher.webp").read_bytes())
+                icon = (resources / "mipmap-nodpi/tando_launcher.webp").read_bytes()
+                self.assertEqual(hashlib.sha1(b"blob " + str(len(icon)).encode() + b"\0" + icon).hexdigest(), "153063b25e40386e39d1997efefe1ea8d8315fc9")
+                self.assertEqual(icon[12:16], b"VP8X")
+                self.assertTrue(icon[20] & 0x10)
+                self.assertEqual(int.from_bytes(icon[24:27], "little") + 1, 96)
+                self.assertEqual(int.from_bytes(icon[27:30], "little") + 1, 96)
+                self.assertEqual(icon, (resources / "drawable-nodpi/fbmn_launcher_foreground.webp").read_bytes())
                 self.assertIn(f"assets/branding/{channel}.webp", (MOBILE / "pubspec.yaml").read_text())
 
     def test_isolated_qa_copies_brand_assets(self):
@@ -38,7 +44,7 @@ class BrandingTest(unittest.TestCase):
         res = main / "res"
         adaptive = ET.parse(res / "mipmap-anydpi-v26/tando_launcher.xml").getroot()
         self.assertEqual(adaptive.find("foreground/inset").get(ANDROID + "drawable"),
-                         "@drawable/tando_brand")
+                         "@drawable/fbmn_launcher_foreground")
         for folder in ("drawable", "drawable-v21"):
             splash = ET.parse(res / folder / "launch_background.xml").getroot()
             self.assertIn("@drawable/tando_brand", [item.get(ANDROID + "drawable") for item in splash])

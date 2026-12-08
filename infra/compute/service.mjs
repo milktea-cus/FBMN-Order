@@ -12,11 +12,9 @@ export default compute({
     tursoToken: secretString(),
     neonAuthUrl: field(type("string")),
     authOrigin: field(type("string")),
-    initialAdminGrant: secretString(),
     fcmServiceAccount: secretString(),
     webPushVapid: secretString(),
     webPushEdge: secretString(),
-    packCatalog: secretString(),
   }),
   build: node({
     module: import.meta.url,
