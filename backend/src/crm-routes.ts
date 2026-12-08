@@ -1,5 +1,6 @@
 import type {IncomingMessage, ServerResponse} from "node:http";
 import type {Prisma, PrismaClient} from "@prisma/client";
+import {lineLabel} from "./sale-policy";
 import { authenticatedAccount, directSalesReady, type Account } from "./accounts";
 import { assertCurrentAdmin, assertNppRunning, customerScope } from "./admin-access";
 import { customerPriceAccess, hasPriceAccessSchema, pendingPrice, priceAccessForCustomers, setPriceApproval } from "./price-access";
@@ -14,7 +15,7 @@ const dayMs=86400000;
 const vnOffset=7*3600000;
 const periods=["DAY","WEEK","MONTH","QUARTER","YEAR"] as const;
 type Period=typeof periods[number];
-const dimensions=["TIME","CUSTOMER","PRODUCT","SKU","GROUP"] as const;
+const dimensions=["TIME","CUSTOMER","PRODUCT","SKU","GROUP","LINE"] as const;
 type Dimension=typeof dimensions[number];
 const bad=():never=>{throw new ApiError(400,"invalid_field");};
 const completed:Prisma.OrderWhereInput={status:"COMPLETED",completedAt:{not:null}};
@@ -153,7 +154,7 @@ function add(rows:Map<string,SalesRow>,id:string,label:string,amount:bigint,quan
   }else rows.set(id,{id,label,amount,quantity,orders});
 }
 async function report(tx:Tx,b:Record<string,unknown>,actor:Account){
-  keys(b,["period","date","toDate","dimension","offset","productId","sku","sort","staffId"]);
+  keys(b,["period","date","toDate","dimension","offset","productId","sku","sort","staffId","productLine"]);
   const period=choice(b.period,[...periods,"RANGE"] as const),dimension=choice(b.dimension,dimensions);
   const date=field(b,"date",10,10),skip=offset(b.offset);
   const toDate=period==="RANGE"?field(b,"toDate",10,10):null;
@@ -171,8 +172,10 @@ async function report(tx:Tx,b:Record<string,unknown>,actor:Account){
   if(productId&&!/^[A-Za-z0-9_-]{1,100}$/.test(productId))return bad();
   if(sku&&!/^[A-Za-z0-9._-]{1,100}$/.test(sku))return bad();
   const sort=b.sort===undefined?"DEFAULT":choice(b.sort,["DEFAULT","ASC","DESC"] as const);
-  const filtered=productId!==null||sku!==null;
-  const itemFilter:Prisma.OrderItemWhereInput={...(productId?{productId}:{}),...(sku?{skuSnapshot:sku}:{})};
+  const productLine=b.productLine===undefined?undefined:choice(b.productLine,["NOTEBOOK","STATIONERY","UNKNOWN"] as const);
+  const filtered=productId!==null||sku!==null||productLine!==undefined;
+  const itemFilter:Prisma.OrderItemWhereInput={...(productId?{productId}:{}),...(sku?{skuSnapshot:sku}:{}),
+    ...(productLine===undefined?{}:{productLineSnapshot:productLine==="UNKNOWN"?null:productLine})};
   const itemWhere:Prisma.OrderItemWhereInput={...itemFilter,order:where};
   const orderWhere:Prisma.OrderWhereInput=filtered?{...where,items:{some:itemFilter}}:where;
   const orderTotal=await tx.order.aggregate({where:orderWhere,_sum:{totalVnd:true},_count:{_all:true}});
@@ -218,6 +221,9 @@ async function report(tx:Tx,b:Record<string,unknown>,actor:Account){
           x._sum.totalVnd??0n,null,x._count._all);
       }
     }
+  }else if(dimension==="LINE"){
+    const groups=await tx.orderItem.groupBy({by:["productLineSnapshot"],where:itemWhere,_sum:{lineTotalVnd:true,quantity:true}});
+    for(const x of groups)add(grouped,x.productLineSnapshot??"UNKNOWN",lineLabel(x.productLineSnapshot),x._sum.lineTotalVnd??0n,x._sum.quantity??0,null);
   }else{
     const groups=await tx.orderItem.groupBy({by:["productId","skuSnapshot","nameSnapshot"],where:itemWhere,_sum:{lineTotalVnd:true,quantity:true},
       orderBy:[{skuSnapshot:"asc"},{nameSnapshot:"asc"},{productId:"asc"}]});
@@ -240,7 +246,7 @@ async function report(tx:Tx,b:Record<string,unknown>,actor:Account){
   all.sort((a,b)=>dimension==="TIME"&&sort==="DEFAULT"?a.id.localeCompare(b.id):
     a.amount===b.amount?a.id.localeCompare(b.id):(a.amount>b.amount?-1:1)*(sort==="ASC"?-1:1));
   const groupedTotal=all.reduce((sum,x)=>sum+x.amount,0n);
-  return {period,dimension,date,toDate,productId,sku,sort,filtered,from:window.from,to:window.to,timezone:"Asia/Ho_Chi_Minh",
+  return {period,dimension,date,toDate,productId,sku,...(productLine?{productLine}:{}),sort,filtered,from:window.from,to:window.to,timezone:"Asia/Ho_Chi_Minh",
     totalVnd:decimal(total),lineTotalVnd:decimal(lines),groupedTotalVnd:decimal(groupedTotal),
     reconciled:total===lines&&total===groupedTotal&&(!filtered||perOrder.length===orderTotal._count._all),
     completedOrders:orderTotal._count._all,quantity:lineTotal._sum.quantity??0,

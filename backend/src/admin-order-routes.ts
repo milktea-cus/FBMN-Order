@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { OrderStatus, Prisma, PrismaClient } from "@prisma/client";
+import type { OrderStatus, Prisma, PrismaClient, ProductLine } from "@prisma/client";
 import { authenticatedAccount, directSalesReady, type Account } from "./accounts";
 import { assertCurrentAdmin, assertNppRunning, customerScope, orderScope } from "./admin-access";
 import { ApiError, NeonAuth, checkOrigin, sessionToken } from "./neon-auth";
@@ -53,6 +53,7 @@ function orderAudit(o:Full){
   return {status:o.status,totalVnd:Number(o.totalVnd),items:o.items.map(i=>({
     id:i.id,productId:i.productId,variantId:s?.lines.find(l=>l.productId===i.productId&&l.sku===i.skuSnapshot)?.variantId??null,
     sku:i.skuSnapshot,name:i.nameSnapshot,unit:i.unitSnapshot,quantity:i.quantity,unitPriceVnd:Number(i.unitPriceVnd),
+    ...(i.productLineSnapshot?{productLine:i.productLineSnapshot}:{}),...(i.unitsPerCartonSnapshot!==null?{unitsPerCarton:i.unitsPerCartonSnapshot}:{}),
     lineTotalVnd:Number(i.lineTotalVnd)}))};
 }
 async function applyItems(tx:Tx,o:Full,items:Draft[],staff:boolean){
@@ -60,7 +61,7 @@ async function applyItems(tx:Tx,o:Full,items:Draft[],staff:boolean){
   // LOT 05 records variant identities. Never guess them for legacy orders.
   if(!oldSnapshot||!o.checkout)return bad("legacy_order");
   const next:Line[]=[];
-  const data:{oldId:string|null;productId:string;skuSnapshot:string;nameSnapshot:string;unitSnapshot:string;quantity:number;unitPriceVnd:bigint;lineTotalVnd:bigint}[]=[];
+  const data:{oldId:string|null;productId:string;skuSnapshot:string;nameSnapshot:string;unitSnapshot:string;productLineSnapshot:ProductLine|null;unitsPerCartonSnapshot:number|null;quantity:number;unitPriceVnd:bigint;lineTotalVnd:bigint}[]=[];
   let total=0n;
   for(const draft of items){
     let line:Line, name:string;
@@ -70,6 +71,11 @@ async function applyItems(tx:Tx,o:Full,items:Draft[],staff:boolean){
       const saved=oldSnapshot.lines.find(l=>l.productId===old.productId&&l.sku===old.skuSnapshot);
       if(!saved||draft.productId!==old.productId||draft.variantId!==saved.variantId)return bad("invalid_order_item");
       if(staff&&draft.unitPriceVnd!==Number(old.unitPriceVnd))throw new ApiError(403,"staff_price_override");
+      if(draft.quantity>old.quantity){
+        const [current]=await quote(tx,[{productId:old.productId,variantId:saved.variantId,quantity:draft.quantity}]);
+        if(!current||current.sku!==old.skuSnapshot||current.unit!==old.unitSnapshot||
+          (current.unitsPerCarton??null)!==old.unitsPerCartonSnapshot) return bad("product_unavailable");
+      }
       line={...saved,quantity:draft.quantity,unitPriceVnd:staff?Number(old.unitPriceVnd):draft.unitPriceVnd};
       name=old.nameSnapshot;
     }else{
@@ -87,7 +93,8 @@ async function applyItems(tx:Tx,o:Full,items:Draft[],staff:boolean){
     total+=lineTotalVnd;
     if(total>BigInt(Number.MAX_SAFE_INTEGER))return bad("cart_limit");
     data.push({oldId:draft.itemId,productId:line.productId,skuSnapshot:line.sku,nameSnapshot:name,
-      unitSnapshot:line.unit,quantity:line.quantity,unitPriceVnd,lineTotalVnd});
+      unitSnapshot:line.unit,productLineSnapshot:line.productLine??null,unitsPerCartonSnapshot:line.unitsPerCarton??null,
+      quantity:line.quantity,unitPriceVnd,lineTotalVnd});
   }
   const retained=data.flatMap(x=>x.oldId?[x.oldId]:[]);
   await tx.orderItem.deleteMany({where:{orderId:o.id,...(retained.length?{id:{notIn:retained}}:{})}});
@@ -196,7 +203,8 @@ async function createDirectOrder(db:PrismaClient,actor:Account,b:Record<string,u
       totalVnd:amount,recipient:delivery?.recipient??recipient,phone:delivery?.phone??phone,
       addressSnapshot:delivery?.address??(address||"Nhận trực tiếp"),notes,
       items:{create:lines.map(x=>({productId:x.productId,skuSnapshot:x.sku,nameSnapshot:x.variantName?x.name+" · "+x.variantName:x.name,
-        unitSnapshot:x.unit,quantity:x.quantity,unitPriceVnd:BigInt(x.unitPriceVnd),lineTotalVnd:BigInt(x.unitPriceVnd)*BigInt(x.quantity)}))},
+        unitSnapshot:x.unit,productLineSnapshot:x.productLine??null,unitsPerCartonSnapshot:x.unitsPerCarton??null,
+        quantity:x.quantity,unitPriceVnd:BigInt(x.unitPriceVnd),lineTotalVnd:BigInt(x.unitPriceVnd)*BigInt(x.quantity)}))},
       checkout:{create:{requestHash:hash,snapshotJson:JSON.stringify(details)}},
       history:{create:{actorId,toStatus:"NEW",note:"Admin tạo đơn trực tiếp"}}},include:orderInclude});
     await notifyNewOrder(tx,order.id);

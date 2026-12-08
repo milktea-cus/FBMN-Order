@@ -10,6 +10,10 @@ enum UserRole {
   ADMIN
   CUSTOMER
 }
+enum ProductLine {
+  NOTEBOOK
+  STATIONERY
+}
 enum AdminRole {
   OWNER
   STAFF
@@ -106,6 +110,8 @@ model CustomerAddress {
 model ProductGroup {
   id String @id @default(cuid())
   name String @unique
+  code String? @unique
+  line ProductLine?
   active Boolean @default(true)
   sortOrder Int @default(0)
   createdAt DateTime @default(now())
@@ -124,6 +130,8 @@ model Product {
   unit String
   priceVnd BigInt
   imageKey String?
+  galleryJson String @default("[]")
+  retailEnabled Boolean @default(true)
   active Boolean @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -173,6 +181,8 @@ model OrderItem {
   skuSnapshot String
   nameSnapshot String
   unitSnapshot String
+  productLineSnapshot ProductLine?
+  unitsPerCartonSnapshot Int?
   quantity Int
   unitPriceVnd BigInt
   lineTotalVnd BigInt
@@ -269,6 +279,7 @@ model ProductVariant {
   value2 String @default("")
   priceVnd BigInt?
   imageKey String?
+  galleryJson String @default("[]")
   active Boolean @default(true)
   sortOrder Int @default(0)
   product Product @relation(fields: [productId], references: [id], onDelete: Restrict)

@@ -1,5 +1,6 @@
 import {Prisma} from "@prisma/client";
 import {ApiError} from "./neon-auth";
+import {allowedPackUnit} from "./sale-policy";
 
 type Tx=Prisma.TransactionClient;
 const maxPrice=1_000_000_000_000;
@@ -28,7 +29,7 @@ export function packAvailable(pack:Pack):boolean{
   const p=pack.baseProduct,c=pack.cartonProduct;
   return validBase(pack)&&Number.isSafeInteger(pack.unitsPerCarton)&&pack.unitsPerCarton>=1&&pack.unitsPerCarton<=1_000_000&&
     p.active&&p.group.active&&(pack.baseVariantId===null||p.variants.some(v=>v.id===pack.baseVariantId&&v.active))&&
-    c.active&&c.group.active&&c.groupId===p.groupId&&packUnits.has(c.unit)&&c.variants.length===0&&
+    c.active&&c.group.active&&c.groupId===p.groupId&&allowedPackUnit(p.group.line,c.unit)&&c.variants.length===0&&
     c.priceVnd>0n&&c.priceVnd<=BigInt(maxPrice);
 }
 
@@ -133,8 +134,9 @@ export async function stagePack(tx:Tx,baseProductId:string,input:StageInput){
   if(!packUnits.has(unit)||!/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(input.sku)||!Number.isSafeInteger(input.unitsPerCarton)||
     input.unitsPerCarton<1||input.unitsPerCarton>1_000_000||!Number.isSafeInteger(input.priceVnd)||
     input.priceVnd<0||input.priceVnd>maxPrice)throw new ApiError(400,"invalid_field");
-  const base=await tx.product.findUnique({where:{id:baseProductId},include:{variants:true,cartonPack:true}});
+  const base=await tx.product.findUnique({where:{id:baseProductId},include:{variants:true,cartonPack:true,group:true}});
   if(!base||base.cartonPack)throw new ApiError(400,"invalid_pack_base");
+  if(!allowedPackUnit(base.group.line,unit))throw new ApiError(400,"invalid_pack_unit");
   const variant=base.variants.find(v=>v.id===input.baseVariantId);
   if(base.variants.length>0?!variant:input.baseVariantId!==null)throw new ApiError(400,"invalid_pack_base");
   const conflicts=await tx.$queryRaw<{conflict:number}[]>(Prisma.sql`
