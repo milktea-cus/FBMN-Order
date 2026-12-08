@@ -75,6 +75,7 @@ export function createFcmSender(raw:string|undefined,request:typeof fetch=fetch,
 // The inbox is durable before any push; delivery rows are a separate persistent
 // outbox. Newly registered devices do not receive historical notification spam.
 export async function enqueuePush(db:PrismaClient,now=new Date(),webPushEnabled=true,lane:PushLane="all"){
+  if((await db.nppAccessState.findUnique({where:{id:"local"},select:{paused:true}}))?.paused!==false)return 0;
   const cutoff=new Date(now.getTime()-7*day).toISOString();
   const browserCutoff=new Date(now.getTime()-webPushLeaseMs).toISOString();
   // Select eligible pairs using normalized timestamps, but write dates via Prisma.
@@ -84,6 +85,9 @@ export async function enqueuePush(db:PrismaClient,now=new Date(),webPushEnabled=
     JOIN "users" u ON u."id"=n."userId" AND u."active"=1
     JOIN "device_tokens" d ON d."userId"=n."userId" AND d."channel"=u."role"
     WHERE n."kind" IN ('ORDER_NEW','ORDER_EDIT','ORDER_STATUS') AND n."readAt" IS NULL
+      AND (u."role"='CUSTOMER' OR EXISTS(SELECT 1 FROM "admin_grants" g WHERE g."userId"=u."id" AND
+        (g."role"='OWNER' OR (g."role"='STAFF' AND EXISTS(SELECT 1 FROM "orders" o
+          JOIN "customers" c ON c."id"=o."customerId" WHERE o."id"=n."orderId" AND c."assignedStaffId"=u."id")))))
       AND ((${lane!=="web"?1:0}=1 AND d."active"=1 AND d."token" NOT LIKE 'webpush/%') OR
         (${webPushEnabled&&lane!=="native"?1:0}=1 AND d."active"=0 AND d."channel"='CUSTOMER'
           AND d."id" LIKE 'webpush/%' AND d."token" LIKE 'webpush/endpoint/%' AND
@@ -121,6 +125,7 @@ export async function deliverPushBatch(db:PrismaClient,sender:PushSender,now=new
   // Each lane owns a separate enqueue and due-row budget. A disabled web
   // lane must not claim a lease, even when explicitly invoked.
   if(lane==="web"&&!webPushEnabled)return stats;
+  if((await db.nppAccessState.findUnique({where:{id:"local"},select:{paused:true}}))?.paused!==false)return stats;
   const deviceFilter:Prisma.DeviceTokenWhereInput|undefined=lane==="web"
     ?{token:{startsWith:webTokenPrefix}}
     :lane==="native"||!webPushEnabled?{NOT:{token:{startsWith:webTokenPrefix}}}:undefined;
@@ -138,7 +143,7 @@ export async function deliverPushBatch(db:PrismaClient,sender:PushSender,now=new
     stats.claimed++;
     const current=await db.pushDelivery.findUnique({where:{notificationId_deviceId:where},select:{
       leaseId:true,attempts:true,
-      notification:{select:{id:true,userId:true,readAt:true,createdAt:true,user:{select:{active:true,role:true}}}},
+      notification:{select:{id:true,userId:true,orderId:true,readAt:true,createdAt:true,user:{select:{active:true,role:true}}}},
       device:{select:{id:true,userId:true,token:true,channel:true,active:true,updatedAt:true}}}});
     if(!current||current.leaseId!==lease)continue;
     const n=current.notification,d=current.device;
@@ -148,7 +153,18 @@ export async function deliverPushBatch(db:PrismaClient,sender:PushSender,now=new
       ?webPushEnabled&&!d.active&&d.channel==="CUSTOMER"&&d.id.startsWith(webTokenPrefix)&&
         !!decodeWebToken(d.token)&&now.getTime()-d.updatedAt.getTime()<=webPushLeaseMs
       :d.active;
-    if((lane==="all"||browser===(lane==="web")) && current.attempts<=attemptsLimit && n.readAt===null && n.user.active && eligible &&
+    // Recheck current role, assignment and pause immediately before provider send.
+    // An in-flight provider message carries opaque IDs only; opening still requires scoped API access.
+    const state=await db.nppAccessState.findUnique({where:{id:"local"},select:{paused:true}});
+    if(state?.paused!==false){
+      await db.pushDelivery.updateMany({where:{...where,leaseId:lease},data:{leaseId:null,leaseUntil:null,attempts:{decrement:1}}});
+      continue;
+    }
+    const recipient=await db.user.findUnique({where:{id:n.userId},select:{active:true,role:true,adminGrant:{select:{role:true}}}});
+    const visible=recipient?.active===true&&(recipient.role==="CUSTOMER"||
+      recipient.adminGrant?.role==="OWNER"||(recipient.adminGrant?.role==="STAFF"&&n.orderId!==null&&
+      !!await db.order.findFirst({where:{id:n.orderId,customer:{assignedStaffId:n.userId}},select:{id:true}})));
+    if(visible&&(lane==="all"||browser===(lane==="web")) && current.attempts<=attemptsLimit && n.readAt===null && n.user.active && eligible &&
         d.userId===n.userId && d.channel===n.user.role && d.updatedAt<=n.createdAt &&
         now.getTime()-n.createdAt.getTime()<=7*day){
       try{result=await sender({token:d.token,notificationId:n.id,recipientId:n.userId,channel:d.channel});}

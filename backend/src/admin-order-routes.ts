@@ -6,7 +6,7 @@ import { assertCurrentAdmin, assertNppRunning, customerScope, orderScope } from 
 import { ApiError, NeonAuth, checkOrigin, sessionToken } from "./neon-auth";
 import { field, json, keys, optionalField } from "./request-fields";
 import { orderDetail, orderInclude, quote, snapshot, type Line, type Snapshot } from "./ordering-routes";
-import { notifyOrderChange } from "./notification-routes";
+import { notifyNewOrder, notifyOrderChange } from "./notification-routes";
 import { zaloNumbers } from "./customer-contacts";
 import { withOrderCode } from "./order-code";
 
@@ -199,6 +199,7 @@ async function createDirectOrder(db:PrismaClient,actor:Account,b:Record<string,u
         unitSnapshot:x.unit,quantity:x.quantity,unitPriceVnd:BigInt(x.unitPriceVnd),lineTotalVnd:BigInt(x.unitPriceVnd)*BigInt(x.quantity)}))},
       checkout:{create:{requestHash:hash,snapshotJson:JSON.stringify(details)}},
       history:{create:{actorId,toStatus:"NEW",note:"Admin tạo đơn trực tiếp"}}},include:orderInclude});
+    await notifyNewOrder(tx,order.id);
     if(customer.userId)await tx.notification.create({data:{userId:customer.userId,kind:"ORDER_STATUS",title:"Đơn hàng mới",
       body:"Nhân viên đã tạo đơn hàng cho bạn.",dedupeKey:"direct-order:"+order.id,orderId:order.id}});
     return order;
