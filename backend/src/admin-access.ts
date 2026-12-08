@@ -56,7 +56,7 @@ export async function provisionOwner(db: PrismaClient, neon: NeonAuth, verifiedS
       await tx.deviceToken.updateMany({where:{userId:prior.userId},data:{active:false}});
     }
     await tx.adminGrant.upsert({where:{userId:account.id},create:{userId:account.id,role:"OWNER",ownerSlot,sessionValidAfter:now},
-      update:{role:"OWNER",ownerSlot,sessionValidAfter:now}});
+      update:{role:"OWNER",ownerSlot,sessionValidAfter:now,lockRevision:randomUUID()}});
     await tx.user.update({where:{id:account.id},data:{active:true}});
     // Retain unexpired invitations from the outgoing owner as reservations only.
     // Explicit revocation survives a later transfer back to the same owner.
@@ -78,7 +78,7 @@ export async function setOwnerLocked(db: PrismaClient, expectedOwnerId: string, 
 
 async function changeLock(tx: Tx, userId: string, locked: boolean, actorId: string, role: string) {
   await tx.user.update({where:{id:userId},data:{active:!locked}});
-  await tx.adminGrant.update({where:{userId},data:{sessionValidAfter:new Date()}});
+  await tx.adminGrant.update({where:{userId},data:{sessionValidAfter:new Date(),lockRevision:randomUUID()}});
   if (locked) await tx.deviceToken.updateMany({where:{userId},data:{active:false}});
   await audit(tx,role+(locked?"_LOCK":"_UNLOCK"),actorId,userId);
 }
@@ -109,7 +109,11 @@ export async function releaseStaffInvite(db:PrismaClient,ownerId:string,email:st
     if(actor.id!==ownerId)throw unavailable();
     await assertCurrentAdmin(tx,actor);
     const removed=await tx.staffInvitation.deleteMany({where:{email:normalized,revision}});
-    if(!removed.count&&await tx.staffInvitation.findUnique({where:{email:normalized}}))throw conflict();
+    if(!removed.count){
+      if(await tx.staffInvitation.findUnique({where:{email:normalized}}))throw conflict();
+      const enrolled=await tx.user.findUnique({where:{email:normalized},include:{adminGrant:true}});
+      if(enrolled?.adminGrant?.role==="STAFF")throw new ApiError(409,"staff_already_enrolled");
+    }
     if(removed.count)await audit(tx,"STAFF_INVITE_RELEASE",ownerId,normalized);
   });
 }
@@ -137,7 +141,7 @@ export async function enrollStaffIdentity(tx: Tx, identity: Identity) {
   return user;
 }
 
-export async function setStaffLocked(db: PrismaClient, ownerId: string, staffId: string, locked: boolean, actor?:AdminActor) {
+export async function setStaffLocked(db: PrismaClient, ownerId: string, staffId: string, locked: boolean, expectedRevision:string, actor?:AdminActor) {
   return db.$transaction(async tx => {
     // Revocation is safe during pause; granting access is not.
     if(!locked)await assertNppRunning(tx);
@@ -145,6 +149,7 @@ export async function setStaffLocked(db: PrismaClient, ownerId: string, staffId:
     if(actor){if(actor.id!==ownerId)throw unavailable();await assertCurrentAdmin(tx,actor);}
     const grant = await tx.adminGrant.findUnique({where:{userId:staffId},include:{user:true}});
     if (grant?.role!=="STAFF") throw missing();
+    if(grant.lockRevision!==expectedRevision)throw conflict();
     if (grant.user.active===!locked) return;
     await changeLock(tx,staffId,locked,ownerId,"STAFF");
   });
@@ -210,17 +215,22 @@ export async function assertCurrentAdmin(tx:Tx,actor:AdminActor) {
 }
 export async function listStaff(db:PrismaClient,ownerId:string,actor?:AdminActor) {
   return db.$transaction(async tx=>{
-    await assertNppRunning(tx);
     await requireOwner(tx,ownerId);
     if(actor){if(actor.id!==ownerId)throw unavailable();await assertCurrentAdmin(tx,actor);}
+    const state=await tx.nppAccessState.findUnique({where:{id:stateId}});
+    if(!state)throw new ApiError(503,"npp_paused");
+    if(state.paused){
+      const recovery=await tx.adminGrant.findMany({where:{role:"STAFF"},orderBy:{userId:"asc"},select:{lockRevision:true,user:{select:{id:true,email:true,active:true}}}});
+      return {paused:true,staff:recovery.map(({user,lockRevision})=>({...user,lockRevision})),salesStaff:[],invitations:[]};
+    }
     const grants=await tx.adminGrant.findMany({where:{role:"STAFF"},orderBy:{userId:"asc"},
-      select:{user:{select:{id:true,email:true,active:true,_count:{select:{assignedCustomers:true}}}}}});
+      select:{lockRevision:true,user:{select:{id:true,email:true,active:true,_count:{select:{assignedCustomers:true}}}}}});
     const invitations=await tx.staffInvitation.findMany({orderBy:{email:"asc"},
       select:{email:true,expiresAt:true,invitedBy:true,revoked:true,revision:true}});
     const historical=await tx.user.findMany({where:{attributedOrders:{some:{}}},select:{id:true,email:true,active:true},orderBy:{email:"asc"}});
-    const staff=grants.map(({user})=>({id:user.id,email:user.email,active:user.active,customerCount:user._count.assignedCustomers}));
+    const staff=grants.map(({user,lockRevision})=>({id:user.id,email:user.email,active:user.active,lockRevision,customerCount:user._count.assignedCustomers}));
     const staffIds=new Set(staff.map(s=>s.id));
-    return {staff,salesStaff:[...staff,...historical.filter(u=>!staffIds.has(u.id)).map(u=>({...u,former:true}))],
+    return {paused:false,staff,salesStaff:[...staff,...historical.filter(u=>!staffIds.has(u.id)).map(u=>({...u,former:true}))],
       invitations:invitations.map(i=>({email:i.email,expiresAt:i.expiresAt,revision:i.revision,renewalRequired:i.revoked||i.invitedBy!==ownerId||i.expiresAt.getTime()<=Date.now()}))};
   });
 }

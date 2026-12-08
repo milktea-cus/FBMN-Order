@@ -68,7 +68,7 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
     const route = req.url?.split("?")[0] ?? "";
     // Keep provider recovery/logout and owner-authorized staff revocation available during pause; business APIs are gated.
     const staffRevocation=req.method==="POST"&&/^\/api\/v1\/admin\/staff\/[A-Za-z0-9_-]{1,100}\/lock$/.test(route);
-    if(!staffRevocation&&route.startsWith("/api/v1/")&&!["/api/v1/auth/logout","/api/v1/auth/forgot-password","/api/v1/auth/reset-password","/api/v1/auth/resend-verification","/api/v1/auth/verify-email"].includes(route))
+    if(!staffRevocation&&route.startsWith("/api/v1/")&&!["/api/v1/auth/admin-login","/api/v1/admin/session","/api/v1/admin/staff","/api/v1/auth/logout","/api/v1/auth/forgot-password","/api/v1/auth/reset-password","/api/v1/auth/resend-verification","/api/v1/auth/verify-email"].includes(route))
       await assertNppRunning(db);
     if (await staff(req,res,send)) return true;
     if (await home.route(req,res,send)) return true;
@@ -133,7 +133,7 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
             const credential = identity.renewedToken ?? signed;
             const user = await retry(() => step("local_account",
               () => within(() => accountFor(db, identity, adminLogin, adminLogin))), transientAccount).catch(async error=>{
-                if(error instanceof ApiError&&(error.status===403||error.status===409)){
+                if(error instanceof ApiError&&(error.status===403||error.status===409||error.code==="npp_paused")){
                   try{await neon.action("/sign-out",{},credential);}catch{/* Never expose a denied login credential. */}
                 }
                 throw error;

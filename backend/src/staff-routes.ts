@@ -25,8 +25,8 @@ export function staffRoutes(db:PrismaClient,neon:NeonAuth){
           (b.staffId!==null&&(typeof b.staffId!=="string"||!/^[A-Za-z0-9_-]{1,100}$/.test(b.staffId))))throw new ApiError(400,"invalid_field");
       await assignCustomers(db,owner.id,b.customerIds as string[],b.staffId as string|null,owner);
     }else{
-      keys(b,["locked"]);if(typeof b.locked!=="boolean")throw new ApiError(400,"invalid_field");
-      await setStaffLocked(db,owner.id,lock![1]!,b.locked,owner);
+      keys(b,["locked","revision"]);if(typeof b.locked!=="boolean")throw new ApiError(400,"invalid_field");
+      await setStaffLocked(db,owner.id,lock![1]!,b.locked,field(b,"revision",64),owner);
     }
     send(res,200,{ok:true});return true;
   };

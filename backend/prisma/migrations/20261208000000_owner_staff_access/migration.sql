@@ -4,6 +4,7 @@ CREATE TABLE "admin_grants" (
   "role" TEXT NOT NULL CHECK ("role" IN ('OWNER','STAFF')),
   "ownerSlot" TEXT UNIQUE,
   "sessionValidAfter" DATETIME NOT NULL,
+  "lockRevision" TEXT NOT NULL,
   CHECK (("role"='OWNER' AND "ownerSlot" IS NOT NULL AND "ownerSlot"='OWNER') OR ("role"='STAFF' AND "ownerSlot" IS NULL))
 );
 CREATE TABLE "staff_invitations" (

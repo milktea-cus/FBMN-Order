@@ -409,6 +409,7 @@ model AdminGrant {
   role AdminRole
   ownerSlot String? @unique
   sessionValidAfter DateTime
+  lockRevision String @default(uuid())
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
   @@map("admin_grants")
 }

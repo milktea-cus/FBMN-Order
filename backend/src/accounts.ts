@@ -52,11 +52,12 @@ export async function accountFor(db: PrismaClient, identity: Identity, allowAdmi
   }
   if(!user.active||user.email!==identity.email)throw new ApiError(403,"account_unavailable");
   if(user.role==="ADMIN"){
-    if(!allowAdmin)throw new ApiError(403,"wrong_role");
     const grant=await db.adminGrant.findUnique({where:{userId:user.id}});
     if(!grant || (grant.role==="OWNER"&&grant.ownerSlot!=="OWNER") ||
         (grant.sessionValidAfter.getTime()>0&&(!identity.sessionCreatedAt ||
           identity.sessionCreatedAt<=grant.sessionValidAfter))) throw new ApiError(403,"account_unavailable");
+    if(!allowAdmin)throw new ApiError(403,"wrong_role");
+    if(requireAdmin&&grant.role==="STAFF")await assertNppRunning(db);
     return {...user,adminRole:grant.role,adminSessionCreatedAt:identity.sessionCreatedAt};
   }
   if(requireAdmin)throw new ApiError(403,"wrong_role");
@@ -89,7 +90,7 @@ export async function authenticatedAccount(db: PrismaClient, neon: NeonAuth, tok
     // renewed credential to a rejected caller; revoke it at the provider
     // instead, since the original credential may no longer be usable.
     if (identity.renewedToken && error instanceof ApiError &&
-        (error.status === 403 || error.status === 409)) {
+        (error.status === 403 || error.status === 409 || error.code === "npp_paused")) {
       try { await neon.action("/sign-out", {}, identity.renewedToken); }
       catch { /* Preserve the original denial even if cleanup is unavailable. */ }
     }

@@ -60,6 +60,8 @@ class OfflineApi implements AuthApi {
     if (path.startsWith('/api/v1/auth/') && method == 'POST') {
       switch (path) {
         case '/api/v1/auth/login':
+        case '/api/v1/auth/admin-login':
+          _require((path == '/api/v1/auth/admin-login') == _admin, 'wrong_role', 403);
           _require(email == _email && password == _password, 'auth_rejected', 401);
           _require(_verified, 'email_not_verified', 403);
           _signedIn = true;
