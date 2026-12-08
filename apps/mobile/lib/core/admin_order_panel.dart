@@ -391,20 +391,23 @@ class _ReasonDialogState extends State<_ReasonDialog>{
   );
 }
 class _LineDraft{
-  _LineDraft(this.itemId,this.productId,this.variantId,this.sku,this.name,this.unit,int quantity,int price,{this.unitsPerCarton})
-    :quantity=TextEditingController(text:'$quantity'),price=TextEditingController(text:'$price');
+  _LineDraft(this.itemId,this.productId,this.variantId,this.sku,this.name,this.unit,int quantity,int price,{this.unitsPerCarton,this.baseProductId})
+    :catalogPrice=price,quantity=TextEditingController(text:'$quantity'),price=TextEditingController(text:'$price');
   factory _LineDraft.existing(Map<String,dynamic> x)=>_LineDraft(catalog.itemId(x),x['productId'] as String?,x['variantId'] as String?,
     asText(x['sku']),asText(x['name']),asText(x['unit']),x['quantity'] as int,x['unitPriceVnd'] as int,
     unitsPerCarton:x['unitsPerCarton'] is int?x['unitsPerCarton'] as int:null);
   final String? itemId,productId,variantId;
-  final String sku,name,unit;
-  final int? unitsPerCarton;
+  String sku,name,unit;
+  int? unitsPerCarton;
+  int catalogPrice;
+  final String? baseProductId;
   final TextEditingController quantity,price;
   String get conversion=>orderConversion(q,unit,unitsPerCarton);
   int? get q=>int.tryParse(quantity.text.trim());
   int? get p=>int.tryParse(price.text.trim());
   bool get valid=>q!=null&&q!>=1&&q!<=999&&p!=null&&p!>=0&&p!<=1000000000000;
-  Map<String,Object?> data()=>{'itemId':itemId,'productId':productId,'variantId':variantId,'quantity':q,'unitPriceVnd':p};
+  Map<String,Object?> data()=>{'itemId':itemId,'productId':productId,'variantId':variantId,'quantity':q,'unitPriceVnd':p,if(itemId==null)'expectedQuote':{
+    'sku':sku,'unit':unit,'unitPriceVnd':catalogPrice,'unitsPerCarton':unitsPerCarton}};
   void dispose(){quantity.dispose();price.dispose();}
 }
 class _OrderEditDialog extends StatefulWidget{
@@ -509,6 +512,36 @@ class _DirectOrderPageState extends State<_DirectOrderPage>{
     }
     setState(()=>lines.add(picked));
   }
+  Future<void> reloadQuotes()async{
+    final api=widget.client.api;
+    if(api is SessionManager){api.invalidateReads({ReadDomain.products});}
+    // Collect all fresh values before changing the draft. No partial refresh.
+    final fresh=<(_LineDraft,String,String,int,int?)>[];
+    for(final x in lines){
+      final p=row((await widget.client.call('catalog/products/${x.baseProductId??x.productId}')).data['product']);
+      if(p['active']!=true||p['groupActive']==false){throw const AuthFailure('product_unavailable',400);}
+      if(x.baseProductId!=null){
+        final pack=catalogPackRows(p).where((v)=>v['productId']==x.productId).firstOrNull;
+        if(pack==null||pack['priceVnd'] is! int){throw const AuthFailure('product_unavailable',400);}
+        fresh.add((x,asText(pack['sku']),asText(pack['unit']),pack['priceVnd'] as int,pack['unitsPerCarton'] as int));
+      }else{
+        final v=x.variantId==null?null:rows(p['variants']).where((v)=>v['id']==x.variantId&&v['active']==true).firstOrNull;
+        if((x.variantId!=null&&v==null)||!catalogRetailOrderable(p,v)){throw const AuthFailure('product_unavailable',400);}
+        final price=v?['priceVnd']??p['priceVnd'];
+        if(price is! int){throw const AuthFailure('product_unavailable',400);}
+        fresh.add((x,asText(v?['sku']??p['sku']),asText(p['unit']),price,null));
+      }
+    }
+    if(!mounted)return;
+    setState((){
+      for(final (x,sku,unit,price,factor) in fresh){
+        if(x.catalogPrice!=price||x.unitsPerCarton!=factor||x.unit!=unit||x.sku!=sku){
+          x.sku=sku;x.unit=unit;x.unitsPerCarton=factor;x.catalogPrice=price;x.price.text='$price';
+        }
+      }
+      error='Đã tải giá và quy cách mới. Kiểm tra từng dòng rồi xác nhận lại.';
+    });
+  }
   Future<void> submit()async{
     if(busy||(!valid&&pending==null))return;
     if(pending==null){
@@ -535,6 +568,11 @@ class _DirectOrderPageState extends State<_DirectOrderPage>{
         if(e is AuthFailure&&e.status>=400&&e.status<500){pending=null;}
       });
       if(e is AuthFailure&&e.invalidSession){widget.sessionError(e);}
+      if(e is AuthFailure&&e.code=='order_price_changed'){
+        try{await reloadQuotes();}catch(refreshError){
+          if(mounted)setState(()=>error='Không tải được giá/quy cách mới. Hãy bỏ mặt hàng cũ và chọn lại. ${authMessage(refreshError)}');
+        }
+      }
     }finally{if(mounted)setState(()=>busy=false);}
   }
   @override
@@ -715,7 +753,7 @@ class _OrderProductPickerState extends State<_OrderProductPicker>{
   void selectPack(Map<String,dynamic> p,Map<String,dynamic> pack,Map<String,dynamic>? v){
     final name=[p['name'],v?['value1'],v?['value2']].whereType<String>().where((s)=>s.isNotEmpty).join(' · ');
     Navigator.pop(context,_LineDraft(null,itemId({'id':pack['productId']}),null,asText(pack['sku']),
-      name,asText(pack['unit']),1,pack['priceVnd'] as int,unitsPerCarton:pack['unitsPerCarton'] as int));
+      name,asText(pack['unit']),1,pack['priceVnd'] as int,unitsPerCarton:pack['unitsPerCarton'] as int,baseProductId:itemId(p)));
   }
   @override
   Widget build(BuildContext context){

@@ -16,6 +16,8 @@ class AuthFailure implements Exception {
       (status == 409 && code == 'account_conflict');
   String get message => switch (code) {
     'browser_unsupported' => 'Trình duyệt chưa hỗ trợ phiên bảo mật. Vui lòng cập nhật Safari hoặc Chrome.',
+    'invalid_npp_route' => 'Thông tin nhà phân phối không hợp lệ hoặc hết hạn.',
+    'npp_route_unavailable' => 'Nhà phân phối chưa kích hoạt hoặc không còn khả dụng.',
     'not_configured' => 'Chưa cấu hình máy chủ FBMN.',
     'email_not_verified' => 'Vui lòng xác thực email bằng mã OTP.',
     'unauthorized' || 'auth_rejected' => 'Thông tin không hợp lệ hoặc phiên đã hết hạn.',

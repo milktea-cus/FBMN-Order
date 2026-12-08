@@ -10,14 +10,14 @@ import 'platform/native_channel.dart';
 final _codePattern=RegExp(r'^[A-Z0-9][A-Z0-9_-]{2,47}$');
 String? nppCode(String input,{required String linkOrigin}){
   final raw=input.trim();
-  if(_codePattern.hasMatch(raw.toUpperCase())&&raw.length<=48)return raw.toUpperCase();
+  if(_codePattern.hasMatch(raw.toUpperCase())&&raw.length<=48){return raw.toUpperCase();}
   final origin=CatalogImages.parseOrigin(linkOrigin);
   final uri=Uri.tryParse(raw);
   if(origin==null||uri==null||uri.scheme!='https'||uri.origin!=origin||
     uri.userInfo.isNotEmpty||uri.hasQuery||uri.hasFragment||
-    uri.pathSegments.length!=2||uri.pathSegments.first!='npp')return null;
+    uri.pathSegments.length!=2||uri.pathSegments.first!='npp'){return null;}
   final code=uri.pathSegments.last.toUpperCase();
-  if(!_codePattern.hasMatch(code)||raw!='$origin/npp/${uri.pathSegments.last}')return null;
+  if(!_codePattern.hasMatch(code)||raw!='$origin/npp/${uri.pathSegments.last}'){return null;}
   return code;
 }
 class NppRoute{
@@ -33,16 +33,16 @@ class NppRoute{
   bool usable(DateTime now)=>now.toUtc().isBefore(expiresAt);
   static NppRoute parse(Map<String,dynamic> data,String requested,{DateTime? clock}){
     final now=(clock??DateTime.now()).toUtc();
-    if(data['status']!='active')throw const AuthFailure('npp_route_unavailable');
+    if(data['status']!='active'){throw const AuthFailure('npp_route_unavailable');}
     String text(String k,int max){
       final v=data[k];
       if(v is! String||v.isEmpty||v.length>max||v.trim()!=v||
-        RegExp(r'[\x00-\x1f\x7f]').hasMatch(v))throw const AuthFailure('invalid_npp_route');
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(v)){throw const AuthFailure('invalid_npp_route');}
       return v;
     }
     String origin(String k){
       final v=CatalogImages.parseOrigin(text(k,253));
-      if(v==null)throw const AuthFailure('invalid_npp_route');
+      if(v==null){throw const AuthFailure('invalid_npp_route');}
       return v;
     }
     final id=text('instanceId',63),code=text('code',48),name=text('name',80);
@@ -58,7 +58,7 @@ class NppRoute{
       !RegExp(r'^https://[a-z0-9.-]+(?:/[A-Za-z0-9_-]+)*$').hasMatch(issuer)||
       api==auth||revision is! int||revision<1||expires==null||!expires.isAfter(now)||
       expires.isAfter(now.add(const Duration(hours:24)))||
-      (logo!=null&&!CatalogImages.valid(logo)))throw const AuthFailure('invalid_npp_route');
+      (logo!=null&&!CatalogImages.valid(logo))){throw const AuthFailure('invalid_npp_route');}
     return NppRoute._(id:id,code:code,name:name,apiOrigin:api,authOrigin:auth,
       authIssuer:issuer,imageOrigin:image,revision:revision,expiresAt:expires,logoKey:logo as String?);
   }
@@ -77,18 +77,18 @@ class NppBoundApi implements AuthApi{
   final DateTime Function() _clock;
   bool _closed=false;
   void close(){
-    if(_closed)return;
+    if(_closed){return;}
     _closed=true;
     final target=transport;
     if(target is TandoAuthApi)target.close();
   }
   @override
   Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token})async{
-    if(_closed||!route.usable(_clock()))throw const AuthFailure('session_changed');
+    if(_closed||!route.usable(_clock())){throw const AuthFailure('session_changed');}
     // Shared Customer registration must wait for the tenant-bound relay.
-    if(path.startsWith('/api/v1/me/devices/'))throw const AuthFailure('not_configured',503);
+    if(path.startsWith('/api/v1/me/devices/')){throw const AuthFailure('not_configured',503);}
     final result=await transport.call(path,method:method,body:body,token:token);
-    if(_closed||!route.usable(_clock()))throw const AuthFailure('session_changed');
+    if(_closed||!route.usable(_clock())){throw const AuthFailure('session_changed');}
     return result;
   }
 }
@@ -105,12 +105,12 @@ class NppRouteMemory{
 
 Future<NppRoute> resolveNpp(String code)async{
   final origin=CatalogImages.parseOrigin(const String.fromEnvironment('FBMN_RESOLVER_ORIGIN'));
-  if(origin==null)throw const AuthFailure('not_configured',503);
+  if(origin==null){throw const AuthFailure('not_configured',503);}
   final api=TandoAuthApi(origin:origin);
   try{
     final result=await api.call('/api/v1/resolve',method:'POST',body:{'code':code,'protocolVersion':1});
     final data=result.data['route'];
-    if(data is! Map<String,dynamic>)throw const AuthFailure('invalid_npp_route');
+    if(data is! Map<String,dynamic>){throw const AuthFailure('invalid_npp_route');}
     return NppRoute.parse(data,code);
   }finally{api.close();}
 }
@@ -142,9 +142,9 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
   void initState(){
     super.initState();
     NppRouteMemory.channel.setMethodCallHandler((call)async{
-      if(call.method!='link'||call.arguments is! String||!mounted)return;
+      if(call.method!='link'||call.arguments is! String||!mounted){return;}
       final code=nppCode(call.arguments as String,linkOrigin:widget.linkOrigin);
-      if(code==null)return;
+      if(code==null){return;}
       if(active!=null){
         pendingLink=code;
         final context=navigator.currentContext;
@@ -161,7 +161,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     final start=serial;
     String? raw;
     try{raw=await widget.memory.initialLink()??await widget.memory.read();}catch(_){}
-    if(!mounted||start!=serial||raw==null||input.text.isNotEmpty)return;
+    if(!mounted||start!=serial||raw==null||input.text.isNotEmpty){return;}
     input.text=raw;
     await lookup();
   }
@@ -174,14 +174,14 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     super.dispose();
   }
   Future<void> lookup()async{
-    if(active!=null||busy)return;
+    if(active!=null||busy){return;}
     final code=nppCode(input.text,linkOrigin:widget.linkOrigin);
     if(code==null){setState(()=>error='Mã hoặc link NPP không hợp lệ.');return;}
     final request=++serial;
     setState((){busy=true;candidate=null;error=null;});
     try{
       final route=await widget.resolver(code);
-      if(!mounted||request!=serial)return;
+      if(!mounted||request!=serial){return;}
       if(route.code!=code||!route.usable(DateTime.now())||
         routes.values.any((old)=>old.id!=route.id&&
           (old.apiOrigin==route.apiOrigin||old.authOrigin==route.authOrigin||old.imageOrigin==route.imageOrigin))||
@@ -194,24 +194,24 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     }finally{if(mounted&&request==serial)setState(()=>busy=false);}
   }
   Future<void> scan()async{
-    if(busy)return;
+    if(busy){return;}
     setState((){busy=true;error=null;});
     String? raw;
     try{raw=await widget.memory.scan();}
     catch(_){if(mounted)setState(()=>error='Không quét được QR. Hãy nhập mã hoặc dán link mời.');}
     finally{if(mounted)setState(()=>busy=false);}
-    if(!mounted||raw==null)return;
+    if(!mounted||raw==null){return;}
     input.text=raw;
     await lookup();
   }
   Future<void> confirm()async{
     final route=candidate;
-    if(busy||route==null)return;
+    if(busy||route==null){return;}
     if(!route.usable(DateTime.now())){setState((){candidate=null;error='Mã đã hết hạn. Tra cứu lại.';});return;}
     setState(()=>busy=true);
     try{
       await widget.memory.write(route.code);
-      if(!mounted)return;
+      if(!mounted){return;}
       final next=NppBoundApi(route,widget.apiFactory?.call(route)??TandoAuthApi(origin:route.apiOrigin));
       final nextStore=widget.storeFactory?.call(route)??AndroidSessionStore(namespace:route.namespace);
       setState((){routes[route.id]=route;api=next;store=nextStore;active=route;candidate=null;busy=false;});
@@ -231,16 +231,16 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     try { await widget.memory.clear(); } catch (_) {
       if(mounted)setState(()=>error="Không xóa được mã đã lưu. Hãy chọn lại nhà phân phối.");
     }
-    if(!mounted)return;
+    if(!mounted){return;}
     setState(()=>busy=false);
     if(input.text.isNotEmpty)await lookup();
   }
   @override
   Widget build(BuildContext context){
     final route=active;
-    if(route!=null)return TandoApp(key:ValueKey(route.namespace),channel:AppChannel.customer,
+    if(route!=null){return TandoApp(key:ValueKey(route.namespace),channel:AppChannel.customer,
       authApi:api,sessionStore:store,updatesEnabled:false,nppName:route.name,nppImageOrigin:route.imageOrigin,
-      nppLogoKey:route.logoKey,navigatorKey:navigator,onChangeNpp:change);
+      nppLogoKey:route.logoKey,navigatorKey:navigator,onChangeNpp:change);}
     return MaterialApp(debugShowCheckedModeBanner:false,title:'FBMN Order',
       theme:ThemeData(useMaterial3:true,colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xFF7041B2))),
       home:Scaffold(appBar:AppBar(title:const Text('Chọn nhà phân phối')),

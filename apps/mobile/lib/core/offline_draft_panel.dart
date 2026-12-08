@@ -58,7 +58,7 @@ class _OfflineDraftPanelState extends State<OfflineDraftPanel>{
     final selected=draft;
     final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:const Text('Thay giỏ hàng online?'),
-      content:const Text('Các mặt hàng trong giỏ hiện tại sẽ được thay bằng nháp. Máy chủ kiểm tra sản phẩm, số lượng và giá mới. Chưa tạo đơn hàng.'),
+      content:const Text('Các mặt hàng trong giỏ hiện tại sẽ được thay bằng nháp. Máy chủ kiểm tra sản phẩm, số lượng, giá và quy cách mới. Chưa tạo đơn hàng.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Hủy')),
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Xác nhận'))]));
     if(!mounted||confirmed!=true||busy)return;
@@ -138,7 +138,7 @@ class _OfflineDraftPanelState extends State<OfflineDraftPanel>{
         return;
       }
       setState((){busy=false;draft=DraftSnapshot.empty;transferred=null;});
-      tandoToast(context,'Đã chuyển nháp. Kiểm tra giá trong giỏ trước khi đặt.');
+      tandoToast(context,'Đã chuyển nháp. Kiểm tra giá và quy cách trong giỏ trước khi đặt.');
       Navigator.pop(context);
     }catch(_){
       if(mounted){

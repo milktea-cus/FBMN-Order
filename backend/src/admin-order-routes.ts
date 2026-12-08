@@ -22,7 +22,13 @@ function listIdentity(checkout:{snapshotJson:string}|null){
 type Send=(res:ServerResponse,status:number,data:Record<string,unknown>)=>void;
 type Tx=Prisma.TransactionClient;
 type Full=Prisma.OrderGetPayload<{include:typeof orderInclude}>;
-type Draft={itemId:string|null;productId:string|null;variantId:string|null;quantity:number;unitPriceVnd:number};
+type ExpectedQuote={sku:string;unit:string;unitPriceVnd:number;unitsPerCarton:number|null};
+type Draft={itemId:string|null;productId:string|null;variantId:string|null;quantity:number;unitPriceVnd:number;expectedQuote?:ExpectedQuote};
+function checkQuote(draft:Draft,line:Line){
+  const q=draft.expectedQuote;
+  if(q&&(q.sku!==line.sku||q.unit!==line.unit||q.unitPriceVnd!==line.unitPriceVnd||
+    q.unitsPerCarton!==(line.unitsPerCarton??null)))return bad("order_price_changed");
+}
 const statuses:OrderStatus[]=["NEW","CONFIRMED","DELIVERING","COMPLETED","CANCELLED"];
 const transitions:Record<OrderStatus,OrderStatus[]>={NEW:["CONFIRMED","CANCELLED"],CONFIRMED:["DELIVERING","CANCELLED"],
   DELIVERING:["COMPLETED","CANCELLED"],COMPLETED:[],CANCELLED:[]};
@@ -37,12 +43,21 @@ function object(v:unknown):Record<string,unknown>{
 function drafts(v:unknown):Draft[]{
   if(!Array.isArray(v)||v.length<1||v.length>40)return bad("cart_limit");
   const result=v.map(raw=>{
-    const b=object(raw);keys(b,["itemId","productId","variantId","quantity","unitPriceVnd"]);
+    const b=object(raw);keys(b,["itemId","productId","variantId","quantity","unitPriceVnd","expectedQuote"]);
     const itemId=b.itemId===null?null:id(b.itemId);
     const productId=b.productId===null?null:id(b.productId);
     const variantId=b.variantId===null?null:id(b.variantId);
     if(!itemId&&!productId)return bad();
-    return {itemId,productId,variantId,quantity:int(b.quantity,1,999),unitPriceVnd:int(b.unitPriceVnd,0,1_000_000_000_000)};
+    let expectedQuote:ExpectedQuote|undefined;
+    if(b.expectedQuote!==undefined){
+      if(itemId)return bad();
+      const q=object(b.expectedQuote);keys(q,["sku","unit","unitPriceVnd","unitsPerCarton"]);
+      expectedQuote={sku:field(q,"sku",512),unit:field(q,"unit",40),
+        unitPriceVnd:int(q.unitPriceVnd,0,1_000_000_000_000),
+        unitsPerCarton:q.unitsPerCarton===null?null:int(q.unitsPerCarton,1,1000000)};
+    }
+    return {itemId,productId,variantId,quantity:int(b.quantity,1,999),unitPriceVnd:int(b.unitPriceVnd,0,1_000_000_000_000),
+      ...(expectedQuote?{expectedQuote}:{})};
   });
   const existing=result.flatMap(x=>x.itemId?[x.itemId]:[]);
   if(new Set(existing).size!==existing.length)return bad("duplicate_cart_item");
@@ -82,6 +97,7 @@ async function applyItems(tx:Tx,o:Full,items:Draft[],staff:boolean){
       if(!draft.productId)return bad();
       const [quoted]=await quote(tx,[{productId:draft.productId,variantId:draft.variantId,quantity:draft.quantity}]);
       if(!quoted||!quoted.available)return bad("product_unavailable");
+      checkQuote(draft,quoted);
       if(staff&&draft.unitPriceVnd!==quoted.unitPriceVnd)throw new ApiError(403,"staff_price_override");
       line={...quoted,unitPriceVnd:staff?quoted.unitPriceVnd:draft.unitPriceVnd};
       name=line.variantName?line.name+" · "+line.variantName:line.name;
@@ -188,6 +204,7 @@ async function createDirectOrder(db:PrismaClient,actor:Account,b:Record<string,u
     const delivery=addressId?await tx.customerAddress.findFirst({where:{id:addressId,customerId},include:{location:true}}):null;
     if(addressId&&!delivery)return bad("address_required");
     const quoted=await quote(tx,items.map(x=>({productId:x.productId!,variantId:x.variantId,quantity:x.quantity})));
+    quoted.forEach((line,i)=>checkQuote(items[i]!,line));
     if(actor.adminRole==="STAFF"&&quoted.some((line,i)=>line.unitPriceVnd!==items[i]!.unitPriceVnd))
       throw new ApiError(403,"staff_price_override");
     const lines=quoted.map((line,i)=>({...line,unitPriceVnd:actor.adminRole==="STAFF"?line.unitPriceVnd:items[i]!.unitPriceVnd}));
