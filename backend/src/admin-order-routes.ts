@@ -168,7 +168,7 @@ async function createDirectOrder(db:PrismaClient,actorId:string,b:Record<string,
   if(!await directSalesReady(db))throw new ApiError(503,"direct_sales_not_ready");
   return withOrderCode(code => db.$transaction(async tx=>{
     const existing=await replay(tx);if(existing)return existing;
-    const customer=await tx.customer.findFirst({where:{id:customerId,OR:[{userId:null},{user:{role:"CUSTOMER"}}]},select:{id:true,userId:true,name:true,storeName:true}});
+    const customer=await tx.customer.findFirst({where:{id:customerId,OR:[{userId:null},{user:{role:"CUSTOMER"}}]},select:{id:true,userId:true,name:true,storeName:true,assignedStaffId:true}});
     if(!customer)throw new ApiError(404,"not_found");
     const delivery=addressId?await tx.customerAddress.findFirst({where:{id:addressId,customerId},include:{location:true}}):null;
     if(addressId&&!delivery)return bad("address_required");
@@ -182,7 +182,7 @@ async function createDirectOrder(db:PrismaClient,actorId:string,b:Record<string,
     const invoice=bill?{legalName:bill.legalName,taxCode:bill.taxCode,billingAddress:bill.billingAddress,invoiceEmail:bill.invoiceEmail}:null;
     const details:Snapshot={source:"ADMIN",customerIdentity:{name:customer.name,storeName:customer.storeName},addressLabel:delivery?.label??"Bán trực tiếp",latitude:delivery?.location?.latitude??null,
       longitude:delivery?.location?.longitude??null,invoice,lines};
-    const order=await tx.order.create({data:{id:operationId,customerId,code,idempotencyKey:operationId,
+    const order=await tx.order.create({data:{id:operationId,customerId,code,idempotencyKey:operationId,salesStaffId:customer.assignedStaffId,
       totalVnd:amount,recipient:delivery?.recipient??recipient,phone:delivery?.phone??phone,
       addressSnapshot:delivery?.address??(address||"Nhận trực tiếp"),notes,
       items:{create:lines.map(x=>({productId:x.productId,skuSnapshot:x.sku,nameSnapshot:x.variantName?x.name+" · "+x.variantName:x.name,

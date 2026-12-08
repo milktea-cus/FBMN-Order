@@ -1,0 +1,5 @@
+# LOT 02 — access model (implementation in progress)
+
+The existing `User.role=ADMIN` and Android push channel remain transport identities; `AdminGrant.role` is the authoritative OWNER/STAFF business role. Only one OWNER grant is possible, even if locked. A legacy ADMIN row is not a verified owner grant. No automatic backfill or email-based owner promotion. New NPP lifecycle state starts paused. The migration is additive and the order sales snapshot is immutable, nullable for unassigned/legacy orders. Both customer checkout and direct order snapshot the assignment in their creation transaction.
+
+This initial commit is not a complete authorization rollout. Before merge, integrate explicit grants and session validity, pause gate, all business scopes and notification checks, OWNER management routes, and Admin UI. The lifecycle functions are not exposed as public APIs. The Connector authentication/transport/replay layer is LOT 06. Production remains disabled; no real database migration, deploy or release.
