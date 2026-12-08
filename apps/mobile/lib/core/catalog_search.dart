@@ -242,7 +242,7 @@ class CatalogSearch {
   Future<AuthReply> _serverPage(String query, String? groupId, int offset,
       bool sellableOnly, CatalogReadRequest? request,{String? productLine}) async {
     request?.check();
-    final body = <String,Object?>{'query':query,'groupId':groupId,'offset':offset,if(productLine!=null)'productLine':productLine};
+    final body = <String,Object?>{'query':query,'groupId':groupId,'offset':offset,'productLine':?productLine};
     if (!sellableOnly) return call('products/search',method:'POST',body:body);
     // New servers filter sellable products/variants before pagination. On an
     // older server, retain the original request contract. Do not infer group

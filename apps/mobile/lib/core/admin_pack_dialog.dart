@@ -175,7 +175,7 @@ class _PackEditorState extends State<_PackEditor>{
     }
     if(price==null||price<0||price>1000000000000||
       factor==null||factor<1||factor>1000000||
-      (!_editing&&(!RegExp(r'^[A-Z0-9][A-Z0-9._-]{0,63}{
+      (!_editing&&(!RegExp(r'^[A-Z0-9][A-Z0-9._-]{0,63}$').hasMatch(sku)||(_variants.isNotEmpty&&_variant==null)))){
       setState(()=>_error='Kiểm tra mã SKU, SKU lẻ, số lượng quy đổi và giá (VND).');
       return;
     }
@@ -236,82 +236,6 @@ class _PackEditorState extends State<_PackEditor>{
           const SizedBox(height:10),
         ],
         _field(_factor,'Số lượng lẻ / quy cách',7,numeric:true),
-        _field(_price,'Giá quy cách (đ)',13,numeric:true),
-        const Text('Giá 0: chưa có giá. Không tự nhân giá lẻ.'),
-        if(_editing)SwitchListTile(
-          title:const Text('Mở bán'),subtitle:const Text('Bật để khách có thể đặt mua thùng.'),
-          value:_active,onChanged:_busy?null:(v)=>setState(()=>_active=v)),
-        if(!_editing)const Text('Lưu SKU trước, sau đó sửa giá và bật mở bán.'),
-        if(_busy)const LinearProgressIndicator(),
-        if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
-      ],
-    ))),
-    actions:[
-      TextButton(onPressed:_busy?null:()=>Navigator.pop(context,false),child:const Text('Hủy')),
-      FilledButton(onPressed:_busy||_reloadRequired?null:_save,child:const Text('Lưu SKU thùng')),
-    ],
-  ));
-}
-).hasMatch(sku)||(_variants.isNotEmpty&&_variant==null)))){
-      setState(()=>_error='Kiểm tra mã SKU, SKU lẻ, số lượng quy đổi và giá (VND).');
-      return;
-    }
-    setState((){_busy=true;_error=null;});
-    try{
-      final pack=widget.pack;
-      if(pack!=null){
-        await widget.call('${widget.path}/${itemId({'id':pack['productId']})}',method:'PUT',body:{
-          'priceVnd':price,'expectedPriceVnd':pack['priceVnd'],'active':_active,'expectedActive':pack['active'],
-        });
-      }else{
-        await widget.call(widget.path,method:'POST',body:{
-          'sku':sku,'baseVariantId':_variant,'unitsPerCarton':factor,'priceVnd':price,'unit':_unit,
-        });
-      }
-      if(mounted)Navigator.pop(context,true);
-    }catch(e){
-      if(mounted){
-        setState((){
-          _reloadRequired=!_editing;
-          _error=_reloadRequired?'${authMessage(e)}. Đóng để tải lại danh sách trước khi gửi lại.':authMessage(e);
-        });
-      }
-      if(e is AuthFailure&&e.invalidSession)widget.sessionError(e);
-    }finally{if(mounted)setState(()=>_busy=false);}
-  }
-  Widget _field(TextEditingController c,String label,int max,{bool numeric=false})=>Padding(
-    padding:const EdgeInsets.only(bottom:10),child:TextField(
-      controller:c,enabled:!_busy,maxLength:max,keyboardType:numeric?TextInputType.number:TextInputType.text,
-      decoration:InputDecoration(labelText:label,counterText:'',border:const OutlineInputBorder())));
-  @override
-  Widget build(BuildContext context)=>PopScope(canPop:!_busy,child:AlertDialog(
-    insetPadding:const EdgeInsets.symmetric(horizontal:12,vertical:16),
-    title:Text(_editing?'Sửa giá SKU thùng':'Thêm SKU thùng'),
-    content:SizedBox(width:440,child:SingleChildScrollView(child:Column(
-      mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        if(_editing) ...[
-          Text('SKU: ${asText(widget.pack?['sku'])}'),
-          Text('SKU lẻ: ${asText(widget.pack?['baseSku'])}'),
-          Text('Quy đổi: ${asText(widget.pack?['unitsPerCarton'])} ${asText(widget.pack?['baseUnit'])} / ${asText(widget.pack?['unit'])}'),
-          const SizedBox(height:8),
-        ]else ...[
-          if(_variants.isNotEmpty)
-            DropdownButtonFormField<String>(initialValue:_variant,isExpanded:true,
-              decoration:const InputDecoration(labelText:'Chọn SKU lẻ'),
-              items:[for(final v in _variants)DropdownMenuItem(value:itemId(v),child:Text(
-                '${asText(v['sku'])} · ${asText(v['value1'])}${v['active']==false?' (ngừng bán)':''}',
-                overflow:TextOverflow.ellipsis))],
-              onChanged:_busy?null:(v)=>setState(()=>_variant=v))
-          else Text('SKU lẻ: ${asText(widget.product['sku'])}'),
-          const SizedBox(height:8),
-          _field(_sku,'Mã SKU thùng',64),
-          DropdownButtonFormField<String>(initialValue:_unit,isExpanded:true,
-            decoration:const InputDecoration(labelText:'Đơn vị bán'),
-            items:[for(final u in const ['Thùng','Cây','Bao'])DropdownMenuItem(value:u,child:Text(u))],
-            onChanged:_busy?null:(u){if(u!=null)setState(()=>_unit=u);}),
-          const SizedBox(height:10),
-          _field(_factor,'Số lượng lẻ / quy cách',7,numeric:true),
-        ],
         _field(_price,'Giá quy cách (đ)',13,numeric:true),
         const Text('Giá 0: chưa có giá. Không tự nhân giá lẻ.'),
         if(_editing)SwitchListTile(
