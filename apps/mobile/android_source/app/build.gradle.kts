@@ -32,6 +32,7 @@ android {
 
     defaultConfig {
         applicationId = "vn.fbmn.base"
+        buildConfigField("boolean", "FBMN_PLAY_BUILD", playBuild.toString())
         buildConfigField("String", "FBMN_ADMIN_APPLICATION_ID", "\"$adminApplicationId\"")
         buildConfigField("String", "FBMN_ADMIN_RELEASE_ORIGIN", "\"$adminReleaseOrigin\"")
         // Android Keystore AES-GCM session storage requires API 23.

@@ -5,7 +5,8 @@
   "mainModule": "worker.mjs",
   "modules": [
     "worker.mjs",
-    "oidc.mjs"
+    "oidc.mjs",
+    "instance-policy.mjs"
   ],
   "bindings": [
     {
@@ -22,11 +23,15 @@
       "name": "SIGNING_BOOTSTRAP_ENABLED",
       "type": "plain_text",
       "text": "false"
+    },
+    {
+      "name": "FBMN_ADMIN_RELEASE_POLICY",
+      "type": "plain_text",
+      "text": null
     }
   ],
   "secretNames": [
-    "ADMIN_WRAP_KEY",
-    "CUSTOMER_WRAP_KEY"
+    "ADMIN_WRAP_KEY"
   ],
   "publicBucket": false,
   "preview": false,

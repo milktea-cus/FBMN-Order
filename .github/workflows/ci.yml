@@ -1,4 +1,4 @@
-name: Tân Đô CI
+name: FBMN CI
 on:
   pull_request:
   push:
@@ -200,13 +200,26 @@ jobs:
           [[ "$minimum_sdk" =~ ^[0-9]+$ ]]
           test "$minimum_sdk" -ge 23
           permissions="$("$aapt" dump permissions "$apk")"
+          manifest="$("$aapt" dump xmltree "$apk" AndroidManifest.xml)"
           if [ "$FLAVOR" = customer ]; then
+            if grep -Fq 'android.permission.REQUEST_INSTALL_PACKAGES' <<< "$permissions" || grep -Fq "$EXPECTED_PACKAGE.updates" <<< "$manifest"; then
+              echo 'Customer must not have APK install permission or update provider' >&2
+              exit 1
+            fi
             grep -F 'android.permission.ACCESS_COARSE_LOCATION' <<< "$permissions"
             grep -F 'android.permission.ACCESS_FINE_LOCATION' <<< "$permissions"
           else
-            ! grep -Eq 'android\.permission\.(ACCESS_COARSE_LOCATION|ACCESS_FINE_LOCATION)' <<< "$permissions"
+            grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' <<< "$permissions"
+            grep -F "$EXPECTED_PACKAGE.updates" <<< "$manifest"
+            if grep -Eq 'android\.permission\.(ACCESS_COARSE_LOCATION|ACCESS_FINE_LOCATION)' <<< "$permissions"; then
+              echo 'Admin must not request location permissions' >&2
+              exit 1
+            fi
           fi
-          ! grep -F 'android.permission.ACCESS_BACKGROUND_LOCATION' <<< "$permissions"
+          if grep -Fq 'android.permission.ACCESS_BACKGROUND_LOCATION' <<< "$permissions"; then
+            echo 'Background location permission is forbidden' >&2
+            exit 1
+          fi
       - name: Build isolated offline QA APK (no production signing or network)
         env:
           FLAVOR: ${{ matrix.flavor }}

@@ -14,7 +14,7 @@ def fixture(suffix, number):
         "schemaVersion": 1, "instanceId": "npp-" + suffix, "displayName": "NPP " + suffix,
         "productionEnabled": True,
         "repository": {"fullName": "example/fbmn-" + suffix, "id": number,
-                       "ownerId": 301684921, "issue": number + 1},
+                       "ownerId": 301684921, "ownerType": "User", "releaseActorId": 301684921, "issue": number + 1},
         "backend": {"prismaProjectId": "prisma-" + suffix, "prismaServiceId": "api-" + suffix,
                     "apiOrigin": "https://api-" + suffix + ".example.com",
                     "tursoUrl": "libsql://db-" + suffix + ".example.turso.io",
@@ -33,12 +33,12 @@ def fixture(suffix, number):
 def event(m):
     r = m["repository"]
     env = {"GITHUB_REPOSITORY": r["fullName"], "GITHUB_REPOSITORY_ID": str(r["id"]),
-           "GITHUB_REPOSITORY_OWNER_ID": str(r["ownerId"]), "GITHUB_ACTOR_ID": str(r["ownerId"]),
+           "GITHUB_REPOSITORY_OWNER_ID": str(r["ownerId"]), "GITHUB_ACTOR_ID": str(r["releaseActorId"]),
            "GITHUB_ACTOR": "owner", "GITHUB_EVENT_NAME": "issue_comment",
            "GITHUB_REF": "refs/heads/main", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": "a" * 40}
-    user = {"id": r["ownerId"], "login": "owner", "type": "User"}
+    user = {"id": r["releaseActorId"], "login": "owner", "type": "User"}
     e = {"action": "created", "repository": {"id": r["id"], "full_name": r["fullName"],
-         "owner": {"id": r["ownerId"]}, "default_branch": "main"},
+         "owner": {"id": r["ownerId"], "type": r["ownerType"]}, "default_branch": "main"},
          "issue": {"number": r["issue"], "state": "open"},
          "comment": {"body": "/deploy production " + env["GITHUB_SHA"], "user": user}, "sender": user}
     return env, e
@@ -121,9 +121,22 @@ class InstanceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             match_trusted_target(bad, bad, env)
 
+    def test_organization_has_separate_explicit_human_release_actor(self):
+        m = copy.deepcopy(self.a)
+        m["repository"].update({"ownerType": "Organization", "ownerId": 987654, "releaseActorId": 246810})
+        validate_instance(m)
+        env, e = event(m)
+        self.assertEqual(authorize_instance_issue(m, m, env, e, "/deploy production"), "a" * 40)
+        with self.assertRaises(ValueError):
+            authorize_instance_issue(m, m, {**env, "GITHUB_ACTOR_ID": "987654"}, e, "/deploy production")
+        bad = copy.deepcopy(m)
+        bad["repository"]["releaseActorId"] = bad["repository"]["ownerId"]
+        with self.assertRaises(ValueError):
+            validate_instance(bad)
+
     def test_customer_only_canonical_repo_and_no_r2(self):
         p = copy.deepcopy(self.platform)
-        p["customer"].update({"playReleaseEnabled": True, "signerSha256": "c" * 64,
+        p["customer"].update({"playReleaseEnabled": True, "signerSha256": "c" * 64, "uploadSignerSha256": "d" * 64,
                               "firebaseProjectId": "customer-shared",
                               "firebaseAppId": "1:123456:android:123456789abc",
                               "resolverOrigin": "https://routes.example.com",
@@ -141,10 +154,42 @@ class InstanceTests(unittest.TestCase):
             validate_platform({**p, "customer": {**p["customer"], "distribution": "r2"}})
 
     def test_legacy_workflows_locked_before_any_credentials(self):
-        for filename, first_job in (("api-production.yml", "gate"), ("turso-production.yml", "gate"),
-                                    ("apk-release.yml", "gate"), ("customer-web-production.yml", "publish")):
-            content = (ROOT / ".github/workflows" / filename).read_text()
-            self.assertIn("\n  " + first_job + ":\n    if: ${{ false }}\n", content)
+        # Exact allowlist (standard library only): reject added permissions,
+        # jobs, expressions, shell commands or unexpected secret references.
+        cases = (
+            ("api-production.yml", "API", "api", "/deploy production "),
+            ("turso-production.yml", "Turso", "database", "/turso inspect "),
+            ("apk-release.yml", "Admin R2 APK", "admin", "/apk publish admin "),
+            ("customer-web-production.yml", "Customer PWA", "web", "/deploy web production "),
+            ("customer-play-production.yml", "shared Customer Play", "customer", None),
+        )
+        for filename, title, kind, command in cases:
+            trigger = (["on:", "  issue_comment:", "    types: [created]"] if command else
+                       ["on:", "  workflow_dispatch:", "    inputs:", "      confirm:",
+                        "        type: string", "        required: true",
+                        "        description: 'PUBLISH-CUSTOMER followed by exact main SHA'"])
+            context = "github.ref == 'refs/heads/main' && github.run_attempt == '1'"
+            if command:
+                condition = (context + " && github.event.issue.pull_request == null && "
+                             "github.event.issue.state == 'open' && startsWith(github.event.comment.body, '" + command + "')")
+            else:
+                condition = (context + " && github.repository_id == '1487165614' && "
+                             "github.repository_owner_id == '301684921' && github.actor_id == '301684921'")
+            expected = ["name: FBMN " + title + " production preflight",
+                "# LOT 01: read-only; no provider credentials or mutation jobs.",
+                "# Actual provider verification and production enablement are LOT 05/07.",
+                *trigger, "permissions:", "  contents: read", "  actions: read", "  checks: read",
+                "  pull-requests: read", "  issues: read", "jobs:", "  gate:",
+                "    if: ${{ " + condition + " }}", "    runs-on: ubuntu-latest", "    timeout-minutes: 5",
+                "    steps:", "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+                "        with:", "          ref: ${{ github.sha }}", "          persist-credentials: false",
+                "      - name: Read-only protected policy and reviewed main preflight", "        env:",
+                "          GH_TOKEN: ${{ github.token }}",
+                "          FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}",
+                "        run: python3 infra/instance/release_policy.py " + kind]
+            actual = (ROOT / ".github/workflows" / filename).read_text().splitlines()
+            with self.subTest(workflow=filename):
+                self.assertEqual(actual, expected)
         for component in ("catalog-images", "apk-release"):
             contract = load_json(ROOT / "infra" / component / "deploy-contract.json")
             self.assertFalse(contract["productionEnabled"])

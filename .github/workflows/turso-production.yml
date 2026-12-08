@@ -1,256 +1,27 @@
-name: Tân Đô Turso production maintenance (owner command)
+name: FBMN Turso production preflight
+# LOT 01: read-only; no provider credentials or mutation jobs.
+# Actual provider verification and production enablement are LOT 05/07.
 on:
   issue_comment:
     types: [created]
 permissions:
   contents: read
-concurrency:
-  # Unrelated issue events never enter the production queue. Preserve the
-  # existing gate predicate; the Python gate still authorizes the command.
-  group: ${{ (github.repository == 'doduytan750-arch/tando' && github.event.issue.number == 1 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && github.actor_id == '362975011' && github.event.comment.user.id == 362975011 && github.event.sender.id == 362975011 && github.event.comment.user.type == 'User' && startsWith(github.event.comment.body, '/turso ') && github.ref == 'refs/heads/main' && github.run_attempt == '1') && 'tando-api-production' || format('tando-nonproduction-{0}', github.run_id) }}
-  queue: max
-  cancel-in-progress: false
+  actions: read
+  checks: read
+  pull-requests: read
+  issues: read
 jobs:
   gate:
-    if: ${{ false }}
-    # LOT 01: inherited production target is not authorized for FBMN.
-    # Previous predicate (historical reference only): github.repository == 'doduytan750-arch/tando' && github.event.issue.number == 1 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && github.actor_id == '362975011' && github.event.comment.user.id == 362975011 && github.event.sender.id == 362975011 && github.event.comment.user.type == 'User' && startsWith(github.event.comment.body, '/turso ') && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.event.issue.pull_request == null && github.event.issue.state == 'open' && startsWith(github.event.comment.body, '/turso inspect ') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-      pull-requests: read
-      issues: read
-    outputs:
-      mode: ${{ steps.auth.outputs.mode }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - id: auth
-        name: Authorize exact owner command
+      - name: Read-only protected policy and reviewed main preflight
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 infra/compute/turso_gate.py
-  database:
-    needs: gate
-    outputs:
-      release_mode: ${{ steps.recheck.outputs.mode }}
-      sales_verify_outcome: ${{ steps.sales_verify.outcome }}
-      sales_verify_smoke_outcome: ${{ steps.sales_verify_smoke.outcome }}
-      migration_outcome: ${{ steps.migration.outcome }}
-      sales_migrate_smoke_outcome: ${{ steps.sales_migrate_smoke.outcome }}
-      price_access_smoke_outcome: ${{ steps.price_access_smoke.outcome }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-      pull-requests: read
-      issues: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22.22.0'
-      - name: Install locked client without production credentials
-        working-directory: backend
-        run: npm ci
-      - name: Verify deployed API supports catalog before any migration
-        if: needs.gate.outputs.mode == 'migrate-catalog'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog
-      - name: Verify deployed API supports ordering before migration
-        if: needs.gate.outputs.mode == 'migrate-ordering' || needs.gate.outputs.mode == 'migrate-ordering-empty-recovery' || needs.gate.outputs.mode == 'migrate-ordering-provider-recovery'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering
-      - name: Verify deployed API supports intake before migration
-        if: needs.gate.outputs.mode == 'migrate-intake'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake
-      - name: Verify deployed polish API before contact migration
-        if: needs.gate.outputs.mode == 'migrate-contact' || needs.gate.outputs.mode == 'verify-contact'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake --crm --polish
-      - name: Verify deployed combined sales API before combined sales migration
-        if: needs.gate.outputs.mode == 'migrate-sales-polish' || needs.gate.outputs.mode == 'verify-sales-polish'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake --crm --polish --direct-sales --sales-polish
-      - name: Verify deployed home API before home migration or verification
-        if: needs.gate.outputs.mode == 'migrate-home' || needs.gate.outputs.mode == 'verify-home'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake --crm --polish --direct-sales --sales-polish --home
-      - name: Verify exact reviewed API revision before price access migration or verification
-        if: needs.gate.outputs.mode == 'migrate-price-access' || needs.gate.outputs.mode == 'verify-price-access'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake --crm --polish --direct-sales --sales-polish --home --packs --revision "$GITHUB_SHA"
-      - name: Verify exact reviewed pack API revision before pack migration
-        if: needs.gate.outputs.mode == 'migrate-packs'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake --crm --polish --direct-sales --sales-polish --home --packs --revision "$GITHUB_SHA"
-      - name: Verify exact deployed API supports packaging aliases before regroup
-        if: needs.gate.outputs.mode == 'regroup-packaging'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake --crm --polish --direct-sales --sales-polish --home --packs --revision "$GITHUB_SHA"
-      - name: Recheck exact main and owner immediately before database operation
-        id: recheck
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 infra/compute/turso_gate.py
-      - name: Verify or insert initial catalog from private reviewed payload
-        if: steps.recheck.outputs.mode == 'check-catalog' || steps.recheck.outputs.mode == 'seed-catalog'
-        working-directory: backend
-        env:
-          MODE: ${{ steps.recheck.outputs.mode }}
-          TURSO_MIGRATION_TOKEN: ${{ secrets.TURSO_MIGRATION_TOKEN }}
-          TANDO_INITIAL_CATALOG: ${{ secrets.TANDO_INITIAL_CATALOG }}
-        run: node scripts/initial-catalog.mjs "$MODE"
-      - name: Audit all catalog data (read only, aggregate counts)
-        if: steps.recheck.outputs.mode == 'audit-catalog'
-        timeout-minutes: 2
-        working-directory: backend
-        env:
-          TURSO_MIGRATION_TOKEN: ${{ secrets.TURSO_MIGRATION_TOKEN }}
-        run: node scripts/turso-production.mjs audit-catalog
-      - name: Verify private recovery branch and regroup packaging atomically
-        if: steps.recheck.outputs.mode == 'regroup-packaging'
-        working-directory: backend
-        env:
-          TURSO_MIGRATION_TOKEN: ${{ secrets.TURSO_MIGRATION_TOKEN }}
-        run: node scripts/turso-production.mjs regroup-packaging
-      - name: Inspect or apply a pinned migration to the fixed Turso database
-        id: migration
-        if: steps.recheck.outputs.mode != 'verify-intake' && steps.recheck.outputs.mode != 'verify-contact' && steps.recheck.outputs.mode != 'verify-sales-polish' && steps.recheck.outputs.mode != 'check-catalog' && steps.recheck.outputs.mode != 'seed-catalog' && steps.recheck.outputs.mode != 'audit-catalog' && steps.recheck.outputs.mode != 'regroup-packaging'
-        working-directory: backend
-        env:
-          MODE: ${{ steps.recheck.outputs.mode }}
-          TURSO_MIGRATION_TOKEN: ${{ secrets.TURSO_MIGRATION_TOKEN }}
-        run: |
-          set -euo pipefail
-          case "$MODE" in inspect|initialize|initialize-empty|migrate-catalog|migrate-ordering|migrate-ordering-empty-recovery|migrate-ordering-provider-recovery|migrate-intake|migrate-contact|migrate-sales-polish|migrate-home|verify-home|migrate-packs|verify-packs|migrate-price-access|verify-price-access) ;; *) exit 1 ;; esac
-          node scripts/turso-production.mjs "$MODE"
-      - name: Verify existing intake schema and receipts (read only)
-        if: steps.recheck.outputs.mode == 'verify-intake'
-        working-directory: backend
-        env:
-          TURSO_MIGRATION_TOKEN: ${{ secrets.TURSO_MIGRATION_TOKEN }}
-        run: node scripts/turso-production.mjs verify-intake
-      - name: Verify deployed CRM API after schema verification
-        if: steps.recheck.outputs.mode == 'verify-intake'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake --crm
-      - name: Verify existing sales contact schema and receipts (read only)
-        if: steps.recheck.outputs.mode == 'verify-contact'
-        working-directory: backend
-        env:
-          TURSO_MIGRATION_TOKEN: ${{ secrets.TURSO_MIGRATION_TOKEN }}
-        run: node scripts/turso-production.mjs verify-contact
-      - name: Verify deployed polish API after contact verification
-        if: steps.recheck.outputs.mode == 'verify-contact'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake --crm --polish
-      - name: Verify deployed polish API after contact migration
-        if: steps.recheck.outputs.mode == 'migrate-contact'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake --crm --polish
-      - name: Verify existing combined sales schema and receipts (read only)
-        id: sales_verify
-        if: steps.recheck.outputs.mode == 'verify-sales-polish'
-        working-directory: backend
-        env:
-          TURSO_MIGRATION_TOKEN: ${{ secrets.TURSO_MIGRATION_TOKEN }}
-        run: node scripts/turso-production.mjs verify-sales-polish
-      - name: Verify deployed combined sales API after combined sales verification
-        id: sales_verify_smoke
-        if: steps.recheck.outputs.mode == 'verify-sales-polish'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake --crm --polish --direct-sales --sales-polish
-      - name: Verify deployed combined sales API after combined sales migration
-        id: sales_migrate_smoke
-        if: steps.recheck.outputs.mode == 'migrate-sales-polish'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake --crm --polish --direct-sales --sales-polish
-      - name: Verify deployed API after initialization
-        if: steps.recheck.outputs.mode == 'initialize' || steps.recheck.outputs.mode == 'initialize-empty'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py
-      - name: Verify deployed catalog API after migration
-        if: steps.recheck.outputs.mode == 'migrate-catalog'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog
-      - name: Verify deployed intake API after migration
-        if: steps.recheck.outputs.mode == 'migrate-intake'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake
-      - name: Verify deployed ordering API after migration
-        if: steps.recheck.outputs.mode == 'migrate-ordering' || steps.recheck.outputs.mode == 'migrate-ordering-empty-recovery' || steps.recheck.outputs.mode == 'migrate-ordering-provider-recovery'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering
-      - name: Verify deployed home API after home migration or verification
-        if: steps.recheck.outputs.mode == 'migrate-home' || steps.recheck.outputs.mode == 'verify-home'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake --crm --polish --direct-sales --sales-polish --home
-      - name: Verify exact reviewed pack API revision after pack migration
-        if: steps.recheck.outputs.mode == 'migrate-packs'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake --crm --polish --direct-sales --sales-polish --home --packs --revision "$GITHUB_SHA"
-      - name: Verify exact reviewed API revision after price access operation
-        id: price_access_smoke
-        if: steps.recheck.outputs.mode == 'migrate-price-access' || steps.recheck.outputs.mode == 'verify-price-access'
-        env:
-          TANDO_DEPLOY_URL: https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build
-        run: python3 infra/compute/smoke.py --catalog --ordering --intake --crm --polish --direct-sales --sales-polish --home --packs --revision "$GITHUB_SHA"
-  sales-release-proof:
-    # Only reviewed schema operations can produce an APK release receipt.
-    needs: [gate, database]
-    if: needs.gate.outputs.mode == 'migrate-price-access' || needs.gate.outputs.mode == 'verify-price-access'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions: {}
-    steps:
-      - name: Require successful exact-mode schema operation and post-operation smoke
-        env:
-          MODE: ${{ needs.gate.outputs.mode }}
-          RECHECKED_MODE: ${{ needs.database.outputs.release_mode }}
-          VERIFY_OUTCOME: ${{ needs.database.outputs.sales_verify_outcome }}
-          VERIFY_SMOKE_OUTCOME: ${{ needs.database.outputs.sales_verify_smoke_outcome }}
-          MIGRATION_OUTCOME: ${{ needs.database.outputs.migration_outcome }}
-          MIGRATION_SMOKE_OUTCOME: ${{ needs.database.outputs.sales_migrate_smoke_outcome }}
-          PRICE_ACCESS_SMOKE_OUTCOME: ${{ needs.database.outputs.price_access_smoke_outcome }}
-        run: |
-          set -euo pipefail
-          test "$MODE" = "$RECHECKED_MODE"
-          case "$MODE" in
-            migrate-price-access|verify-price-access)
-              test "$MIGRATION_OUTCOME" = success
-              test "$PRICE_ACCESS_SMOKE_OUTCOME" = success
-              ;;
-            *) exit 1 ;;
-          esac
+          FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}
+        run: python3 infra/instance/release_policy.py database

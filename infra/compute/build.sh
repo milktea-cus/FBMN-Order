@@ -22,7 +22,7 @@ printf 'export default "%s";\n' "$revision" > dist/revision.mjs
 # Bundle only the reviewed immutable baseline into production Compute.
 # This path matches the pinned migration's import.meta.url. No secrets stored.
 mkdir -p dist/scripts dist/prisma/migrations/20261130000000_initial
-cp ../../backend/scripts/turso-production.mjs ../../backend/scripts/pack-catalog.mjs dist/scripts/
+cp ../../backend/scripts/turso-production.mjs dist/scripts/
 cp ../../backend/prisma/migrations/20261130000000_initial/migration.sql \
   dist/prisma/migrations/20261130000000_initial/
 mkdir -p dist/prisma/migrations/20261201000000_catalog_account
