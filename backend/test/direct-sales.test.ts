@@ -1,3 +1,4 @@
+import {createFixtureOwner} from "./support/access-fixtures";
 import assert from "node:assert/strict";
 import {once} from "node:events";
 import {test} from "node:test";
@@ -27,7 +28,7 @@ test("LOT 07A manual customers, admin orders and verified enrollment keep one hi
     return {status:response.status,data:await response.json()};
   }
   try{
-    const admin=await db.user.create({data:{authSubject:prefix+"admin",email:"admin@lot07a.example.invalid",role:"ADMIN"}});
+    const admin=await createFixtureOwner(db,{data:{authSubject:prefix+"admin",email:"admin@lot07a.example.invalid",role:"ADMIN"}});
     const group=await db.productGroup.create({data:{name:prefix}});
     const product=await db.product.create({data:{groupId:group.id,sku:prefix+"-P",name:"Fixture",unit:"Cai",priceVnd:5000n,
       variants:{create:{sku:prefix+"-V",value1:"A",priceVnd:6000n}}},include:{variants:true}});

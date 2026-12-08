@@ -1,3 +1,4 @@
+import {createFixtureOwner} from "./support/access-fixtures";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { test } from "node:test";
@@ -83,7 +84,7 @@ test("auth endpoints verify live identity, reject role injection and isolate pro
       ...(body ? {body: JSON.stringify(body)} : {})});
   }
   try {
-    await db.user.create({data: {authSubject: subject("admin"), email: "admin@lot03.example.invalid", role: "ADMIN"}});
+    await createFixtureOwner(db,{data: {authSubject: subject("admin"), email: "admin@lot03.example.invalid", role: "ADMIN"}});
     await db.user.create({data: {authSubject: subject("disabled"), email: "disabled@lot03.example.invalid", active: false}});
     assert.equal((await request("/me")).status, 401);
     assert.equal((await request("/me", "fake")).status, 401);
@@ -137,7 +138,7 @@ test("auth endpoints verify live identity, reject role injection and isolate pro
     await db.user.update({where:{authSubject:subject("renew")},data:{role:"ADMIN"}});
     const promoted = await request("/me", "renew");
     assert.equal(promoted.status, 403);
-    assert.deepEqual(await promoted.json(), {error:"wrong_role"});
+    assert.deepEqual(await promoted.json(), {error:"account_unavailable"});
     assert.equal(promoted.headers.get("x-tando-session"), null);
     assert.equal(promoted.headers.get("set-cookie"), null);
     assert.deepEqual(rejectedRenewals, [
@@ -235,6 +236,7 @@ test("auth endpoints verify live identity, reject role injection and isolate pro
     await new Promise<void>((resolve,reject) => server.close(err=>err?reject(err):resolve()));
     await db.customerAddress.deleteMany({where:{customer:{user:{authSubject:{startsWith:"lot03-auth-"}}}}});
     await db.customer.deleteMany({where:{user:{authSubject:{startsWith:"lot03-auth-"}}}});
+    await db.adminGrant.deleteMany({where:{user:{authSubject:{startsWith:"lot03-auth-"}}}});
     await db.user.deleteMany({where:{authSubject:{startsWith:"lot03-auth-"}}});
     await db.$disconnect();
   }

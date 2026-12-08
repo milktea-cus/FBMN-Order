@@ -1,3 +1,4 @@
+import {createFixtureOwner} from "./support/access-fixtures";
 import assert from "node:assert/strict";
 import {once} from "node:events";
 import {test} from "node:test";
@@ -29,7 +30,7 @@ test("customer cart, server pricing, checkout snapshots, retry and reorder are i
     return {status:response.status,data:await response.json()};
   }
   try {
-    await db.user.create({data:{authSubject:prefix+"admin",email:"admin@lot05.example.invalid",role:"ADMIN"}});
+    await createFixtureOwner(db,{data:{authSubject:prefix+"admin",email:"admin@lot05.example.invalid",role:"ADMIN"}});
     assert.equal((await call("cart",undefined)).status,401);
     assert.equal((await call("cart","admin")).status,403);
     for(const key of ["a","b"]){
