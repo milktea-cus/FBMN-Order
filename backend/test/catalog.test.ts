@@ -45,12 +45,12 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     assert.equal(approved.status,200);
     assert.equal((await approved.json()).customer.canViewPrice,true);
     assert.equal((await call(access,"admin","POST",{approved:false,revision:0})).status,409);
-    const group=await call("/admin/catalog/groups","admin","POST",{name:prefix,active:true,sortOrder:0});
+    const group=await call("/admin/catalog/groups","admin","POST",{name:prefix,code:prefix,line:"STATIONERY",active:true,sortOrder:0});
     assert.equal(group.status,201);const gid=(await group.json()).group.id;
-    const duplicate=await call("/admin/catalog/groups","admin","POST",{name:prefix,active:true,sortOrder:0});
+    const duplicate=await call("/admin/catalog/groups","admin","POST",{name:prefix,code:prefix,line:"STATIONERY",active:true,sortOrder:0});
     assert.equal(duplicate.status,400);
     assert.deepEqual(await duplicate.json(),{error:"duplicate_group"});
-    const other=await call("/admin/catalog/groups","admin","POST",{name:prefix+"-OTHER",active:true,sortOrder:1});
+    const other=await call("/admin/catalog/groups","admin","POST",{name:prefix+"-OTHER",code:prefix+"-OTHER",line:"STATIONERY",active:true,sortOrder:1});
     assert.equal(other.status,201);
     const otherId=(await other.json()).group.id;
     const rename=await call("/admin/catalog/groups/"+otherId,"admin","PUT",{name:prefix,active:true,sortOrder:1});
