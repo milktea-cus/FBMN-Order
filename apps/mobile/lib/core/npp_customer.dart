@@ -1,0 +1,306 @@
+import 'package:flutter/material.dart';
+import 'auth_api.dart';
+import 'app.dart';
+import 'brand_logo.dart';
+import 'catalog_images.dart';
+import 'platform/native_channel.dart';
+
+/// Public resolver v1. Only the build-trusted resolver can name an API;
+/// a routing code, QR or link cannot contain an arbitrary backend URL.
+final _codePattern=RegExp(r'^[A-Z0-9][A-Z0-9_-]{2,47}$');
+String? nppCode(String input,{required String linkOrigin}){
+  final raw=input.trim();
+  if(_codePattern.hasMatch(raw.toUpperCase())&&raw.length<=48){return raw.toUpperCase();}
+  final origin=CatalogImages.parseOrigin(linkOrigin);
+  final uri=Uri.tryParse(raw);
+  if(origin==null||uri==null||uri.scheme!='https'||uri.origin!=origin||
+    uri.userInfo.isNotEmpty||uri.hasQuery||uri.hasFragment||
+    uri.pathSegments.length!=2||uri.pathSegments.first!='npp'){return null;}
+  final code=uri.pathSegments.last.toUpperCase();
+  if(!_codePattern.hasMatch(code)||raw!='$origin/npp/${uri.pathSegments.last}'){return null;}
+  return code;
+}
+class NppRoute{
+  const NppRoute._({required this.id,required this.code,required this.name,
+    required this.apiOrigin,required this.authOrigin,required this.authIssuer,
+    required this.imageOrigin,required this.revision,required this.expiresAt,this.logoKey});
+  final String id,code,name,apiOrigin,authOrigin,authIssuer,imageOrigin;
+  final int revision;
+  final DateTime expiresAt;
+  final String? logoKey;
+  // A target change must never restore a token from the prior backend/issuer.
+  String get namespace=>'$id|$apiOrigin|$authIssuer';
+  bool usable(DateTime now)=>now.toUtc().isBefore(expiresAt);
+  static NppRoute parse(Map<String,dynamic> data,String requested,{DateTime? clock}){
+    final now=(clock??DateTime.now()).toUtc();
+    if(data['status']!='active'){throw const AuthFailure('npp_route_unavailable');}
+    String text(String k,int max){
+      final v=data[k];
+      if(v is! String||v.isEmpty||v.length>max||v.trim()!=v||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(v)){throw const AuthFailure('invalid_npp_route');}
+      return v;
+    }
+    String origin(String k){
+      final v=CatalogImages.parseOrigin(text(k,253));
+      if(v==null){throw const AuthFailure('invalid_npp_route');}
+      return v;
+    }
+    final id=text('instanceId',63),code=text('code',48),name=text('name',80);
+    final api=origin('apiOrigin'),auth=origin('authOrigin'),image=origin('imageOrigin');
+    final issuer=text('authIssuer',300);
+    final u=Uri.tryParse(issuer);
+    final expires=DateTime.tryParse(text('expiresAt',40))?.toUtc();
+    final revision=data['revision'];
+    final logo=data['logoKey'];
+    if(data['protocolVersion']!=1||data['apiVersion']!=1||code!=requested||
+      !_codePattern.hasMatch(code)||!RegExp(r'^[a-z][a-z0-9-]{1,62}$').hasMatch(id)||
+      u==null||u.origin!=auth||u.scheme!='https'||u.userInfo.isNotEmpty||u.hasQuery||u.hasFragment||
+      !RegExp(r'^https://[a-z0-9.-]+(?:/[A-Za-z0-9_-]+)*$').hasMatch(issuer)||
+      api==auth||revision is! int||revision<1||expires==null||!expires.isAfter(now)||
+      expires.isAfter(now.add(const Duration(hours:24)))||
+      (logo!=null&&!CatalogImages.valid(logo))){throw const AuthFailure('invalid_npp_route');}
+    return NppRoute._(id:id,code:code,name:name,apiOrigin:api,authOrigin:auth,
+      authIssuer:issuer,imageOrigin:image,revision:revision,expiresAt:expires,logoKey:logo as String?);
+  }
+}
+
+typedef NppResolver=Future<NppRoute> Function(String code);
+typedef NppApiFactory=AuthApi Function(NppRoute route);
+typedef NppStoreFactory=SessionStore Function(NppRoute route);
+
+/// Separate, immutable transport for each confirmed route. No global
+/// mutable origin and no token/queue replay after a context has closed.
+class NppBoundApi implements AuthApi{
+  NppBoundApi(this.route,this.transport,{DateTime Function()? clock,this.resolver}):_clock=clock??DateTime.now,_current=route;
+  final NppRoute route;
+  final AuthApi transport;
+  final DateTime Function() _clock;
+  final NppResolver? resolver;
+  NppRoute _current;
+  Future<NppRoute>? _refreshing;
+  bool _closed=false;
+  Future<NppRoute> _refresh() async {
+    final lookup=resolver;
+    if(lookup==null){throw const AuthFailure('npp_route_unavailable',503);}
+    final fresh=await lookup(route.code);
+    if(_closed){throw const AuthFailure('session_changed');}
+    // No background target or branding replacement. A different target needs
+    // a new explicit confirmation and cannot reuse the old credential.
+    if(!fresh.usable(_clock())||fresh.namespace!=route.namespace||
+      fresh.code!=route.code||fresh.imageOrigin!=route.imageOrigin||
+      fresh.name!=route.name||fresh.logoKey!=route.logoKey||fresh.revision<_current.revision){
+      throw const AuthFailure('invalid_npp_route');
+    }
+    _current=fresh;
+    return fresh;
+  }
+  Future<void> _ensureCurrent() async {
+    if(_closed){throw const AuthFailure('session_changed');}
+    if(_current.usable(_clock())){return;}
+    final pending=_refreshing??=_refresh();
+    try{await pending;}finally{if(identical(_refreshing,pending)){_refreshing=null;}}
+    if(_closed){throw const AuthFailure('session_changed');}
+  }
+  void close(){
+    if(_closed){return;}
+    _closed=true;
+    final target=transport;
+    if(target is TandoAuthApi)target.close();
+  }
+  @override
+  Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token})async{
+    await _ensureCurrent();
+    if(_closed){throw const AuthFailure('session_changed');}
+    // Shared Customer registration must wait for the tenant-bound relay.
+    if(path.startsWith('/api/v1/me/devices/')){throw const AuthFailure('not_configured',503);}
+    final result=await transport.call(path,method:method,body:body,token:token);
+    if(_closed){throw const AuthFailure('session_changed');}
+    return result;
+  }
+}
+
+class NppRouteMemory{
+  const NppRouteMemory();
+  static const channel=NativeChannel('vn.fbmn/npp');
+  Future<String?> read()=>channel.invokeMethod<String>('readCode');
+  Future<void> write(String code)=>channel.invokeMethod<void>('writeCode',code);
+  Future<void> clear()=>channel.invokeMethod<void>('clearCode');
+  Future<String?> initialLink()=>channel.invokeMethod<String>('takeLink');
+  Future<String?> scan()=>channel.invokeMethod<String>('scan');
+}
+
+Future<NppRoute> resolveNpp(String code)async{
+  final origin=CatalogImages.parseOrigin(const String.fromEnvironment('FBMN_RESOLVER_ORIGIN'));
+  if(origin==null){throw const AuthFailure('not_configured',503);}
+  final api=TandoAuthApi(origin:origin);
+  try{
+    final result=await api.call('/api/v1/resolve',method:'POST',body:{'code':code,'protocolVersion':1});
+    final data=result.data['route'];
+    if(data is! Map<String,dynamic>){throw const AuthFailure('invalid_npp_route');}
+    return NppRoute.parse(data,code);
+  }finally{api.close();}
+}
+
+/// Only Android Customer uses this router. PWA and Admin remain bound to
+/// their own deployment. Every switch mounts a new AuthGate and SessionManager.
+class NppCustomerApp extends StatefulWidget{
+  const NppCustomerApp({super.key,this.resolver=resolveNpp,this.memory=const NppRouteMemory(),
+    this.apiFactory,this.storeFactory,this.linkOrigin=const String.fromEnvironment('FBMN_LINK_ORIGIN')});
+  final NppResolver resolver;
+  final NppRouteMemory memory;
+  final NppApiFactory? apiFactory;
+  final NppStoreFactory? storeFactory;
+  final String linkOrigin;
+  @override
+  State<NppCustomerApp> createState()=>_NppCustomerAppState();
+}
+class _NppCustomerAppState extends State<NppCustomerApp>{
+  final input=TextEditingController();
+  final navigator=GlobalKey<NavigatorState>();
+  NppRoute? candidate,active;
+  NppBoundApi? api;
+  SessionStore? store;
+  bool busy=false;
+  String? error,pendingLink;
+  int serial=0;
+  final routes=<String,NppRoute>{};
+  @override
+  void initState(){
+    super.initState();
+    NppRouteMemory.channel.setMethodCallHandler((call)async{
+      if(call.method!='link'||call.arguments is! String||!mounted){return;}
+      final code=nppCode(call.arguments as String,linkOrigin:widget.linkOrigin);
+      if(code==null){return;}
+      if(active!=null){
+        pendingLink=code;
+        final context=navigator.currentContext;
+        if(context!=null&&context.mounted){ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content:Text('Đã nhận lời mời. Chọn Đổi NPP để kiểm tra.')));}
+      }else if(!busy){
+        input.text=code;
+        await lookup();
+      }else{
+        pendingLink=code;
+      }
+    });
+    restore();
+  }
+  Future<void> restore()async{
+    final start=serial;
+    String? raw;
+    try{raw=await widget.memory.initialLink()??await widget.memory.read();}catch(_){}
+    if(!mounted||start!=serial||raw==null||input.text.isNotEmpty){return;}
+    input.text=raw;
+    await lookup();
+  }
+  @override
+  void dispose(){
+    serial++;
+    NppRouteMemory.channel.setMethodCallHandler(null);
+    api?.close();
+    input.dispose();
+    super.dispose();
+  }
+  Future<void> lookup()async{
+    if(active!=null||busy){return;}
+    final code=nppCode(input.text,linkOrigin:widget.linkOrigin);
+    if(code==null){setState(()=>error='Mã hoặc link NPP không hợp lệ.');return;}
+    final request=++serial;
+    setState((){busy=true;candidate=null;error=null;});
+    try{
+      final route=await widget.resolver(code);
+      if(!mounted||request!=serial){return;}
+      if(route.code!=code||!route.usable(DateTime.now())||
+        routes.values.any((old)=>old.id!=route.id&&
+          (old.apiOrigin==route.apiOrigin||old.authOrigin==route.authOrigin||old.imageOrigin==route.imageOrigin))||
+        (routes[route.id]?.revision??0)>route.revision){
+        throw const AuthFailure('invalid_npp_route');
+      }
+      setState(()=>candidate=route);
+    }catch(e){
+      if(mounted&&request==serial)setState(()=>error=authMessage(e));
+    }finally{
+      if(mounted&&request==serial){
+        setState(()=>busy=false);
+        final queued=pendingLink;
+        if(queued!=null){pendingLink=null;input.text=queued;await lookup();}
+      }
+    }
+  }
+  Future<void> scan()async{
+    if(busy){return;}
+    setState((){busy=true;error=null;});
+    String? raw;
+    try{raw=await widget.memory.scan();}
+    catch(_){if(mounted)setState(()=>error='Không quét được QR. Hãy nhập mã hoặc dán link mời.');}
+    finally{if(mounted)setState(()=>busy=false);}
+    if(!mounted||raw==null){return;}
+    input.text=raw;
+    await lookup();
+  }
+  Future<void> confirm()async{
+    final route=candidate;
+    if(busy||route==null){return;}
+    if(!route.usable(DateTime.now())){setState((){candidate=null;error='Mã đã hết hạn. Tra cứu lại.';});return;}
+    setState(()=>busy=true);
+    try{
+      await widget.memory.write(route.code);
+      if(!mounted){return;}
+      final next=NppBoundApi(route,widget.apiFactory?.call(route)??TandoAuthApi(origin:route.apiOrigin),resolver:widget.resolver);
+      final nextStore=widget.storeFactory?.call(route)??AndroidSessionStore(namespace:route.namespace);
+      setState((){routes[route.id]=route;api=next;store=nextStore;active=route;candidate=null;busy=false;});
+    }catch(e){if(mounted)setState((){busy=false;error=authMessage(e);});}
+  }
+  Future<void> change() async {
+    // AuthGate has already fenced work and cleared the old session. A fresh
+    // widget tree and a fresh transport cannot inherit old local state.
+    serial++;
+    api?.close();
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    setState((){
+      api=null;store=null;active=null;candidate=null;busy=true;error=null;
+      input.text=pendingLink??'';pendingLink=null;
+    });
+    try { await widget.memory.clear(); } catch (_) {
+      if(mounted)setState(()=>error="Không xóa được mã đã lưu. Hãy chọn lại nhà phân phối.");
+    }
+    if(!mounted){return;}
+    setState(()=>busy=false);
+    if(input.text.isNotEmpty)await lookup();
+  }
+  @override
+  Widget build(BuildContext context){
+    final route=active;
+    if(route!=null){return TandoApp(key:ValueKey(route.namespace),channel:AppChannel.customer,
+      authApi:api,sessionStore:store,updatesEnabled:false,nppName:route.name,nppImageOrigin:route.imageOrigin,
+      nppLogoKey:route.logoKey,navigatorKey:navigator,onChangeNpp:change);}
+    return MaterialApp(debugShowCheckedModeBanner:false,title:'FBMN Order',
+      theme:ThemeData(useMaterial3:true,colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xFF7041B2))),
+      home:Scaffold(appBar:AppBar(title:const Text('Chọn nhà phân phối')),
+        body:SafeArea(child:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(20),
+          child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:440),child:Column(
+            crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+              const Center(child:TandoBrandLogo(admin:false,size:96)),
+              const SizedBox(height:12),
+              const Text('Nhập mã NPP, dán link mời hoặc quét QR.'),
+              TextField(controller:input,enabled:!busy,maxLength:350,
+                decoration:const InputDecoration(labelText:'Mã hoặc link NPP'),onSubmitted:(_)=>lookup(),
+                onChanged:(_){if(candidate!=null||error!=null)setState((){candidate=null;error=null;});}),
+              FilledButton(onPressed:busy?null:lookup,child:const Text('Tra cứu NPP')),
+              OutlinedButton.icon(onPressed:busy?null:scan,icon:const Icon(Icons.qr_code_scanner),label:const Text('Quét QR')),
+              if(busy)const LinearProgressIndicator(),
+              if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
+              if(candidate!=null)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(children:[
+                if(candidate!.logoKey!=null)CatalogImageScope(origin:candidate!.imageOrigin,
+                  child:CatalogImage(imageKey:candidate!.logoKey,size:80))
+                else const TandoBrandLogo(admin:false,size:80),
+                Text(candidate!.name,style:const TextStyle(fontWeight:FontWeight.bold,fontSize:20)),
+                Text('Mã: ${candidate!.code}'),
+                FilledButton(onPressed:busy?null:confirm,child:const Text('Xác nhận nhà phân phối')),
+              ]))),
+            ],
+          ))))),
+      ));
+  }
+}

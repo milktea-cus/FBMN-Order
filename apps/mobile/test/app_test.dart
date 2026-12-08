@@ -368,10 +368,7 @@ void main() {
       expect(find.byType(LoginBackdrop), findsNothing);
       expect(find.byType(NavigationBar), findsOneWidget);
       expect(find.ancestor(of: find.byType(NavigationBar), matching: find.byType(GlassSurface)),
-        admin ? findsOneWidget : findsNothing);
-      if (!admin) {
-        expect(find.byType(GlassSurface), findsNothing);
-      }
+        findsOneWidget);
       expect(logo, findsOneWidget);
       expect((tester.widget<Image>(logo).image as AssetImage).assetName, expected);
     });

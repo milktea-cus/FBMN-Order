@@ -17,6 +17,8 @@ android {
         (Regex("https://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?").matches(adminReleaseOrigin)
         && !adminReleaseOrigin.contains("tando", ignoreCase = true)
         && !adminReleaseOrigin.contains("tan-do", ignoreCase = true))) { "Invalid FBMN release origin" }
+    val linkHost = System.getenv("FBMN_LINK_HOST") ?: "fbmn-unconfigured.invalid"
+    require(Regex("^[a-z0-9]+([.-][a-z0-9]+)*\\.[a-z]{2,}$").matches(linkHost)) { "Invalid FBMN link host" }
     buildFeatures { buildConfig = true }
     val playBuild = file("tando-play-build").isFile
     compileSdk = if (playBuild) maxOf(36, flutter.compileSdkVersion) else flutter.compileSdkVersion
@@ -32,6 +34,7 @@ android {
 
     defaultConfig {
         applicationId = "vn.fbmn.base"
+        manifestPlaceholders["fbmnLinkHost"] = linkHost
         buildConfigField("boolean", "FBMN_PLAY_BUILD", playBuild.toString())
         buildConfigField("String", "FBMN_ADMIN_APPLICATION_ID", "\"$adminApplicationId\"")
         buildConfigField("String", "FBMN_ADMIN_RELEASE_ORIGIN", "\"$adminReleaseOrigin\"")
@@ -80,5 +83,6 @@ flutter {
 dependencies {
     implementation("androidx.core:core:1.15.0")
     implementation("com.google.firebase:firebase-messaging:24.1.2")
+    add("customerImplementation", "com.google.android.gms:play-services-code-scanner:16.1.0")
     testImplementation("junit:junit:4.13.2")
 }

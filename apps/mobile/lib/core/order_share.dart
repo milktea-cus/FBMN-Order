@@ -15,8 +15,9 @@ class _ReceiptItem {
   _ReceiptItem(Map<String,dynamic> item):
     name=asText(item['name']),sku=asText(item['sku']),
     quantity=asText(item['quantity']),unit=asText(item['unit']),
-    price=money(item['unitPriceVnd']),total=money(item['lineTotalVnd']);
-  final String name,sku,quantity,unit,price,total;
+    price=money(item['unitPriceVnd']),total=money(item['lineTotalVnd']),
+    conversion=lineConversion(item);
+  final String name,sku,quantity,unit,price,total,conversion;
   String get title=>'$name [$sku]';
   String get detail=>'$quantity $unit × $price';
 }
@@ -57,7 +58,7 @@ class _Receipt {
   String get mapsLabel=>gps?'Google Maps':'Google Maps (tìm theo địa chỉ)';
 
   List<_Line> get lines=>[
-    (text:'TÂN ĐÔ — ĐƠN HÀNG',style:'title'),
+    (text:'FBMN — ĐƠN HÀNG',style:'title'),
     (text:'Mã đơn: $code',style:'normal'),
     (text:'Ngày đặt: $date',style:'normal'),
     (text:'Trạng thái: $status',style:'normal'),
@@ -72,6 +73,7 @@ class _Receipt {
     for(var i=0;i<items.length;i++)...[
       (text:'${i+1}. ${items[i].title}',style:'emphasis'),
       (text:'    ${items[i].detail} = ${items[i].total}',style:'normal'),
+      if(items[i].conversion.isNotEmpty)(text:'    ${items[i].conversion}',style:'normal'),
     ],
     (text:'────────────────────────',style:'divider'),
     (text:'TỔNG CỘNG: $total',style:'total'),
@@ -239,7 +241,7 @@ class _ReceiptPreview extends StatelessWidget{
     final section=theme.textTheme.titleSmall?.copyWith(fontWeight:FontWeight.w700,color:colors.primary);
     final totalStyle=theme.textTheme.titleLarge?.copyWith(fontWeight:FontWeight.w800,color:colors.primary);
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      Text('TÂN ĐÔ — ĐƠN HÀNG',style:section),
+      Text('FBMN — ĐƠN HÀNG',style:section),
       const SizedBox(height:4),
       Text('Mã đơn: ${receipt.code}',style:secondary),
       Text('Ngày đặt: ${receipt.date}',style:secondary),
@@ -269,6 +271,7 @@ class _ReceiptPreview extends StatelessWidget{
           Text(receipt.items[i].detail,style:secondary),
           Text(receipt.items[i].total,style:theme.textTheme.bodyMedium?.copyWith(fontWeight:FontWeight.w700)),
         ]),
+        if(receipt.items[i].conversion.isNotEmpty)Text(receipt.items[i].conversion,style:secondary),
         if(i+1<receipt.items.length)const Divider(height:16),
       ],
       const SizedBox(height:12),

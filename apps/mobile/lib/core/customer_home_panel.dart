@@ -373,8 +373,7 @@ class _CustomerHomePanelState extends State<CustomerHomePanel> with WidgetsBindi
     final detail = row(reply.data['product']);
     if (itemId(detail) != id || detail['active'] != true) throw const AuthFailure('not_found', 404);
     if (!mounted || !_visible) return;
-    await showDialog<void>(context: context, barrierDismissible: false, builder: (_) =>
-      ProductCartDialog(product: detail, onAdd: _add, sessionError: widget.sessionError));
+    await showProductSheet(context, product: detail, onAdd: _add, sessionError: widget.sessionError);
   });
 
   Future<void> _category(String id) => _runAction(() async {
@@ -615,7 +614,7 @@ class CustomerHomeArtwork extends StatelessWidget {
     Widget placeholder() => ColoredBox(color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: const Center(child: Icon(Icons.image_not_supported_outlined, size: 32)));
     return AspectRatio(aspectRatio: aspectRatio, child: ClipRRect(borderRadius: BorderRadius.circular(12),
-      child: CatalogImages.canDisplay(imageKey) ? Image.network('${CatalogImages.origin}/v1/images/$imageKey',
+      child: CatalogImages.canDisplayAt(context,imageKey) ? Image.network('${CatalogImages.originFor(context)}/v1/images/$imageKey',
         fit: BoxFit.contain, errorBuilder: (_, _, _) => placeholder()) : placeholder()));
   }
 }

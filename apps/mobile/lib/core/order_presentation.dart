@@ -27,3 +27,13 @@ Uri? orderMapUri(Map<String,dynamic> order,{bool includeGps=true}){
   final query=orderMapQuery(order,includeGps:includeGps);
   return query==null?null:Uri.https('www.google.com','/maps/search/',{'api':'1','query':query});
 }
+
+/// Render the factor from the quote or receipt itself, not today's catalog.
+String orderConversion(Object? quantity,Object? unit,Object? factor) {
+  if(quantity is! int || quantity<1 || quantity>999 ||
+    factor is! int || factor<1 || factor>1000000 ||
+    unit is! String || !const ['Thùng','Cây','Bao'].contains(unit)){return '';}
+  return '$quantity $unit × $factor = ${quantity*factor} sản phẩm';
+}
+String lineConversion(Map<String,dynamic> line)=>
+  orderConversion(line['quantity'],line['unit'],line['unitsPerCarton']);

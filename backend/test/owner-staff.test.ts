@@ -83,7 +83,12 @@ test("LOT 02 verified owner, staff isolation, transfer, immutable sales, notific
       items:[{itemId:null,productId:product.id,variantId:null,quantity:2,unitPriceVnd:5000}]};
     assert.equal((await call("admin/orders/create",bToken,body)).status,404);
     assert.equal((await call("admin/orders/create",aToken,{...body,items:[{...body.items[0],unitPriceVnd:1}]})).status,403);
-    const created=await call("admin/orders/create",aToken,body);
+    const staleQuote={sku:product.sku,unit:product.unit,unitPriceVnd:4999,unitsPerCarton:null};
+    const stale=await call("admin/orders/create",aToken,{...body,items:[{...body.items[0],expectedQuote:staleQuote}]});
+    assert.equal(stale.status,400);
+    assert.equal(stale.data.error,"order_price_changed");
+    const confirmed={...body,items:[{...body.items[0],expectedQuote:{...staleQuote,unitPriceVnd:5000}}]};
+    const created=await call("admin/orders/create",aToken,confirmed);
     assert.equal(created.status,200);
     const order=created.data.order,id=order.id;
     assert.equal((await db.order.findUniqueOrThrow({where:{id}})).salesStaffId,a.id);

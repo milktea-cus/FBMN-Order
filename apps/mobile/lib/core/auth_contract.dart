@@ -16,7 +16,9 @@ class AuthFailure implements Exception {
       (status == 409 && code == 'account_conflict');
   String get message => switch (code) {
     'browser_unsupported' => 'Trình duyệt chưa hỗ trợ phiên bảo mật. Vui lòng cập nhật Safari hoặc Chrome.',
-    'not_configured' => 'Chưa cấu hình máy chủ Tân Đô.',
+    'invalid_npp_route' => 'Thông tin nhà phân phối không hợp lệ hoặc hết hạn.',
+    'npp_route_unavailable' => 'Nhà phân phối chưa kích hoạt hoặc không còn khả dụng.',
+    'not_configured' => 'Chưa cấu hình máy chủ FBMN.',
     'email_not_verified' => 'Vui lòng xác thực email bằng mã OTP.',
     'unauthorized' || 'auth_rejected' => 'Thông tin không hợp lệ hoặc phiên đã hết hạn.',
     'wrong_role' || 'forbidden' => 'Tài khoản không có quyền sử dụng ứng dụng này.',
@@ -25,7 +27,7 @@ class AuthFailure implements Exception {
     'activation_expired' => 'Yêu cầu kích hoạt đã hết hạn. Liên hệ quản trị để mở lại.',
     'customer_already_linked' => 'Khách đã có tài khoản. Tải lại hồ sơ.',
     'customer_changed' || 'customer_conflict' => 'Hồ sơ đã thay đổi hoặc yêu cầu bị trùng. Tải lại dữ liệu.',
-    'price_approval_required' => 'Tài khoản đang chờ duyệt xem giá. Vui lòng liên hệ Tân Đô.',
+    'price_approval_required' => 'Tài khoản đang chờ duyệt xem giá. Vui lòng liên hệ nhà phân phối.',
     'price_access_not_ready' => 'Chưa sẵn sàng quản lý quyền xem giá. Vui lòng thử lại.',
     'direct_sales_not_ready' => 'Chưa sẵn sàng bán hàng trực tiếp. Vui lòng thử lại.',
     'npp_paused' => 'Nhà phân phối đang tạm ngừng hoạt động. Vui lòng thử lại sau.',
@@ -59,7 +61,7 @@ class AuthFailure implements Exception {
     'cart_empty' => 'Giỏ hàng đang trống.',
     'cart_limit' || 'duplicate_cart_item' => 'Giỏ hàng vượt giới hạn số lượng hoặc số mặt hàng.',
     'product_unavailable' => 'Có sản phẩm hoặc phân loại đã ngừng bán. Hãy cập nhật giỏ.',
-    'order_price_changed' => 'Giá đã thay đổi. Hãy cập nhật giá và xác nhận lại.',
+    'order_price_changed' => 'Giá hoặc quy cách đã thay đổi. Hãy kiểm tra dữ liệu mới và xác nhận lại.',
     'order_conflict' => 'Yêu cầu khác với thao tác đã lưu. Hãy kiểm tra đơn.',
     'order_changed' => 'Đơn đã thay đổi. Tải lại chi tiết trước khi xử lý.',
     'order_locked' || 'invalid_order_status' => 'Đơn không còn ở trạng thái cho phép thao tác này.',

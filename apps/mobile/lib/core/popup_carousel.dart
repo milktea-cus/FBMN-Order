@@ -84,11 +84,11 @@ class _CustomerPopupCarouselState extends State<CustomerPopupCarousel> {
           if (description.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8),
             child: Text(description, textAlign: TextAlign.center)),
         ])));
-    final artwork = CatalogImages.canDisplay(key) ? Semantics(label: [title, description]
+    final artwork = CatalogImages.canDisplayAt(context,key) ? Semantics(label: [title, description]
         .where((value) => value.isNotEmpty).join('. '), button: clickable,
         child: GestureDetector(onTap: clickable ? follow : null, child: ClipRRect(
           borderRadius: BorderRadius.circular(12),
-          child: Image.network('${CatalogImages.origin}/v1/images/$key',
+          child: Image.network('${CatalogImages.originFor(context)}/v1/images/$key',
             fit: BoxFit.contain, errorBuilder: (_, _, _) => Center(child: fallback()),
             frameBuilder: (context, child, frame, sync) => frame != null || sync
               ? child : const Center(child: Icon(Icons.image_outlined, color: Colors.white70)),
