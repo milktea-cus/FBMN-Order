@@ -221,7 +221,7 @@ void main() {
     expect(internalCatalogSku('FIXTURE-A'), isFalse);
   });
 
-  testWidgets('customer browsing uses two large tappable cards and green prices on narrow phones', (tester) async {
+  testWidgets('customer browsing uses two portrait tappable cards and themed prices on narrow phones', (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF18764C));
@@ -237,7 +237,7 @@ void main() {
     expect(tester.getTopLeft(second).dx, greaterThan(tester.getTopLeft(first).dx));
     final preview = find.byKey(const ValueKey('catalog-preview-p'));
     expect(tester.getSize(preview).width, greaterThan(120));
-    expect(tester.getSize(preview).height, tester.getSize(preview).width);
+    expect(tester.getSize(preview).height, closeTo(tester.getSize(preview).width * 4 / 3, 1));
     final price = tester.widget<Text>(find.text('95.000đ – 110.000đ'));
     expect(price.style?.color, scheme.primary);
     final name=find.descendant(of:first,matching:find.text('Siro trái cây'));
@@ -248,7 +248,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(preview);
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(ProductCartDialog), findsOneWidget);
     expect(find.text('SIRO-A'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -369,8 +369,8 @@ void main() {
     ]};
     List<Map<String,Object?>>? added;
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:Builder(builder:(ctx)=>TextButton(
-      onPressed:()=>showDialog<void>(context:ctx,builder:(_)=>ProductCartDialog(product:p,
-        onAdd:(items)async{added=items;},sessionError:(_)=>fail('unexpected auth failure'))),
+      onPressed:()=>showProductSheet(ctx,product:p,
+        onAdd:(items)async{added=items;},sessionError:(_)=>fail('unexpected auth failure')),
       child:const Text('Mở'))))));
     await tester.tap(find.text('Mở'));await tester.pumpAndSettle();
     final plus=find.byTooltip('Tăng số lượng',skipOffstage:false);

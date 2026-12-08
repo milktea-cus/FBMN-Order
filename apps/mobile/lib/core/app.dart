@@ -55,7 +55,7 @@ class _TandoAppState extends State<TandoApp> {
       builder: widget.appBuilder,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
-          seedColor: admin ? const Color(0xFF17549C) : const Color(0xFF18764C),
+          seedColor: const Color(0xFF7041B2),
         ),
         useMaterial3: true,
         inputDecorationTheme: const InputDecorationTheme(
@@ -174,7 +174,7 @@ class _FoundationShellState extends State<_FoundationShell> {
           ];
     final scheme = Theme.of(context).colorScheme;
     final navigation = NavigationBar(
-      backgroundColor: admin ? Colors.transparent : scheme.surface,
+      backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       elevation: 0, indicatorColor: scheme.primaryContainer.withValues(alpha: .85),
       selectedIndex: selected,
@@ -189,12 +189,12 @@ class _FoundationShellState extends State<_FoundationShell> {
       ],
     );
     final shell = Scaffold(
-      backgroundColor: admin ? Colors.transparent : scheme.surface,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: admin ? Colors.transparent : scheme.surface,
+        backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         elevation: 0, scrolledUnderElevation: 0,
-        flexibleSpace: admin ? const GlassSurface(radius: 0) : null,
+        flexibleSpace: const GlassSurface(radius: 0),
         leading: cartOpen ? IconButton(tooltip: 'Quay lại', icon: const Icon(Icons.arrow_back),
           onPressed: () => setState(() => cartOpen = false)) : Padding(
           padding: const EdgeInsets.all(8),
@@ -274,13 +274,12 @@ class _FoundationShellState extends State<_FoundationShell> {
                     CartPanel(client:ordering,sessionError:widget.sessionError,
                       openAccount:openAccount,openOrders:openOrders),
                   ]),
-      bottomNavigationBar: admin ? GlassSurface(radius: 22, child: navigation) : navigation,
+      bottomNavigationBar: GlassSurface(radius: 22, child: navigation),
     );
-    // Customer artwork belongs to login only. The authenticated customer
-    // shell is opaque and has no full-route gradient or backdrop filter.
-    return admin ? DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+    // A shared purple-white backdrop, with blur bounded to chrome only.
+    return DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
       begin: Alignment.topLeft, end: Alignment.bottomRight,
       colors: [scheme.primaryContainer.withValues(alpha: .60), scheme.surface,
-        scheme.secondaryContainer.withValues(alpha: .45)])), child: shell) : shell;
+        scheme.secondaryContainer.withValues(alpha: .45)])), child: shell);
   }
 }

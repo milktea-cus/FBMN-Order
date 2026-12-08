@@ -10,13 +10,16 @@ class GlassSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return ClipRRect(borderRadius: BorderRadius.circular(radius), child: BackdropFilter(
-      filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-      child: DecoratedBox(decoration: BoxDecoration(
-        color: scheme.surface.withValues(alpha: opacity),
-        border: Border.all(color: scheme.outlineVariant.withValues(alpha: .38)),
-      ), child: child ?? const SizedBox.expand()),
-    ));
+    final reduceEffects = MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.highContrastOf(context);
+    final surface = DecoratedBox(decoration: BoxDecoration(
+      color: scheme.surface.withValues(alpha: reduceEffects ? 1 : opacity),
+      border: Border.all(color: scheme.outlineVariant.withValues(alpha: .38)),
+    ), child: child ?? const SizedBox.expand());
+    return ClipRRect(borderRadius: BorderRadius.circular(radius), child: reduceEffects
+      ? surface : BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10), child: surface,
+      ));
   }
 }
 
