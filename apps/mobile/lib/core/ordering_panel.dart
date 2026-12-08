@@ -5,6 +5,7 @@ import 'ui_feedback.dart';
 import 'retained_tabs.dart';
 import 'order_share.dart';
 import 'offline_draft_panel.dart';
+import 'order_presentation.dart' show lineConversion;
 
 String orderTime(Object? value) {
   final time = DateTime.tryParse(asText(value));
@@ -113,6 +114,7 @@ class _CartPanelState extends State<CartPanel> with RetainedReads<CartPanel> {
   List<Map<String,dynamic>> addresses = [];
   Map<String,dynamic>? invoice;
   String? addressId,error;
+  String? quoteNotice;
   bool wantsInvoice = false,busy = false;
   final notes = TextEditingController();
   late final CheckoutAttempt _checkout = _manager?.checkoutAttempt ?? CheckoutAttempt();
@@ -169,6 +171,7 @@ class _CartPanelState extends State<CartPanel> with RetainedReads<CartPanel> {
       retainedReadCheck();
       if (!mounted) return;
       setState(() {
+        if(_changedQuote(cart,c))quoteNotice='Giá hoặc quy cách đã đổi. Kiểm tra giỏ trước khi xác nhận lại.';
         cart = c; addresses = a; invoice = bill;
         retainedReadSucceeded();
         if (!a.any((x) => itemId(x) == addressId)) {
@@ -196,6 +199,13 @@ class _CartPanelState extends State<CartPanel> with RetainedReads<CartPanel> {
       })));
     if(mounted)await refresh();
   }
+  bool _changedQuote(Map<String,dynamic>? before,Map<String,dynamic> after){
+    if(before==null)return false;
+    final old=rows(before['lines']);
+    return rows(after['lines']).any((line)=>old.any((previous)=>
+      previous['productId']==line['productId']&&previous['variantId']==line['variantId']&&
+      const ['unitPriceVnd','unit','unitsPerCarton','sku','available'].any((k)=>previous[k]!=line[k])));
+  }
   List<Map<String,dynamic>> get lines => cart == null ? [] : rows(cart!['lines']);
   bool get locked => busy || pending != null;
   Future<void> edit({int? index,int? quantity}) async {
@@ -209,7 +219,10 @@ class _CartPanelState extends State<CartPanel> with RetainedReads<CartPanel> {
     try {
       final updated = await widget.client.replace(cart!,refs);
       if (mounted) {
-        setState(() => cart = updated);
+        setState(() {
+          if(_changedQuote(cart,updated))quoteNotice='Giá hoặc quy cách đã đổi. Kiểm tra giỏ trước khi xác nhận lại.';
+          cart = updated;
+        });
         tandoToast(context,'Đã cập nhật giỏ hàng.');
       }
     } catch (e) { fail(e, operation: true); }
@@ -253,13 +266,26 @@ class _CartPanelState extends State<CartPanel> with RetainedReads<CartPanel> {
         row((await widget.client.call('cart/checkout',method:'POST',body:exact)).data['order']));
       if (!mounted) return;
       notes.clear();
-      setState(() {cart=null; wantsInvoice=false; addressId=null;});
+      setState(() {cart=null; wantsInvoice=false; addressId=null;quoteNotice=null;});
       tandoToast(context, 'Đã gửi đơn ${asText(order['code'])}.');
       widget.openOrders();
     } catch (e) {
       if (!mounted) return;
-      // CheckoutAttempt retains the exact payload even if this view was
-      // disposed before the server answered.
+      // Never retry a rejected quote automatically. The new quote must
+      // be displayed and separately submitted by the customer.
+      if(e is AuthFailure&&e.status>=400&&e.status<500&&
+        const {'order_price_changed','product_unavailable','cart_changed'}.contains(e.code)){
+        setState(()=>quoteNotice='Giá, quy cách hoặc giỏ đã thay đổi. Kiểm tra dữ liệu mới và xác nhận lại.');
+        try{
+          refreshReads(retainedApi,{ReadDomain.cart});
+          final current=await widget.client.readCart();
+          final refreshed=await widget.client.replace(current,rows(current['lines']).map(cartRef).toList());
+          if(mounted)setState(()=>cart=refreshed);
+        }catch(refreshError){
+          if(mounted)setState(()=>cart=null);
+          fail(refreshError,operation:true);
+        }
+      }
       fail(e, operation: true);
     } finally { if (mounted) {setState(() => busy = false);retainedFinished();} }
   }
@@ -272,6 +298,8 @@ class _CartPanelState extends State<CartPanel> with RetainedReads<CartPanel> {
     return ListView(padding: const EdgeInsets.all(16),children: [
       if (busy) const LinearProgressIndicator(),
       if (error != null) Text(error!,style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      if(quoteNotice!=null)Card(child:Padding(padding:const EdgeInsets.all(12),
+        child:Text(quoteNotice!,key:const ValueKey('cart-quote-notice')))),
       if (pending != null) ...[
         Text(_checkout.sending?'Đang xác nhận đơn hàng.':
           'Chưa xác nhận được kết quả. Hãy gửi lại đúng yêu cầu này để tránh trùng đơn.'),
@@ -288,6 +316,7 @@ class _CartPanelState extends State<CartPanel> with RetainedReads<CartPanel> {
             Text(asText(items[i]['name']),style: Theme.of(context).textTheme.titleMedium),
             if (asText(items[i]['variantName']).isNotEmpty) Text(asText(items[i]['variantName'])),
             Text('${asText(items[i]['sku'])} · ${asText(items[i]['unit'])}'),
+            if(lineConversion(items[i]).isNotEmpty)Text(lineConversion(items[i])),
             if (items[i]['available'] != true) const Text('Ngừng bán — hãy xóa sản phẩm.')
             else Text('${money(items[i]['unitPriceVnd'])} × ${items[i]['quantity']} = ${money((items[i]['unitPriceVnd'] as int) * (items[i]['quantity'] as int))}'),
             Row(children: [
@@ -308,7 +337,7 @@ class _CartPanelState extends State<CartPanel> with RetainedReads<CartPanel> {
       ],
       if (items.isNotEmpty) ...[
         OutlinedButton.icon(onPressed: locked ? null : () => edit(),icon: const Icon(Icons.refresh),
-          label: const Text('Cập nhật giá hiện hành')),
+          label: const Text('Cập nhật giá và quy cách')),
         Text('Tổng tiền: ${money(cart?['totalVnd'])}',style: Theme.of(context).textTheme.titleLarge),
         const Divider(height: 32),
         Text('Giao hàng',style: Theme.of(context).textTheme.titleMedium),
@@ -331,7 +360,7 @@ class _CartPanelState extends State<CartPanel> with RetainedReads<CartPanel> {
           [invoice?['legalName'],invoice?['taxCode'],invoice?['billingAddress'],invoice?['invoiceEmail']].whereType<String>().join('\n')),
         TextField(controller:notes,enabled:!locked,maxLength:1000,maxLines:3,
           decoration:const InputDecoration(labelText:'Ghi chú đơn hàng',border:OutlineInputBorder())),
-        FilledButton(onPressed:ready ? submit : null,child: const Text('Xác nhận đặt hàng')),
+        FilledButton(onPressed:ready ? submit : null,child: Text(quoteNotice==null?'Xác nhận đặt hàng':'Xác nhận lại đặt hàng')),
       ],
     ]);
   }
@@ -614,7 +643,7 @@ class _OrdersPanelState extends State<OrdersPanel> with RetainedReads<OrdersPane
         if (asText(detail['notes']).isNotEmpty) Text('Ghi chú: ${asText(detail['notes'])}'),
         const Divider(),
         for(final item in items) ListTile(contentPadding:EdgeInsets.zero,title:Text(asText(item['name'])),
-          subtitle:Text('${asText(item['sku'])} · ${item['quantity']} ${asText(item['unit'])} × ${money(item['unitPriceVnd'])}'),
+          subtitle:Text('${asText(item['sku'])} · ${item['quantity']} ${asText(item['unit'])} × ${money(item['unitPriceVnd'])}${lineConversion(item).isEmpty?'':'\n${lineConversion(item)}'}'),
           trailing:Text(money(item['lineTotalVnd']))),
         Text('Tổng: ${money(detail['totalVnd'])}'),
         if (detail['progress'] is List) _OrderProgress(client:widget.client,orderId:itemId(detail),

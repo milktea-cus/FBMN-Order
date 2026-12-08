@@ -318,6 +318,7 @@ class _AdminOrderDialogState extends State<_AdminOrderDialog>{
           child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
               Text(asText(i['name']),style:const TextStyle(fontWeight:FontWeight.w600)),
+              if(lineConversion(i).isNotEmpty)Text(lineConversion(i)),
               Text('${i['sku']} · ${i['quantity']} ${i['unit']} × ${money(i['unitPriceVnd'])}',
                 style:Theme.of(context).textTheme.bodySmall),
             ])),const SizedBox(width:8),
@@ -390,13 +391,16 @@ class _ReasonDialogState extends State<_ReasonDialog>{
   );
 }
 class _LineDraft{
-  _LineDraft(this.itemId,this.productId,this.variantId,this.sku,this.name,this.unit,int quantity,int price)
+  _LineDraft(this.itemId,this.productId,this.variantId,this.sku,this.name,this.unit,int quantity,int price,{this.unitsPerCarton})
     :quantity=TextEditingController(text:'$quantity'),price=TextEditingController(text:'$price');
   factory _LineDraft.existing(Map<String,dynamic> x)=>_LineDraft(catalog.itemId(x),x['productId'] as String?,x['variantId'] as String?,
-    asText(x['sku']),asText(x['name']),asText(x['unit']),x['quantity'] as int,x['unitPriceVnd'] as int);
+    asText(x['sku']),asText(x['name']),asText(x['unit']),x['quantity'] as int,x['unitPriceVnd'] as int,
+    unitsPerCarton:x['unitsPerCarton'] is int?x['unitsPerCarton'] as int:null);
   final String? itemId,productId,variantId;
   final String sku,name,unit;
+  final int? unitsPerCarton;
   final TextEditingController quantity,price;
+  String get conversion=>orderConversion(q,unit,unitsPerCarton);
   int? get q=>int.tryParse(quantity.text.trim());
   int? get p=>int.tryParse(price.text.trim());
   bool get valid=>q!=null&&q!>=1&&q!<=999&&p!=null&&p!>=0&&p!<=1000000000000;
@@ -444,7 +448,8 @@ class _OrderEditDialogState extends State<_OrderEditDialog>{
           Expanded(child:TextField(controller:x.price,readOnly:widget.client.staff,keyboardType:TextInputType.number,onChanged:(_)=>setState((){}),
             decoration:const InputDecoration(labelText:'Đơn giá (đ)'))),
         ]),
-        if(x.valid)Text('Thành tiền: ${money(x.q!*x.p!)}'),
+        if(x.conversion.isNotEmpty)Text(x.conversion),
+          if(x.valid)Text('Thành tiền: ${money(x.q!*x.p!)}'),
       ]))),
       TextButton.icon(onPressed:lines.length>=40?null:add,icon:const Icon(Icons.add),label:const Text('Thêm mặt hàng')),
       Text('Tổng mới: ${money(total)}',style:Theme.of(context).textTheme.titleLarge),
@@ -574,6 +579,7 @@ class _DirectOrderPageState extends State<_DirectOrderPage>{
             Expanded(child:TextField(controller:x.price,enabled:enabled,readOnly:widget.client.staff,keyboardType:TextInputType.number,
               onChanged:(_)=>setState((){}),decoration:const InputDecoration(labelText:'Đơn giá (đ)'))),
           ]),
+          if(x.conversion.isNotEmpty)Text(x.conversion),
           if(x.valid)Text('Thành tiền: ${money(x.q!*x.p!)}'),
         ]))),
         OutlinedButton.icon(onPressed:enabled&&lines.length<40?add:null,icon:const Icon(Icons.add),label:const Text('Thêm mặt hàng')),
@@ -709,7 +715,7 @@ class _OrderProductPickerState extends State<_OrderProductPicker>{
   void selectPack(Map<String,dynamic> p,Map<String,dynamic> pack,Map<String,dynamic>? v){
     final name=[p['name'],v?['value1'],v?['value2']].whereType<String>().where((s)=>s.isNotEmpty).join(' · ');
     Navigator.pop(context,_LineDraft(null,itemId({'id':pack['productId']}),null,asText(pack['sku']),
-      name,asText(pack['unit']),1,pack['priceVnd'] as int));
+      name,asText(pack['unit']),1,pack['priceVnd'] as int,unitsPerCarton:pack['unitsPerCarton'] as int));
   }
   @override
   Widget build(BuildContext context){
@@ -762,13 +768,14 @@ class _OrderProductPickerState extends State<_OrderProductPicker>{
             ]else if(variants.isEmpty&&p['active']==true)...[
               if(catalogRetailOrderable(p))ListTile(title:Text(asText(p['name'])),trailing:Text(money(p['priceVnd']),style:catalogPriceStyle(context)),onTap:()=>select(p,null)),
               for(final pack in packs)ListTile(title:Text('${pack['unit']} · ${pack['sku']}'),
+                subtitle:Text('1 ${pack['unit']} = ${pack['unitsPerCarton']} ${p['unit']}'),
                 trailing:Text(money(pack['priceVnd']),style:catalogPriceStyle(context)),onTap:()=>selectPack(p,pack,null)),
             ]else for(final v in variants.where((x)=>x['active']==true&&p['active']==true))...[
               if(catalogRetailOrderable(p,v))ListTile(title:Text('${v['value1']} ${asText(v['value2'])}'),subtitle:Text(asText(v['sku'])),
                 trailing:Text(money(v['priceVnd']??p['priceVnd']),style:catalogPriceStyle(context)),onTap:()=>select(p,v)),
               for(final pack in packs.where((x)=>x['baseVariantId']==v['id']))
                 ListTile(title:Text('${pack['unit']} · ${pack['sku']}'),
-                  subtitle:Text('${v['value1']} ${asText(v['value2'])}'),
+                  subtitle:Text('${v['value1']} ${asText(v['value2'])}\n1 ${pack['unit']} = ${pack['unitsPerCarton']} ${p['unit']}'),
                   trailing:Text(money(pack['priceVnd']),style:catalogPriceStyle(context)),onTap:()=>selectPack(p,pack,v)),
             ],
             if(p!=null)TextButton(onPressed:busy?null:()=>setState(()=>detail=null),child:const Text('Chọn sản phẩm khác')),
