@@ -16,6 +16,14 @@ test("LOT 02 verified owner, staff isolation, transfer, immutable sales, notific
   const issue=(person:string,verified=true)=>{const token=randomUUID()+".signed";tokens.set(token,{person,createdAt:new Date(),verified});return token;};
   const email=(person:string)=>person+"-"+prefix+"@example.invalid";
   const provider=new NeonAuth({baseUrl:"https://ep-example.neonauth.c-2.us-east-2.aws.neon.tech/neondb/auth",origin:"https://app.example.invalid"},async(_url,init)=>{
+    const path=new URL(String(_url)).pathname;
+    if(path.endsWith("/sign-in/email")){
+      const body=JSON.parse(String(init?.body));
+      const person=[...tokens.values()].find(s=>email(s.person)===body.email);
+      if(!person)return Response.json({code:"INVALID_PASSWORD"},{status:401});
+      return Response.json({}, {headers:{"Set-Cookie":"__Secure-neon-auth.session_token="+issue(person.person,person.verified)+"; Secure; HttpOnly"}});
+    }
+    if(path.endsWith("/sign-out"))return Response.json({ok:true});
     const token=new Headers(init?.headers).get("cookie")?.split("=")[1]??"";
     const session=tokens.get(token);
     if(!session)return Response.json(null);
@@ -119,11 +127,15 @@ test("LOT 02 verified owner, staff isolation, transfer, immutable sales, notific
     await setOwnerLocked(db,owner.userId,false,"control-test");
     assert.equal((await call("admin/session",ownerToken)).status,403);
     await new Promise(resolve=>setTimeout(resolve,5));ownerToken=issue("owner");
-    const interrupted=issue("interrupted"),released=issue("released"),expired=issue("expired");
-    for(const person of ["interrupted","released","expired"]){
+    const interrupted=issue("interrupted"),released=issue("released"),expired=issue("expired"),returnInvite=issue("return-owner");
+    const signIn=(person:string)=>({email:email(person),password:"test-password"});
+    for(const person of ["interrupted","released","expired","return-owner"]){
       assert.equal((await call("admin/staff/invite",ownerToken,{email:email(person)})).status,200);
     }
     await db.staffInvitation.update({where:{email:email("expired")},data:{expiresAt:new Date(0)}});
+    assert.equal((await call("auth/admin-login",expired,signIn("expired"))).status,403);
+    assert.equal((await call("admin/session",expired)).status,403);
+    assert.equal(await db.user.findUnique({where:{email:email("expired")}}),null);
     assert.equal((await call("me",expired)).data.user.role,"CUSTOMER");
     const state=await db.nppAccessState.findUniqueOrThrow({where:{id:"local"}});
     const paused=await setNppPaused(db,true,"control-test",state.revision);
@@ -150,8 +162,20 @@ test("LOT 02 verified owner, staff isolation, transfer, immutable sales, notific
     assert.ok(!listing.staff.some((s:{id:string})=>s.id===a.id));
     assert.equal((await call("admin/staff/invite",newToken,{email:email("interrupted")})).status,200);
     assert.equal((await call("admin/session",interrupted)).data.user.adminRole,"STAFF");
-    assert.equal((await call("admin/staff/invite/release",newToken,{email:email("released")})).status,200);
+    const oldRevision=listing.invitations.find((i:{email:string})=>i.email===email("released")).revision;
+    assert.equal((await call("admin/staff/invite",newToken,{email:email("released")})).status,200);
+    assert.equal((await call("admin/staff/invite/release",newToken,{email:email("released"),revision:oldRevision})).status,409);
+    const renewed=(await call("admin/staff",newToken)).data.invitations.find((i:{email:string})=>i.email===email("released"));
+    assert.notEqual(renewed.revision,oldRevision);
+    assert.equal((await call("admin/staff/invite/release",newToken,{email:email("released"),revision:renewed.revision})).status,200);
+    assert.equal((await call("auth/admin-login",released,signIn("released"))).status,403);
+    assert.equal(await db.user.findUnique({where:{email:email("released")}}),null);
     assert.equal((await call("me",released)).data.user.role,"CUSTOMER");
+    const restored=await provisionOwner(db,provider,issue("owner"),newOwner.userId,"control-test");
+    assert.equal(restored.userId,owner.userId);
+    assert.equal((await call("admin/session",returnInvite)).status,403);
+    assert.equal(await db.user.findUnique({where:{email:email("return-owner")}}),null);
+    assert.equal((await db.staffInvitation.findUniqueOrThrow({where:{email:email("return-owner")}})).revoked,true);
     assert.ok(await db.accessAudit.count({where:{targetId:c.id,kind:"ASSIGN_CUSTOMER"}})>=2);
   }finally{
     await db.nppAccessState.update({where:{id:"local"},data:{paused:false}});

@@ -178,7 +178,7 @@ test("auth endpoints verify live identity, reject role injection and isolate pro
     assert.equal(browserAdmin.headers.get("set-cookie"),null);
     assert.equal(browserAdmin.headers.get("x-tando-session"),null);
     assert.equal((await request("/admin/session",undefined,"GET",undefined,{Origin:config.origin,Cookie:"__Host-tando-session=admin.signed"})).status,403);
-    const nativeAdmin = await request("/auth/login",undefined,"POST",{email:"admin@lot03.example.invalid",password:"test-password"});
+    const nativeAdmin = await request("/auth/admin-login",undefined,"POST",{email:"admin@lot03.example.invalid",password:"test-password"});
     assert.equal(nativeAdmin.status,200);
     assert.equal(nativeAdmin.headers.get("x-tando-session"),"admin.signed");
     assert.equal((await nativeAdmin.json()).user.role,"ADMIN");
