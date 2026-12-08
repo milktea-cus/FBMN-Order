@@ -279,7 +279,8 @@ class _CartPanelState extends State<CartPanel> with RetainedReads<CartPanel> {
         try{
           refreshReads(retainedApi,{ReadDomain.cart});
           final current=await widget.client.readCart();
-          final refreshed=await widget.client.replace(current,rows(current['lines']).map(cartRef).toList());
+          final refreshed=e.code=='cart_changed'?current:
+            await widget.client.replace(current,rows(current['lines']).map(cartRef).toList());
           if(mounted)setState(()=>cart=refreshed);
         }catch(refreshError){
           if(mounted)setState(()=>cart=null);

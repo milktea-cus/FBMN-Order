@@ -110,6 +110,7 @@ class NppBoundApi implements AuthApi{
   @override
   Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token})async{
     await _ensureCurrent();
+    if(_closed){throw const AuthFailure('session_changed');}
     // Shared Customer registration must wait for the tenant-bound relay.
     if(path.startsWith('/api/v1/me/devices/')){throw const AuthFailure('not_configured',503);}
     final result=await transport.call(path,method:method,body:body,token:token);

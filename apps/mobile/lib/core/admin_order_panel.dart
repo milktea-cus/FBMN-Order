@@ -525,7 +525,7 @@ class _DirectOrderPageState extends State<_DirectOrderPage>{
         if(pack==null||pack['priceVnd'] is! int){throw const AuthFailure('product_unavailable',400);}
         fresh.add((x,asText(pack['sku']),asText(pack['unit']),pack['priceVnd'] as int,pack['unitsPerCarton'] as int));
       }else{
-        final v=x.variantId==null?null:rows(p['variants']).where((v)=>v['id']==x.variantId&&v['active']==true).firstOrNull;
+        final v=x.variantId==null?null:rows(p['variants']??[]).where((v)=>v['id']==x.variantId&&v['active']==true).firstOrNull;
         if((x.variantId!=null&&v==null)||!catalogRetailOrderable(p,v)){throw const AuthFailure('product_unavailable',400);}
         final price=v?['priceVnd']??p['priceVnd'];
         if(price is! int){throw const AuthFailure('product_unavailable',400);}
