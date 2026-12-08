@@ -57,7 +57,7 @@ export async function provisionOwner(db: PrismaClient, neon: NeonAuth, verifiedS
     await tx.adminGrant.upsert({where:{userId:account.id},create:{userId:account.id,role:"OWNER",ownerSlot,sessionValidAfter:now},
       update:{role:"OWNER",ownerSlot,sessionValidAfter:now}});
     await tx.user.update({where:{id:account.id},data:{active:true}});
-    await tx.staffInvitation.deleteMany({where:{email:identity.email}});
+    await tx.staffInvitation.deleteMany({where:{OR:[{email:identity.email},...(prior?[{invitedBy:prior.userId}]:[])]}});
     await audit(tx,prior?"OWNER_TRANSFER":"OWNER_BOOTSTRAP",actorId,account.id,{previousOwnerId:prior?.userId??null});
     return {userId:account.id};
   });
@@ -97,17 +97,23 @@ export async function inviteStaff(db: PrismaClient, ownerId: string, email: stri
 // Called only with a verified provider session; never use an unverified signup email.
 export async function acceptStaffInvite(db: PrismaClient, neon: NeonAuth, session: string) {
   const identity = await neon.identity(session);
-  return db.$transaction(async tx => {
-    const pending = await tx.staffInvitation.findUnique({where:{email:identity.email}});
-    if (!pending || pending.expiresAt.getTime()<=Date.now()) throw unavailable();
-    await requireOwner(tx,pending.invitedBy);
-    const user = await verifiedAdminAccount(tx,identity);
-    if (await tx.adminGrant.findUnique({where:{userId:user.id}})) throw conflict();
-    await tx.adminGrant.create({data:{userId:user.id,role:"STAFF",sessionValidAfter:new Date(0)}});
-    await tx.staffInvitation.delete({where:{email:identity.email}});
-    await audit(tx,"STAFF_ENROLL",pending.invitedBy,user.id);
-    return {userId:user.id};
-  });
+  const user = await db.$transaction(tx=>enrollStaffIdentity(tx,identity));
+  if(!user) throw unavailable();
+  return {userId:user.id};
+}
+
+// Internal only: identity must be the result of NeonAuth.identity.
+export async function enrollStaffIdentity(tx: Tx, identity: Identity) {
+  const pending = await tx.staffInvitation.findUnique({where:{email:identity.email}});
+  if(!pending) return null;
+  if(pending.expiresAt.getTime()<=Date.now()) throw unavailable();
+  await requireOwner(tx,pending.invitedBy);
+  const user = await verifiedAdminAccount(tx,identity);
+  if(await tx.adminGrant.findUnique({where:{userId:user.id}})) throw conflict();
+  await tx.adminGrant.create({data:{userId:user.id,role:"STAFF",sessionValidAfter:new Date(0)}});
+  await tx.staffInvitation.delete({where:{email:identity.email}});
+  await audit(tx,"STAFF_ENROLL",pending.invitedBy,user.id);
+  return user;
 }
 
 export async function setStaffLocked(db: PrismaClient, ownerId: string, staffId: string, locked: boolean) {
@@ -158,4 +164,30 @@ export async function setNppPaused(db: PrismaClient, paused: boolean, actorId: s
 export async function assertNppRunning(tx: Tx) {
   const state=await tx.nppAccessState.findUnique({where:{id:stateId}});
   if(!state || state.paused) throw new ApiError(503,"npp_paused");
+}
+
+export type AdminActor = {id:string;adminRole?:"OWNER"|"STAFF"};
+export function customerScope(actor:AdminActor):Prisma.CustomerWhereInput {
+  if(actor.adminRole==="OWNER")return {};
+  if(actor.adminRole==="STAFF")return {assignedStaffId:actor.id};
+  throw new ApiError(403,"forbidden");
+}
+export function orderScope(actor:AdminActor):Prisma.OrderWhereInput {
+  return {customer:customerScope(actor)};
+}
+// Use inside the same transaction as scoped reads/writes, including idempotent replays.
+export async function assertCurrentAdmin(tx:Tx,actor:AdminActor) {
+  const grant=await tx.adminGrant.findUnique({where:{userId:actor.id},include:{user:true}});
+  if(!grant || grant.role!==actor.adminRole || !grant.user.active || grant.user.role!=="ADMIN")
+    throw unavailable();
+}
+export async function listStaff(db:PrismaClient,ownerId:string) {
+  return db.$transaction(async tx=>{
+    await requireOwner(tx,ownerId);
+    const grants=await tx.adminGrant.findMany({where:{role:"STAFF"},orderBy:{userId:"asc"},
+      select:{user:{select:{id:true,email:true,active:true,_count:{select:{assignedCustomers:true}}}}}});
+    const invitations=await tx.staffInvitation.findMany({where:{invitedBy:ownerId},orderBy:{email:"asc"},
+      select:{email:true,expiresAt:true}});
+    return {staff:grants.map(({user})=>({id:user.id,email:user.email,active:user.active,customerCount:user._count.assignedCustomers})),invitations};
+  });
 }
