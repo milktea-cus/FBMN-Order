@@ -12,6 +12,8 @@ import { manualCustomerRoutes } from "./manual-customer-routes";
 import { zaloField, zaloNumbers, saveZalo } from "./customer-contacts";
 import { json, keys, field, optionalField } from "./request-fields";
 import { accountFor, authenticatedAccount, publicAccount } from "./accounts";
+import { assertNppRunning, requireOwner } from "./admin-access";
+import { staffRoutes } from "./staff-routes";
 import { publicSessionAccount } from "./price-access";
 import { loginBudget, loginStageRetry, traceAuth, transientAccount, transientProvider } from "./auth-diagnostics";
 import { ApiError, NeonAuth, checkOrigin, clearClientSession, native, sessionToken, setClientSession } from "./neon-auth";
@@ -30,7 +32,7 @@ function otp(body: Record<string, unknown>) {
 function password(body: Record<string, unknown>, min = 8) {
   return field(body, "password", 128, min, false);
 }
-const authPaths = new Set(["signup", "login", "verify-email", "resend-verification", "forgot-password", "reset-password", "logout"]);
+const authPaths = new Set(["signup", "staff-signup", "login", "admin-login", "verify-email", "resend-verification", "forgot-password", "reset-password", "logout"]);
 const addressSelect = {id: true, label: true, recipient: true, phone: true, address: true, isDefault: true} as const;
 const profileSelect = {id: true, code: true, name: true, storeName: true, phone: true} as const;
 function addressFields(body: Record<string, unknown>) {
@@ -61,8 +63,14 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
   const crm = crmRoutes(db, neon);
   const manualCustomers = manualCustomerRoutes(db, neon);
   const contact = contactRoutes(db, neon);
+  const staff = staffRoutes(db,neon);
   return async (req: IncomingMessage, res: ServerResponse, send: Send): Promise<boolean> => {
     const route = req.url?.split("?")[0] ?? "";
+    // Keep provider recovery/logout and owner-authorized staff revocation available during pause; business APIs are gated.
+    const staffRevocation=req.method==="POST"&&/^\/api\/v1\/admin\/staff\/[A-Za-z0-9_-]{1,100}\/lock$/.test(route);
+    if(!staffRevocation&&route.startsWith("/api/v1/")&&!["/api/v1/auth/admin-login","/api/v1/admin/session","/api/v1/admin/staff","/api/v1/auth/logout","/api/v1/auth/forgot-password","/api/v1/auth/reset-password","/api/v1/auth/resend-verification","/api/v1/auth/verify-email"].includes(route))
+      await assertNppRunning(db);
+    if (await staff(req,res,send)) return true;
     if (await home.route(req,res,send)) return true;
     if (route === "/api/v1/admin/settings/contact" || route === "/api/v1/me/contact") return contact(req,res,send);
     if (route.startsWith("/api/v1/admin/customers/") && await manualCustomers(req,res,send)) return true;
@@ -97,8 +105,22 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
           keys(body, ["email", "password", "name"]);
           await neon.action("/sign-up/email", {email: email(body), password: password(body), name: field(body, "name", 120)});
           break;
+        case "staff-signup": {
+          keys(body, ["email", "password", "name"]);
+          if(!native(req))throw new ApiError(403,"forbidden");
+          const address=email(body);
+          const invite=await db.staffInvitation.findUnique({where:{email:address}});
+          if(!invite||invite.revoked||invite.expiresAt.getTime()<=Date.now())throw new ApiError(403,"account_unavailable");
+          await requireOwner(db,invite.invitedBy);
+          // Only create a provider identity; the verified sign-in still consumes the invite.
+          await neon.action("/sign-up/email",{email:address,password:password(body),name:field(body,"name",120)});
+          break;
+        }
+        case "admin-login":
         case "login": {
           keys(body, ["email", "password"]);
+          const adminLogin=auth==="admin-login";
+          if(adminLogin&&!native(req))throw new ApiError(403,"wrong_role");
           await traceAuth("login", native(req) ? "android" : "browser", async step => {
             const within = loginBudget();
             // Sign-in is a mutation. Never automatically replay a password.
@@ -108,9 +130,14 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
             const retry = loginStageRetry();
             const identity = await retry(() => step("provider_session",
               () => within(() => neon.identity(signed))), transientProvider);
-            const user = await retry(() => step("local_account",
-              () => within(() => accountFor(db, identity))), transientAccount);
             const credential = identity.renewedToken ?? signed;
+            const user = await retry(() => step("local_account",
+              () => within(() => accountFor(db, identity, adminLogin, adminLogin))), transientAccount).catch(async error=>{
+                if(error instanceof ApiError&&(error.status===403||error.status===409||error.code==="npp_paused")){
+                  try{await neon.action("/sign-out",{},credential);}catch{/* Never expose a denied login credential. */}
+                }
+                throw error;
+              });
             if (!native(req) && user.role !== "CUSTOMER") {
               try { await neon.action("/sign-out", {}, credential); }
               catch { /* Never expose a rejected browser credential. */ }
@@ -160,7 +187,7 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
 
     const token = sessionToken(req);
     if (!token) throw new ApiError(401, "unauthorized");
-    const role = isAdmin ? "ADMIN" : "CUSTOMER";
+    const role = isAdmin ? "ADMIN_CHANNEL" : "CUSTOMER";
     if (isAdmin || route === "/api/v1/me") {
       const account = await traceAuth(isAdmin ? "admin_session" : "customer_session",
         native(req) ? "android" : "browser", async step => {

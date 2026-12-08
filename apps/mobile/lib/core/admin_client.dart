@@ -11,7 +11,8 @@ String operationId() {
 }
 
 class AdminOrderClient {
-  const AdminOrderClient(this.api,this.token);
+  const AdminOrderClient(this.api,this.token,{this.staff=false});
+  final bool staff;
   final AuthApi api;
   final String token;
   Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body}) =>

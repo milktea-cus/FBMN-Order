@@ -10,6 +10,10 @@ enum UserRole {
   ADMIN
   CUSTOMER
 }
+enum AdminRole {
+  OWNER
+  STAFF
+}
 enum OrderStatus {
   NEW
   CONFIRMED
@@ -31,6 +35,9 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   customer Customer?
+  adminGrant AdminGrant?
+  assignedCustomers Customer[] @relation("CustomerStaff")
+  attributedOrders Order[] @relation("OrderSalesStaff")
   history OrderStatusHistory[]
   revisions OrderRevision[]
   notifications Notification[]
@@ -46,6 +53,8 @@ model User {
 model Customer {
   id String @id @default(cuid())
   userId String? @unique
+  assignedStaffId String?
+  assignedStaff User? @relation("CustomerStaff", fields: [assignedStaffId], references: [id], onDelete: Restrict)
   code String? @unique
   name String
   storeName String?
@@ -64,6 +73,7 @@ model Customer {
   cart CustomerCart?
 
 
+  @@index([assignedStaffId])
   @@map("customers")
 }
 
@@ -131,6 +141,8 @@ model Product {
 model Order {
   id String @id @default(cuid())
   customerId String
+  salesStaffId String?
+  salesStaff User? @relation("OrderSalesStaff", fields: [salesStaffId], references: [id], onDelete: Restrict)
   code String @unique
   idempotencyKey String
   status OrderStatus @default(NEW)
@@ -150,6 +162,7 @@ model Order {
   @@unique([customerId, idempotencyKey])
   @@index([customerId, createdAt])
   @@index([status, completedAt])
+  @@index([salesStaffId, status, completedAt])
   @@map("orders")
 }
 
@@ -388,4 +401,45 @@ model ProductPack {
   baseVariant ProductVariant? @relation(fields: [baseVariantId], references: [id], onDelete: Restrict)
   @@index([baseProductId, baseVariantId])
   @@map("product_packs")
+}
+
+// ADMIN remains the wire/app channel. Explicit grants distinguish business roles.
+model AdminGrant {
+  userId String @id
+  role AdminRole
+  ownerSlot String? @unique
+  sessionValidAfter DateTime
+  lockRevision String @default(uuid())
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  @@map("admin_grants")
+}
+
+model StaffInvitation {
+  email String @id
+  expiresAt DateTime
+  invitedBy String
+  revoked Boolean @default(false)
+  revision String @default(uuid())
+  createdAt DateTime @default(now())
+  @@map("staff_invitations")
+}
+
+model NppAccessState {
+  id String @id
+  paused Boolean @default(true)
+  revision Int @default(1)
+  updatedAt DateTime @updatedAt
+  @@map("npp_access_state")
+}
+
+// Actor/target IDs are retained even after access is revoked. No tokens or passwords.
+model AccessAudit {
+  id String @id @default(cuid())
+  kind String
+  actorId String
+  targetId String
+  detailsJson String
+  createdAt DateTime @default(now())
+  @@index([targetId, createdAt])
+  @@map("access_audit")
 }

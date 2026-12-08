@@ -1,3 +1,4 @@
+import {createFixtureOwner} from "./support/access-fixtures";
 import assert from "node:assert/strict";
 import {once} from "node:events";
 import {test} from "node:test";
@@ -27,12 +28,14 @@ test("LOT 07A manual customers, admin orders and verified enrollment keep one hi
     return {status:response.status,data:await response.json()};
   }
   try{
-    const admin=await db.user.create({data:{authSubject:prefix+"admin",email:"admin@lot07a.example.invalid",role:"ADMIN"}});
+    const admin=await createFixtureOwner(db,{data:{authSubject:prefix+"admin",email:"admin@lot07a.example.invalid",role:"ADMIN"}});
     const group=await db.productGroup.create({data:{name:prefix}});
     const product=await db.product.create({data:{groupId:group.id,sku:prefix+"-P",name:"Fixture",unit:"Cai",priceVnd:5000n,
       variants:{create:{sku:prefix+"-V",value1:"A",priceVnd:6000n}}},include:{variants:true}});
     const create={operationId:randomUUID(),name:"LOT07A Fixture",storeName:"",phone:"",notes:"",address:"",zalo:"0900000001"};
     assert.equal((await call("admin/customers/create","other",create)).status,403);
+    assert.equal(await db.user.findUnique({where:{authSubject:prefix+"other"}}),null);
+    assert.equal((await call("me","other")).status,200);
     const other=await db.user.findUniqueOrThrow({where:{authSubject:prefix+"other"},include:{customer:true}});
     const result=await call("admin/customers/create","admin",create);assert.equal(result.status,200);
     const customer=result.data.customer,id=customer.id;
@@ -61,7 +64,8 @@ test("LOT 07A manual customers, admin orders and verified enrollment keep one hi
     assert.equal(byCode.status,200);assert.equal(byCode.data.orders[0]?.id,o.id);
     assert.equal((await call("admin/orders/create","admin",{...order,notes:"changed"})).status,400);
     assert.equal(await db.order.count({where:{customerId:id}}),1);
-    assert.equal(await db.notification.count({where:{orderId:o.id}}),0);
+    assert.equal(await db.notification.count({where:{orderId:o.id,userId:admin.id,kind:"ORDER_NEW"}}),1);
+    assert.equal(await db.notification.count({where:{orderId:o.id,kind:"ORDER_STATUS"}}),0);
     let rev=o.revision;
     for(const status of ["CONFIRMED","DELIVERING","COMPLETED"]){
       const changed=await call("admin/orders/"+o.id+"/status","admin",{operationId:randomUUID(),revision:rev,status,reason:"fixture"});

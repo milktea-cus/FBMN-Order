@@ -1,3 +1,4 @@
+import {createFixtureOwner} from "./support/access-fixtures";
 import assert from "node:assert/strict";
 import {once} from "node:events";
 import {test} from "node:test";
@@ -26,9 +27,11 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     return fetch(root+path,{method,headers:{"X-Tando-Client":"android",...(hidden?{"X-Tando-Price-View":"1"}:{}),...(key?{Authorization:"Bearer "+key+".signed"}:{}),...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
   }
   try{
-    await db.user.create({data:{authSubject:prefix+"admin",email:"admin@lot04.example.invalid",role:"ADMIN"}});
+    await createFixtureOwner(db,{data:{authSubject:prefix+"admin",email:"admin@lot04.example.invalid",role:"ADMIN"}});
     assert.equal((await call("/catalog/groups",undefined)).status,401);
     assert.equal((await call("/admin/catalog/groups","customer")).status,403);
+    assert.equal(await db.user.findUnique({where:{authSubject:prefix+"customer"}}),null);
+    assert.equal((await call("/me","customer")).status,200);
     const buyer=await db.customer.findFirstOrThrow({where:{user:{authSubject:prefix+"customer"}}});
     const pending=await (await call("/me","customer")).json();
     assert.equal(pending.user.canViewPrice,false);
@@ -326,6 +329,7 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     await db.productGroup.deleteMany({where:{name:{startsWith:prefix}}});
     await db.customerChange.deleteMany({where:{customer:{user:{authSubject:{startsWith:prefix}}}}});
     await db.customer.deleteMany({where:{user:{authSubject:{startsWith:prefix}}}});
+    await db.adminGrant.deleteMany({where:{user:{authSubject:{startsWith:prefix}}}});
     await db.user.deleteMany({where:{authSubject:{startsWith:prefix}}});
     await db.$disconnect();
   }

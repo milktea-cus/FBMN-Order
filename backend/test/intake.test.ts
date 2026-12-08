@@ -1,3 +1,4 @@
+import {createFixtureOwner} from "./support/access-fixtures";
 import assert from "node:assert/strict";
 import {once} from "node:events";
 import {randomUUID,generateKeyPairSync,verify} from "node:crypto";
@@ -30,9 +31,11 @@ test("LOT 06: admin intake, revision/idempotency, history, per-account inbox and
     return {status:response.status,data:await response.json()};
   }
   try{
-    const admin=await db.user.create({data:{authSubject:prefix+"admin",email:"admin@lot06.example.invalid",role:"ADMIN"}});
+    const admin=await createFixtureOwner(db,{data:{authSubject:prefix+"admin",email:"admin@lot06.example.invalid",role:"ADMIN"}});
     assert.equal((await call("admin/orders",undefined)).status,401);
     assert.equal((await call("admin/orders","buyer")).status,403);
+    assert.equal(await db.user.findUnique({where:{authSubject:prefix+"buyer"}}),null);
+    assert.equal((await call("me","buyer")).status,200);
     assert.equal((await call("me/notifications","other")).status,200);
     const buyer=await db.user.findUniqueOrThrow({where:{authSubject:prefix+"buyer"}});
     const other=await db.user.findUniqueOrThrow({where:{authSubject:prefix+"other"}});

@@ -8,6 +8,7 @@ import 'ui_feedback.dart';
 import 'account_panel.dart';
 import 'admin_order_panel.dart';
 import 'crm_panel.dart';
+import 'staff_panel.dart';
 import 'notification_panel.dart';
 import 'auth_api.dart';
 import 'auth_gate.dart';
@@ -154,6 +155,8 @@ class _FoundationShellState extends State<_FoundationShell> {
   @override
   Widget build(BuildContext context) {
     final admin = widget.channel == AppChannel.admin;
+    final staff = widget.account.isStaff;
+    final adminClient = AdminOrderClient(widget.api,widget.token,staff:staff);
     final tabs = admin
         ? const [
             ('Tổng quan', Icons.dashboard_outlined),
@@ -216,17 +219,22 @@ class _FoundationShellState extends State<_FoundationShell> {
       // the same body, regardless of update checks, offers or downloads.
       body: admin
                 ? LazyPageStack(index:selected,pages:[
-                    AdminOrdersPanel(client:AdminOrderClient(widget.api,widget.token),sessionError:widget.sessionError,
-                      overview:true,openOrders:openOrders,overviewHeader:SalesOverviewCard(client:AdminOrderClient(widget.api,widget.token),
+                    AdminOrdersPanel(client:adminClient,sessionError:widget.sessionError,
+                      overview:true,openOrders:openOrders,overviewHeader:SalesOverviewCard(client:adminClient,
                         sessionError:widget.sessionError)),
-                    AdminOrdersTabs(client:AdminOrderClient(widget.api,widget.token),
+                    AdminOrdersTabs(client:adminClient,
                       sessionError:widget.sessionError,initialOrderId:targetOrderId,orderSerial:orderSerial),
-                    AdminCrmPanel(client:AdminOrderClient(widget.api,widget.token),sessionError:widget.sessionError,openOrder:openNotifiedOrder),
-                    CatalogPanel(admin:true,api:widget.api,token:widget.token,sessionError:widget.sessionError),
+                    AdminCrmPanel(client:adminClient,sessionError:widget.sessionError,openOrder:openNotifiedOrder),
+                    CatalogPanel(admin:true,readOnly:staff,api:widget.api,token:widget.token,sessionError:widget.sessionError),
                     ListView(padding:const EdgeInsets.all(12),children:[
                       Card(child:ListTile(leading:const CircleAvatar(child:Icon(Icons.admin_panel_settings_outlined)),
-                        title:const Text('Quản trị viên'),subtitle:Text(widget.account.email))),
+                        title:Text(staff?'Nhân viên':widget.account.adminRole=='OWNER'?'Chủ NPP':'Quản trị viên'),subtitle:Text(widget.account.email))),
                       const SizedBox(height:12),
+                      if (!staff) ...[
+                      if (widget.account.adminRole=='OWNER') Card(child:ListTile(
+                        leading:const Icon(Icons.groups_outlined),title:const Text('Quản lý nhân viên'),
+                        subtitle:const Text('Mời, khóa và phân công khách hàng'),trailing:const Icon(Icons.chevron_right),
+                        onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StaffManagementPanel(client:adminClient,sessionError:widget.sessionError))))),
                       Text('Thiết lập cửa hàng',style:Theme.of(context).textTheme.titleSmall),
                       Card(child:ContactSettings(api:widget.api,token:widget.token,sessionError:widget.sessionError)),
                       Card(child:ListTile(leading:const Icon(Icons.dashboard_customize_outlined),
@@ -234,6 +242,7 @@ class _FoundationShellState extends State<_FoundationShell> {
                         trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push<void>(
                           MaterialPageRoute(builder:(_)=>HomeAdminPanel(api:widget.api,token:widget.token,
                             sessionError:widget.sessionError))))),
+                      ],
                       const SizedBox(height:12),
                       Text('Ứng dụng',style:Theme.of(context).textTheme.titleSmall),
                       Card(child:Column(children:[

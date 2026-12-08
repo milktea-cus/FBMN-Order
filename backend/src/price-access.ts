@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import type { Prisma, User } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
+import {publicAccount,type Account} from "./accounts";
 import { ApiError } from "./neon-auth";
 
 type Tx = Prisma.TransactionClient;
@@ -29,8 +30,8 @@ export async function priceAccessForCustomers(tx:Tx,ids:string[],ready:boolean) 
   const rows=await tx.customerPriceAccess.findMany({where:{customerId:{in:ids}},select:{customerId:true,approved:true,revision:true}});
   return new Map(rows.map(row=>[row.customerId,view(row)]));
 }
-export async function publicSessionAccount(tx:Tx,user:User){
-  return {id:user.id,email:user.email,role:user.role,
+export async function publicSessionAccount(tx:Tx,user:Account){
+  return {...publicAccount(user),
     ...(user.role==="CUSTOMER"?await userPriceAccess(tx,user.id):{})};
 }
 export function supportsHiddenPrices(req:IncomingMessage){

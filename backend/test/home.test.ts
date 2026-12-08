@@ -1,3 +1,4 @@
+import {createFixtureOwner} from "./support/access-fixtures";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { test } from "node:test";
@@ -84,7 +85,7 @@ test("home draft/publish, roles, schedule boundaries, account cooldown and catal
     return {status:response.status,data:await response.json()};
   }
   try{
-    await db.user.create({data:{authSubject:prefix+"admin",email:"admin@lot09b.example.invalid",role:"ADMIN"}});
+    await createFixtureOwner(db,{data:{authSubject:prefix+"admin",email:"admin@lot09b.example.invalid",role:"ADMIN"}});
     const group=await db.productGroup.create({data:{name:prefix,active:true}});
     const p=await db.product.create({data:{groupId:group.id,sku:prefix+"-A",name:"Synthetic A",unit:"Chai",active:true,priceVnd:1000n}});
     const hidden=await db.product.create({data:{groupId:group.id,sku:prefix+"-B",name:"Synthetic B",unit:"Chai",active:false,priceVnd:2000n}});
@@ -197,6 +198,7 @@ test("home draft/publish, roles, schedule boundaries, account cooldown and catal
     await db.product.deleteMany({where:{sku:{startsWith:prefix}}});
     await db.productGroup.deleteMany({where:{name:prefix}});
     await db.customer.deleteMany({where:{user:{authSubject:{startsWith:prefix}}}});
+    await db.adminGrant.deleteMany({where:{user:{authSubject:{startsWith:prefix}}}});
     await db.user.deleteMany({where:{authSubject:{startsWith:prefix}}});
     await db.$disconnect();
   }

@@ -46,7 +46,7 @@ class FakeApi implements AuthApi {
       return const AuthReply({'ok': true});
     }
     if (offline) throw const AuthFailure('unavailable', 503);
-    if (path.endsWith('/login')) {
+    if (path.endsWith('/login') || path.endsWith('/admin-login')) {
       expect(body?.containsKey('role'), isFalse);
       return AuthReply(user.data, token: 'test.signed');
     }

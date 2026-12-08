@@ -6,6 +6,7 @@ import 'retained_tabs.dart';
 import 'customer_actions.dart';
 import 'compact_ui.dart';
 import 'sales_filters.dart';
+import 'staff_panel.dart';
 import 'catalog_panel.dart' show row, rows, itemId, asText;
 import 'ordering_panel.dart' show orderTime, OrderStatusBadge, OrderCodeLabel;
 
@@ -58,25 +59,31 @@ class _AdminCrmPanelState extends State<AdminCrmPanel> with RetainedReads<AdminC
   Future<void> reloadRetained() => load(retain:true);
 
   final query=TextEditingController();
-  String filter='ALL',appliedQuery='';
+  String filter='ALL',appliedQuery='',staffFilter=allStaff;
   List<Map<String,dynamic>> customers=[];
   int? next;
   int pages=1;
   bool busy=false;
   String? error;
+  Future<void>? _activeLoad;
   @override
   void initState(){super.initState();load();}
   @override
   void dispose(){query.dispose();super.dispose();}
   Future<void> refresh()async{refreshReads(retainedApi,retainedDomains);await load(retain:true);}
   Future<void> load({bool more=false,bool retain=false})async{
-    if(busy||(more&&next==null))return;
+    if(_activeLoad!=null||busy||(more&&next==null)||!mounted)return;
+    final operation=_load(more:more,retain:retain);
+    _activeLoad=operation;
+    try{await operation;}finally{_activeLoad=null;}
+  }
+  Future<void> _load({required bool more,required bool retain})async{
     final search=more||retain?appliedQuery:query.text.trim();
     retainedReadStarted();
     setState((){busy=true;error=null;});
     try{
       final result=await retainedPages((offset)=>widget.client.call('customers/search',method:'POST',body:{
-        'query':search,'filter':filter,'offset':offset}),'customers',retain?pages:1,start:more?next!:0);
+        'query':search,'filter':filter,'offset':offset,...staffFilterBody(staffFilter)}),'customers',retain?pages:1,start:more?next!:0);
       final list=rows(result.data['customers']);
       final nextOffset=result.data['nextOffset'] as int?;
       retainedReadCheck();
@@ -97,6 +104,13 @@ class _AdminCrmPanelState extends State<AdminCrmPanel> with RetainedReads<AdminC
     if(orderId!=null){widget.openOrder(orderId);}
     else {await load(retain:true);}
   }
+  Future<void> selectStaff()async{
+    final picked=await pickStaffFilter(context,widget.client,widget.sessionError,staffFilter);
+    if(!mounted||picked==null)return;
+    while(mounted&&_activeLoad!=null){await _activeLoad;}
+    if(!mounted)return;
+    setState((){staffFilter=picked;customers=[];next=null;});await load();
+  }
   Future<void> addCustomer()async{
     final result=await editManualCustomer(context,widget.client,widget.sessionError);
     if(mounted&&result!=null)await load(retain:true);
@@ -104,7 +118,7 @@ class _AdminCrmPanelState extends State<AdminCrmPanel> with RetainedReads<AdminC
   @override
   Widget build(BuildContext context)=>RefreshIndicator(onRefresh:refresh,child:ListView(
     padding:const EdgeInsets.all(12),physics:const AlwaysScrollableScrollPhysics(),children:[
-      FilledButton.icon(onPressed:busy?null:addCustomer,icon:const Icon(Icons.person_add),label:const Text('Thêm khách hàng')),
+      if(!widget.client.staff) FilledButton.icon(onPressed:busy?null:addCustomer,icon:const Icon(Icons.person_add),label:const Text('Thêm khách hàng')),
       const SizedBox(height:12),
       TextField(controller:query,enabled:!busy,maxLength:100,onSubmitted:(_)=>load(),
         decoration:InputDecoration(labelText:'Tìm khách hàng',counterText:'',
@@ -118,6 +132,8 @@ class _AdminCrmPanelState extends State<AdminCrmPanel> with RetainedReads<AdminC
           DropdownMenuItem(value:'PENDING_PRICE',child:Text('Chờ duyệt xem giá')),
           DropdownMenuItem(value:'APPROVED_PRICE',child:Text('Đã duyệt xem giá')),
         ],onChanged:busy?null:(v){if(v!=null){setState(()=>filter=v);load();}}),
+      if(!widget.client.staff) OutlinedButton.icon(onPressed:busy?null:selectStaff,icon:const Icon(Icons.groups_outlined),
+        label:Text(staffFilter==allStaff?'Nhân viên: Tất cả':staffFilter==unassignedStaff?'Chưa phân công':'Đã lọc theo nhân viên')),
       if(busy)const LinearProgressIndicator(),
       _error(error),
       if(!busy&&error==null&&customers.isEmpty)const Padding(padding:EdgeInsets.all(16),child:Text('Không có khách hàng.')),
@@ -224,7 +240,7 @@ class _CustomerPageState extends State<_CustomerPage> with RetainedReads<_Custom
           Text('Email: ${asText(c['email'])}'),
           Text('Tài khoản: ${customerAccountLabel(c)}'),
           if(c['activationEmail']!=null)Text('Email chờ xác minh: ${asText(c['activationEmail'])}'),
-          if(manualCustomer(c))Wrap(spacing:8,children:[
+          if(!widget.client.staff&&manualCustomer(c))Wrap(spacing:8,children:[
             OutlinedButton.icon(onPressed:busy?null:()async{
               final changed=await editManualCustomer(context,widget.client,widget.sessionError,initial:c);
               if(mounted&&changed!=null)await load();
@@ -261,7 +277,7 @@ class _CustomerPageState extends State<_CustomerPage> with RetainedReads<_Custom
           SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Cho phép xem giá'),
             subtitle:Text(c['canViewPrice']==true?'Đã duyệt xem giá và đặt hàng':'Chờ duyệt · chỉ xem sản phẩm'),
             value:c['canViewPrice']==true,
-            onChanged:busy||c['priceAccessRevision'] is! int?null:setPriceAccess),
+            onChanged:widget.client.staff||busy||c['priceAccessRevision'] is! int?null:setPriceAccess),
         ]),
         _CustomerHistory(id:widget.id,kind:'orders',client:widget.client,sessionError:widget.sessionError),
         _CustomerHistory(id:widget.id,kind:'skus',client:widget.client,sessionError:widget.sessionError),
@@ -423,7 +439,7 @@ class _AdminSalesPageState extends State<AdminSalesPage> with RetainedReads<Admi
   @override
   Future<void> reloadRetained() => load(pageOffset:offset);
 
-  String period='MONTH',dimension='TIME';
+  String period='MONTH',dimension='TIME',staffFilter=allStaff;
   DateTime date=vietnamToday(),toDate=vietnamToday();
   SalesFilters filters=const SalesFilters();
   int offset=0;
@@ -467,7 +483,7 @@ class _AdminSalesPageState extends State<AdminSalesPage> with RetainedReads<Admi
     try{
       final result=await widget.client.call('reports/sales',method:'POST',body:{
         'period':period,'date':crmDate(date),'dimension':dimension,'offset':pageOffset,
-        if(period=='RANGE')'toDate':crmDate(toDate),...filters.data});
+        if(period=='RANGE')'toDate':crmDate(toDate),...filters.data,...staffFilterBody(staffFilter)});
       final list=rows(result.data['rows']);
       if(result.data['totalVnd'] is! String||result.data['reconciled'] is! bool)throw const AuthFailure('invalid_response');
       retainedReadCheck();
@@ -487,6 +503,13 @@ class _AdminSalesPageState extends State<AdminSalesPage> with RetainedReads<Admi
     if(days>366){setState(()=>error='Chọn khoảng ngày tối đa 366 ngày.');return;}
     setState((){date=chosen.start;toDate=chosen.end;period='RANGE';});
     await load();
+  }
+  Future<void> selectStaff()async{
+    final picked=await pickStaffFilter(context,widget.client,widget.sessionError,staffFilter,historicalSales:true);
+    if(!mounted||picked==null)return;
+    while(mounted&&_activeLoad!=null){await _activeLoad;}
+    if(!mounted)return;
+    setState((){staffFilter=picked;report=null;entries=[];});await load();
   }
   Future<void> pickFilters()async{
     final selected=await showSalesFilters(context,widget.client,widget.sessionError,filters);
@@ -519,11 +542,13 @@ class _AdminSalesPageState extends State<AdminSalesPage> with RetainedReads<Admi
         CompactPair(
           first:DropdownButtonFormField<String>(key:ValueKey(dimension),initialValue:dimension,isExpanded:true,
             decoration:const InputDecoration(labelText:'Phân tích theo'),
-            items:[for(final e in _dimensions.entries)DropdownMenuItem(value:e.key,child:Text(e.value,maxLines:1,overflow:TextOverflow.ellipsis))],
+            items:[for(final e in _dimensions.entries)if(!widget.client.staff||e.key!='CUSTOMER')DropdownMenuItem(value:e.key,child:Text(e.value,maxLines:1,overflow:TextOverflow.ellipsis))],
             onChanged:busy?null:(v){if(v!=null){setState(()=>dimension=v);load();}}),
           second:OutlinedButton(onPressed:busy?null:pickFilters,
             child:Text(filters.label,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis))),
         const SizedBox(height:12),
+        if(!widget.client.staff) OutlinedButton.icon(onPressed:busy?null:selectStaff,icon:const Icon(Icons.groups_outlined),
+          label:Text(staffFilter==allStaff?'Nhân viên: Tất cả':staffFilter==unassignedStaff?'Chưa phân công':'Đã lọc theo nhân viên')),
         if(busy)const LinearProgressIndicator(),
         _error(error),
         if(r!=null)...[

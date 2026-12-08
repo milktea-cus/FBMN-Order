@@ -35,7 +35,8 @@ class _Api implements AuthApi {
   @override
   Future<AuthReply> call(String path, {String method = 'GET',
       Map<String,Object?>? body, String? token}) async {
-    if (path == '/api/v1/auth/login') {
+    if (path == '/api/v1/auth/login' || path == '/api/v1/auth/admin-login') {
+      expect(path,role=='ADMIN'?'/api/v1/auth/admin-login':'/api/v1/auth/login');
       logins++;
       expect(method, 'POST');
       return AuthReply(user(), token: initial);

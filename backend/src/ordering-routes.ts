@@ -169,10 +169,10 @@ async function checkout(db:PrismaClient,customerId:string,userId:string,b:Record
       const bill=wantsInvoice?await tx.customerInvoice.findUnique({where:{customerId}}):null;
       if(wantsInvoice&&(!bill?.legalName||!bill.billingAddress)) return bad("invoice_required");
       const invoice=bill?{legalName:bill.legalName,taxCode:bill.taxCode,billingAddress:bill.billingAddress,invoiceEmail:bill.invoiceEmail}:null;
-      const customerIdentity=await tx.customer.findUniqueOrThrow({where:{id:customerId},select:{name:true,storeName:true}});
-      const details:Snapshot={customerIdentity,addressLabel:address.label,latitude:address.location?.latitude??null,
+      const customerIdentity=await tx.customer.findUniqueOrThrow({where:{id:customerId},select:{name:true,storeName:true,assignedStaffId:true}});
+      const details:Snapshot={customerIdentity:{name:customerIdentity.name,storeName:customerIdentity.storeName},addressLabel:address.label,latitude:address.location?.latitude??null,
         longitude:address.location?.longitude??null,invoice,lines};
-      const o=await tx.order.create({data:{customerId,code,idempotencyKey:revision,
+      const o=await tx.order.create({data:{customerId,code,idempotencyKey:revision,salesStaffId:customerIdentity.assignedStaffId,
         totalVnd:BigInt(total(lines)),recipient:address.recipient,phone:address.phone,addressSnapshot:address.address,notes,
         items:{create:lines.map(l=>({productId:l.productId,skuSnapshot:l.sku,
           nameSnapshot:l.variantName?l.name+" · "+l.variantName:l.name,unitSnapshot:l.unit,quantity:l.quantity,

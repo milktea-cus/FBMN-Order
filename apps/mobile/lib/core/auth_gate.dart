@@ -294,7 +294,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
           current = value;
           observe(value);
         });
-        if (result.$1.id != expected.id) throw const AuthFailure('invalid_response');
+        if (result.$1.id != expected.id || result.$1.adminRole != expected.adminRole) throw const AuthFailure('invalid_response');
         return result;
       } on AuthFailure catch (error) {
         if (attempt != 0 || !_retryableConfirmation(error) || !mounted) rethrow;
@@ -308,6 +308,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     late final SessionManager scope;
     scope = SessionManager(widget.api, widget.store, token,
       priceAccess: account.priceAccess,
+      staffScoped: account.isStaff,
       onPriceAccessChanged: () {
         if (!mounted || !identical(scope, _scope)) return;
         // Drop price-bearing screens and open dialogs on permission changes.
@@ -537,7 +538,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     try {
       switch (mode) {
         case _Mode.login:
-          final reply = await widget.api.call('/api/v1/auth/login', method: 'POST',
+          final reply = await widget.api.call(widget.admin?'/api/v1/auth/admin-login':'/api/v1/auth/login', method: 'POST',
               body: {'email': email, 'password': password});
           final initial = reply.token;
           candidate = initial;
@@ -564,8 +565,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
           }
           candidate = null;
         case _Mode.signup:
-          if (widget.admin) throw const AuthFailure('wrong_role', 403);
-          await widget.api.call('/api/v1/auth/signup', method: 'POST',
+          await widget.api.call(widget.admin?'/api/v1/auth/staff-signup':'/api/v1/auth/signup', method: 'POST',
               body: {'email': email, 'password': password, 'name': name});
           _switch(_Mode.verify, message: 'Kiểm tra email để nhận mã OTP.');
         case _Mode.verify:
@@ -644,7 +644,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     final mode = _mode;
     final title = switch (mode) {
       _Mode.login => 'Đăng nhập',
-      _Mode.signup => 'Đăng ký',
+      _Mode.signup => widget.admin?'Đăng ký theo lời mời':'Đăng ký',
       _Mode.verify => 'Xác thực email',
       _Mode.forgot => 'Quên mật khẩu',
       _Mode.reset => 'Đặt lại mật khẩu',
@@ -722,7 +722,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                 }, child: const Text('Gửi lại mã OTP')),
               if (mode == _Mode.login) ...[
                 if (!widget.admin)
-                  TextButton(onPressed: _busy ? null : () => _switch(_Mode.signup), child: const Text('Tạo tài khoản')),
+                  TextButton(onPressed: _busy ? null : () => _switch(_Mode.signup), child: const Text('Tạo tài khoản'))
+                else TextButton(onPressed: _busy ? null : () => _switch(_Mode.signup), child: const Text('Đăng ký theo lời mời')),
                 TextButton(onPressed: _busy ? null : () => _switch(_Mode.verify), child: const Text('Xác thực email bằng OTP')),
                 TextButton(onPressed: _busy ? null : () => _switch(_Mode.forgot), child: const Text('Quên mật khẩu?')),
               ] else TextButton(onPressed: _busy ? null : () => _switch(_Mode.login), child: const Text('Về đăng nhập')),

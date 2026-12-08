@@ -1,3 +1,4 @@
+import {createFixtureOwner} from "./support/access-fixtures";
 import assert from "node:assert/strict";
 import {once} from "node:events";
 import {test} from "node:test";
@@ -47,7 +48,7 @@ test("LOT 07 CRM and five report dimensions reconcile snapshots, authorization a
     return {status:response.status,data:await response.json()};
   }
   try{
-    await db.user.create({data:{authSubject:prefix+"admin",email:"admin@lot07.example.invalid",role:"ADMIN"}});
+    await createFixtureOwner(db,{data:{authSubject:prefix+"admin",email:"admin@lot07.example.invalid",role:"ADMIN"}});
     async function customer(who:string){
       const user=await db.user.create({data:{authSubject:prefix+who,email:who+"@lot07.example.invalid",
         customer:{create:{code:prefix+who,name:prefix+" "+who,storeName:"Synthetic "+who,phone:"000"+who,

@@ -2,6 +2,7 @@ import {createHash} from "node:crypto";
 import type {IncomingMessage,ServerResponse} from "node:http";
 import type {Prisma,PrismaClient} from "@prisma/client";
 import { authenticatedAccount, directSalesReady } from "./accounts";
+import {assertCurrentAdmin,assertNppRunning} from "./admin-access";
 import {ApiError,NeonAuth,checkOrigin,sessionToken} from "./neon-auth";
 import {field,json,keys,optionalField} from "./request-fields";
 import {zaloField,zaloNumbers,saveZalo} from "./customer-contacts";
@@ -42,6 +43,8 @@ export function manualCustomerRoutes(db:PrismaClient,neon:NeonAuth){
     const revision=action==="EDIT"?field(b,"revision",30):null;
     const hash=createHash("sha256").update(JSON.stringify([actor.id,action,customerId,email,data,address,revision,zalo])).digest("hex");
     async function replay(tx:Tx){
+      await assertNppRunning(tx);
+      await assertCurrentAdmin(tx,actor);
       const old=await tx.customerChange.findUnique({where:{id:operationId}});
       if(!old)return null;
       if(old.customerId!==customerId||old.actorId!==actor.id||old.requestHash!==hash)return conflict();
@@ -67,7 +70,7 @@ export function manualCustomerRoutes(db:PrismaClient,neon:NeonAuth){
             before={email:pending?.email??null};
             if(email===null)await tx.customerActivation.deleteMany({where:{customerId}});
             else{
-              if(await tx.user.findUnique({where:{email}}))return conflict("email_in_use");
+              if(await tx.user.findUnique({where:{email}})||await tx.staffInvitation.findFirst({where:{email,expiresAt:{gt:new Date()}}}))return conflict("email_in_use");
               const reserved=await tx.customerActivation.findUnique({where:{email}});
               if(reserved&&reserved.customerId!==customerId)return conflict("email_in_use");
               const entry={email,actorId:actor.id,expiresAt:new Date(Date.now()+7*86400000)};
@@ -94,7 +97,7 @@ export function manualCustomerRoutes(db:PrismaClient,neon:NeonAuth){
       },{timeout:15000});
       send(res,200,{customer});
     }catch(e){
-      const committed=await replay(db);if(committed){send(res,200,{customer:committed});return true;}
+      const committed=await db.$transaction(tx=>replay(tx));if(committed){send(res,200,{customer:committed});return true;}
       if(typeof e==="object"&&e!==null&&"code" in e&&e.code==="P2002")return conflict("customer_conflict");
       throw e;
     }

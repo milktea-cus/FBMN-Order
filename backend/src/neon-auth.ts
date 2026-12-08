@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
 }
-export type Identity = { subject: string; email: string; name: string; renewedToken?: string };
+export type Identity = { subject: string; email: string; name: string; sessionCreatedAt?: Date; renewedToken?: string };
 export type NeonConfig = { baseUrl: string; origin: string };
 export function readNeonConfig(env: NodeJS.ProcessEnv): NeonConfig | undefined {
   const base = env.NEON_AUTH_BASE_URL?.trim();
@@ -145,7 +145,9 @@ export class NeonAuth {
     const email = user.email.trim().toLowerCase();
     const name = typeof user.name === "string" && user.name.trim() ? user.name.trim().slice(0, 120) : email;
     const refreshed = renewedCookie(response);
-    return {subject: user.id, email, name, ...(refreshed && refreshed !== token ? {renewedToken: refreshed} : {})};
+    const created=typeof session.createdAt==="string"?Date.parse(session.createdAt):NaN;
+    const sessionCreatedAt=Number.isFinite(created)&&created<=Date.now()?new Date(created):undefined;
+    return {subject: user.id, email, name, ...(sessionCreatedAt?{sessionCreatedAt}:{}), ...(refreshed && refreshed !== token ? {renewedToken: refreshed} : {})};
   }
   async action(path: NeonAction, body: Record<string, unknown>, token?: string): Promise<string | undefined> {
     const {response, data} = await this.call(path, body, token);
