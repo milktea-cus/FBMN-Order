@@ -71,7 +71,7 @@ class _StaffManagementPanelState extends State<StaffManagementPanel> {
   String? target,error;
   String appliedQuery='';
   int? next;
-  bool busy=false;
+  bool busy=false,paused=false;
   @override
   void initState(){super.initState();load();}
   @override
@@ -91,7 +91,9 @@ class _StaffManagementPanelState extends State<StaffManagementPanel> {
     final reply=await widget.client.call('staff');
     if(!mounted)return;
     setState((){
+      paused=reply.data['paused']==true;
       staff=rows(reply.data['staff']);invitations=rows(reply.data['invitations']);
+      if(paused){customers=[];selected.clear();next=null;target=null;}
       if(target!=unassignedStaff && !staff.any((s)=>itemId(s)==target && s['active']==true))target=null;
     });
   }
@@ -108,7 +110,7 @@ class _StaffManagementPanelState extends State<StaffManagementPanel> {
   }
   Future<void> load()=>run(()async{
     refreshReads(widget.client.api,{ReadDomain.crm});
-    await refreshStaff();if(mounted)await fetchCustomers();
+    await refreshStaff();if(mounted&&!paused)await fetchCustomers();
   });
   Future<void> invite()=>run(()async{
     await widget.client.call('staff/invite',method:'POST',body:{'email':email.text.trim()});
@@ -116,11 +118,16 @@ class _StaffManagementPanelState extends State<StaffManagementPanel> {
     email.clear();await refreshStaff();
   });
   Future<void> release(Map<String,dynamic> invitation)=>run(()async{
-    await widget.client.call('staff/invite/release',method:'POST',body:{'email':asText(invitation['email']),'revision':asText(invitation['revision'])});
+    try{
+      await widget.client.call('staff/invite/release',method:'POST',body:{'email':asText(invitation['email']),'revision':asText(invitation['revision'])});
+    }on AuthFailure catch(e){
+      if(e.code=='staff_already_enrolled'||e.code=='access_conflict')await refreshStaff();
+      rethrow;
+    }
     if(mounted)await refreshStaff();
   });
   Future<void> lock(Map<String,dynamic> s)=>run(()async{
-    await widget.client.call('staff/${itemId(s)}/lock',method:'POST',body:{'locked':s['active']==true});
+    await widget.client.call('staff/${itemId(s)}/lock',method:'POST',body:{'locked':s['active']==true,'revision':asText(s['lockRevision'])});
     if(!mounted)return;
     await refreshStaff();
   });
@@ -139,7 +146,7 @@ class _StaffManagementPanelState extends State<StaffManagementPanel> {
       if(!mounted)return;
       setState(()=>selected.clear());
       refreshReads(widget.client.api,{ReadDomain.crm,ReadDomain.orders,ReadDomain.reports});
-      await refreshStaff();if(mounted)await fetchCustomers();
+      await refreshStaff();if(mounted&&!paused)await fetchCustomers();
     });
   }
   String assignedLabel(Object? id){
@@ -153,6 +160,8 @@ class _StaffManagementPanelState extends State<StaffManagementPanel> {
     body:ListView(padding:const EdgeInsets.all(12),children:[
       if(busy)const LinearProgressIndicator(),
       if(error!=null)Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(error!)),
+      if(paused)const Text('NPP đang tạm ngừng. Chỉ có thể khóa nhân viên để bảo vệ tài khoản.'),
+      if(!paused)...[
       Text('Mời nhân viên',style:Theme.of(context).textTheme.titleMedium),
       const Text('Cấp lời mời cho email; thông báo cho nhân viên đăng ký bằng email này trong FBMN Sales. Hệ thống sẽ xác minh bằng OTP.'),
       const SizedBox(height:8),
@@ -162,10 +171,12 @@ class _StaffManagementPanelState extends State<StaffManagementPanel> {
         subtitle:Text(i['renewalRequired']==true?'Cần cấp lại lời mời':'Chờ xác minh email'),
         trailing:TextButton(onPressed:busy?null:()=>release(i),child:const Text('Hủy lời mời'))),
       const Divider(),
+      ],
       Text('Nhân viên',style:Theme.of(context).textTheme.titleMedium),
       for(final s in staff)Card(child:ListTile(title:Text(asText(s['email'])),
-        subtitle:Text('${s['active']==true?'Đang hoạt động':'Đã khóa'} · ${asText(s['customerCount'])} khách'),
-        trailing:TextButton(onPressed:busy?null:()=>lock(s),child:Text(s['active']==true?'Khóa':'Mở khóa')))),
+        subtitle:Text(paused?(s['active']==true?'Đang hoạt động':'Đã khóa'):'${s['active']==true?'Đang hoạt động':'Đã khóa'} · ${asText(s['customerCount'])} khách'),
+        trailing:TextButton(onPressed:busy||(paused&&s['active']!=true)?null:()=>lock(s),child:Text(s['active']==true?'Khóa':'Mở khóa')))),
+      if(!paused)...[
       const Divider(),
       Text('Phân công khách hàng',style:Theme.of(context).textTheme.titleMedium),
       const SizedBox(height:8),
@@ -185,5 +196,6 @@ class _StaffManagementPanelState extends State<StaffManagementPanel> {
         title:Text(asText(c['name'])),subtitle:Text(assignedLabel(c['assignedStaffId'])),
         onChanged:busy?null:(v)=>setState((){if(v==true){if(selected.length<100)selected.add(itemId(c));}else{selected.remove(itemId(c));}})),
       if(next!=null)TextButton(onPressed:busy?null:()=>run(()=>fetchCustomers(more:true)),child:const Text('Xem thêm')),
+      ],
     ]));
 }

@@ -34,6 +34,8 @@ test("LOT 07A manual customers, admin orders and verified enrollment keep one hi
       variants:{create:{sku:prefix+"-V",value1:"A",priceVnd:6000n}}},include:{variants:true}});
     const create={operationId:randomUUID(),name:"LOT07A Fixture",storeName:"",phone:"",notes:"",address:"",zalo:"0900000001"};
     assert.equal((await call("admin/customers/create","other",create)).status,403);
+    assert.equal(await db.user.findUnique({where:{authSubject:prefix+"other"}}),null);
+    assert.equal((await call("me","other")).status,200);
     const other=await db.user.findUniqueOrThrow({where:{authSubject:prefix+"other"},include:{customer:true}});
     const result=await call("admin/customers/create","admin",create);assert.equal(result.status,200);
     const customer=result.data.customer,id=customer.id;

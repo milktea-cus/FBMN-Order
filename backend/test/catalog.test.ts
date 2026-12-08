@@ -30,6 +30,8 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     await createFixtureOwner(db,{data:{authSubject:prefix+"admin",email:"admin@lot04.example.invalid",role:"ADMIN"}});
     assert.equal((await call("/catalog/groups",undefined)).status,401);
     assert.equal((await call("/admin/catalog/groups","customer")).status,403);
+    assert.equal(await db.user.findUnique({where:{authSubject:prefix+"customer"}}),null);
+    assert.equal((await call("/me","customer")).status,200);
     const buyer=await db.customer.findFirstOrThrow({where:{user:{authSubject:prefix+"customer"}}});
     const pending=await (await call("/me","customer")).json();
     assert.equal(pending.user.canViewPrice,false);

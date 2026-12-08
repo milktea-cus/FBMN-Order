@@ -30,6 +30,7 @@ class AuthFailure implements Exception {
     'direct_sales_not_ready' => 'Chưa sẵn sàng bán hàng trực tiếp. Vui lòng thử lại.',
     'npp_paused' => 'Nhà phân phối đang tạm ngừng hoạt động. Vui lòng thử lại sau.',
     'staff_price_override' => 'Nhân viên chỉ được dùng giá bán do hệ thống xác định.',
+    'staff_already_enrolled' => 'Nhân viên đã đăng ký thành công. Hãy khóa tài khoản trong danh sách nhân viên nếu cần.',
     'access_conflict' => 'Quyền hoặc phân công đã thay đổi. Vui lòng tải lại.',
     'try_later' => 'Thao tác quá nhiều. Hãy thử lại sau.',
     'invalid_field' || 'invalid_email' || 'invalid_otp' || 'invalid_coordinates' ||
