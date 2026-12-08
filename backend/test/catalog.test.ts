@@ -8,6 +8,7 @@ import {createApi} from "../src/server";
 import {createAuthRoutes} from "../src/auth-routes";
 import {NeonAuth} from "../src/neon-auth";
 import {stagePack} from "../src/product-packs";
+import {catalogImportColumns} from "../src/catalog-routes";
 
 test("catalog enforces roles, independent variant pricing, stable SKUs and customer visibility",async()=>{
   const runtime=readConfig(process.env); assert.ok(runtime.url.startsWith("file:"));
@@ -313,6 +314,49 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     assert.equal((await call(packPath,"customer","DELETE",{expectedPriceVnd:570000})).status,403);
     assert.equal((await call(packPath,"admin","DELETE",{expectedPriceVnd:570000})).status,200);
     assert.equal(await db.product.findUnique({where:{id:cartonId}}),null);
+
+    // LOT 03: create-only catalog import, preview fingerprint, actual theme SKU,
+    // explicit carton prices, no writes on bad rows, and notebook retail denial.
+    const importPath="/admin/catalog/catalog/import";
+    const baseImport={...Object.fromEntries(catalogImportColumns.map(k=>[k,""])),
+      line:"NOTEBOOK",groupCode:prefix+"-BOOK",groupName:prefix+" notebooks",sku:prefix+"-NB",
+      name:"Synthetic notebook",unit:"Quyển",priceVnd:"1000",retailEnabled:"0",active:"1",
+      theme:"Ocean",themeSku:prefix+"-OCEAN",themeActive:"1",packSku:prefix+"-BOX",
+      packUnit:"Thùng",unitsPerCarton:"60",packPriceVnd:"50000",packActive:"1"};
+    const imp=async(mode:string,rows:object[],preview?:string,role="admin")=>
+      call(importPath,role,"POST",{mode,rows,...(preview?{preview}:{})});
+    const importedRows=[baseImport,{...baseImport,theme:"Forest",themeSku:prefix+"-FOREST",
+      packSku:prefix+"-BOX2",packPriceVnd:"60000"}];
+    assert.equal((await imp("preview",importedRows,undefined,"customer")).status,403);
+    for(const invalid of [{...baseImport,retailEnabled:"1"},{...baseImport,packUnit:"Bao"},
+      {...baseImport,unitsPerCarton:"0"},{...baseImport,packPriceVnd:"1.5"},{...baseImport,galleryKeys:"https://example.invalid/a.jpg"}]){
+      assert.equal((await imp("preview",[invalid])).status,400);
+    }
+    assert.equal((await imp("preview",[baseImport,baseImport])).status,400);
+    const importPreview=await (await imp("preview",importedRows)).json();
+    assert.equal(importPreview.valid,true);assert.equal(importPreview.updated,0);
+    assert.equal(await db.product.findUnique({where:{sku:baseImport.sku}}),null);
+    assert.equal((await imp("apply",[{...baseImport,packPriceVnd:"99999"}],importPreview.preview)).status,409);
+    assert.equal(await db.productGroup.findUnique({where:{code:baseImport.groupCode}}),null);
+    assert.equal((await imp("apply",importedRows,importPreview.preview)).status,200);
+    const imported=await db.product.findUniqueOrThrow({where:{sku:baseImport.sku},include:{variants:true,group:true,basePacks:true}});
+    assert.equal(imported.group.line,"NOTEBOOK");assert.equal(imported.variants.length,2);assert.equal(imported.basePacks.length,2);
+    assert.equal((await imp("apply",importedRows,importPreview.preview)).status,409);
+    const dupPreview=await (await imp("preview",importedRows)).json();
+    assert.equal(dupPreview.valid,false);assert.equal(dupPreview.rows[0].status,"DUPLICATE_SKU");
+    const groupConflict=await (await imp("preview",[{...baseImport,sku:prefix+"-OTHER-NB",themeSku:prefix+"-OTHER-THEME",
+      packSku:prefix+"-OTHER-PACK",groupName:prefix+" conflicting group"}])).json();
+    assert.equal(groupConflict.valid,false);assert.equal(groupConflict.rows[0].status,"GROUP_CONFLICT");
+    const bookDetail=(await (await call("/catalog/products/"+imported.id,"customer")).json()).product;
+    assert.equal(bookDetail.retailOrderable,false);assert.equal(bookDetail.priceVnd,null);
+    assert.equal(bookDetail.minPriceVnd,50000);assert.equal(bookDetail.maxPriceVnd,60000);
+    assert.ok(bookDetail.variants.every((v:{priceVnd:number|null;retailOrderable:boolean})=>v.priceVnd===null&&!v.retailOrderable));
+    const bookSearch=await (await call("/catalog/products/search","customer","POST",{query:baseImport.groupCode,groupId:null,offset:0,productLine:"NOTEBOOK"})).json();
+    assert.deepEqual(bookSearch.products.map((v:{id:string})=>v.id),[imported.id]);
+    const bookIndex=await (await call("/catalog/search-index","customer","POST",{cursor:null})).json();
+    const bookEntry=bookIndex.products.find((v:{id:string})=>v.id===imported.id);
+    assert.ok(bookEntry);assert.equal(bookEntry.sellableAvailable,true);
+    assert.ok(bookEntry.searchVariants.every((v:{retailOrderable:boolean})=>v.retailOrderable===false));
     assert.equal((await call("/me/contact",undefined)).status,401);
     assert.equal((await call("/admin/settings/contact","customer","PUT",{phone:"0900000000"})).status,403);
     assert.equal((await call("/admin/settings/contact","admin","PUT",{phone:"https://example.invalid"})).status,400);

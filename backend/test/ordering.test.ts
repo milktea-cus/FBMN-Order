@@ -184,6 +184,38 @@ test("customer cart, server pricing, checkout snapshots, retry and reorder are i
     assert.equal(retry.data.cart.lines.length,1);
     const oldPack=(await call("orders/"+mixedOrder.data.order.id,"b")).data.order.items.find((i:{sku:string})=>i.sku===pack.sku);
     assert.equal(oldPack.unitPriceVnd,950);
+
+    // LOT 03: direct retail references and stale offline refs cannot sell a notebook.
+    const notebookGroup=await db.productGroup.create({data:{name:prefix+" notebook",code:prefix+"-NB",line:"NOTEBOOK"}});
+    const notebook=await db.product.create({data:{groupId:notebookGroup.id,sku:prefix+"-NBBASE",name:"Notebook",unit:"Quyển",priceVnd:1000n}});
+    const bookRef={productId:notebook.id,variantId:null,quantity:1};
+    const bcart=(await call("cart","b")).data.cart;
+    assert.equal((await call("cart","b","PUT",{version:bcart.version,items:[bookRef]})).data.error,"product_unavailable");
+    await assert.rejects(db.$transaction(tx=>stagePack(tx,notebook.id,{sku:prefix+"-BADBOX",baseVariantId:null,unitsPerCarton:50,priceVnd:40000,unit:"Bao"})));
+    const box=await db.$transaction(tx=>stagePack(tx,notebook.id,{sku:prefix+"-BOOKBOX",baseVariantId:null,unitsPerCarton:50,priceVnd:40000,unit:"Thùng"}));
+    await db.$transaction(tx=>activateStagedPack(tx,{baseProductId:notebook.id,cartonProductId:box.productId,baseVariantId:null,
+      sku:box.sku,unit:"Thùng",unitsPerCarton:50,priceVnd:40000}));
+    const boxRefs=[{productId:box.productId,variantId:null,quantity:2}];
+    const bookCart=await call("cart","b","PUT",{version:bcart.version,items:boxRefs});
+    assert.equal(bookCart.status,200);
+    assert.equal(bookCart.data.cart.lines[0].unitsPerCarton,50);
+    await db.productPack.update({where:{cartonProductId:box.productId},data:{unitsPerCarton:60}});
+    const bookCheckout={version:bookCart.data.cart.version,addressId:addressB.data.address.id,invoice:false};
+    assert.equal((await call("cart/checkout","b","POST",bookCheckout)).data.error,"order_price_changed");
+    const refreshedBook=await call("cart","b","PUT",{version:bookCart.data.cart.version,items:boxRefs});
+    const bookOrder=await call("cart/checkout","b","POST",{...bookCheckout,version:refreshedBook.data.cart.version});
+    assert.equal(bookOrder.status,200);
+    const bookItem=bookOrder.data.order.items[0];
+    assert.deepEqual([bookItem.productLine,bookItem.unitsPerCarton,bookItem.unitPriceVnd,bookItem.quantity],["NOTEBOOK",60,40000,2]);
+    await db.productGroup.update({where:{id:notebookGroup.id},data:{line:"STATIONERY"}});
+    await db.productPack.update({where:{cartonProductId:box.productId},data:{unitsPerCarton:70}});
+    const historic=(await call("orders/"+bookOrder.data.order.id,"b")).data.order.items[0];
+    assert.deepEqual([historic.productLine,historic.unitsPerCarton],["NOTEBOOK",60]);
+    const emptyBookCart=(await call("cart","b")).data.cart;
+    const unsafeReorder=await call("orders/"+bookOrder.data.order.id+"/reorder","b","POST",{version:emptyBookCart.version});
+    assert.equal(unsafeReorder.status,200);assert.equal(unsafeReorder.data.skipped.length,1);
+    assert.equal(unsafeReorder.data.cart.lines.length,0);
+
   } finally {
     await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));
     await db.$disconnect();

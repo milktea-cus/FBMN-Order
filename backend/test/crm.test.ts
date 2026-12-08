@@ -61,20 +61,20 @@ test("LOT 07 CRM and five report dimensions reconcile snapshots, authorization a
     const p=await db.product.create({data:{groupId:group.id,sku:prefix+"P",name:"Current plain",unit:"Chai",priceVnd:9999n}});
     const vp=await db.product.create({data:{groupId:group.id,sku:prefix+"V",name:"Current variant",unit:"Tui",priceVnd:9999n,
       variants:{create:{sku:prefix+"V1",value1:"A",priceVnd:9999n}}}});
-    async function order(customerId:string,status:OrderStatus,at:string|null,items:{productId:string|null;sku:string;name:string;unit:string;quantity:number;price:bigint}[],override?:bigint){
+    async function order(customerId:string,status:OrderStatus,at:string|null,items:{productId:string|null;sku:string;name:string;unit:string;quantity:number;price:bigint;line?:"NOTEBOOK"|"STATIONERY"}[],override?:bigint){
       const id=randomUUID();
       return db.order.create({data:{customerId,status,code:id,idempotencyKey:id,
         createdAt:new Date("2020-01-01T00:00:00Z"),completedAt:at?new Date(at):null,
         recipient:"Synthetic",phone:"000",addressSnapshot:"Synthetic",totalVnd:override??items.reduce((sum,i)=>sum+i.price*BigInt(i.quantity),0n),
         items:{create:items.map(i=>({productId:i.productId,skuSnapshot:i.sku,nameSnapshot:i.name,unitSnapshot:i.unit,
-          quantity:i.quantity,unitPriceVnd:i.price,lineTotalVnd:i.price*BigInt(i.quantity)}))}}});
+          quantity:i.quantity,unitPriceVnd:i.price,lineTotalVnd:i.price*BigInt(i.quantity),productLineSnapshot:i.line??null}))}}});
     }
     const plain={productId:p.id,sku:p.sku,name:"Old plain",unit:"Chai",quantity:2,price:100n};
     const variant={productId:vp.id,sku:prefix+"V1",name:"Old variant A",unit:"Tui",quantity:3,price:100n};
     const missing={productId:null,sku:prefix+"LEGACY",name:"Legacy",unit:"Cai",quantity:1,price:500n};
     const w=salesWindow("DAY","2037-05-10");
     const start=w.from.toISOString(),end=w.to.toISOString(),last=new Date(w.to.getTime()-1).toISOString();
-    const first=await order(buyer.id,"COMPLETED",start,[plain,variant]);
+    const first=await order(buyer.id,"COMPLETED",start,[{...plain,line:"NOTEBOOK"},{...variant,line:"STATIONERY"}]);
     await order(other.id,"COMPLETED",last,[missing]);
     await order(buyer.id,"CANCELLED",start,[{...plain,price:999n}]);
     await order(buyer.id,"NEW",start,[plain]);
@@ -92,13 +92,14 @@ test("LOT 07 CRM and five report dimensions reconcile snapshots, authorization a
     assert.equal((await call("reports/sales","admin",{...body,date:"2037-02-30"})).status,400);
     assert.equal((await call("reports/sales","admin",{...body,dimension:"bad"})).status,400);
     assert.equal((await call("reports/sales","admin",{...body,offset:-1})).status,400);
-    for(const dimension of ["TIME","CUSTOMER","PRODUCT","SKU","GROUP"]){
+    for(const dimension of ["TIME","CUSTOMER","PRODUCT","SKU","GROUP","LINE"]){
       const r=await call("reports/sales","admin",{...body,dimension});
       assert.equal(r.status,200,JSON.stringify(r.data));assert.equal(r.data.timezone,"Asia/Ho_Chi_Minh");
       assert.equal(r.data.totalVnd,"1000");assert.equal(r.data.completedOrders,2);
       assert.equal(r.data.lineTotalVnd,"1000");assert.equal(r.data.groupedTotalVnd,"1000");
       assert.equal(r.data.reconciled,true);assert.equal(r.data.from,start);assert.equal(r.data.to,end);
       assert.equal(r.data.rows.reduce((sum:bigint,x:{totalVnd:string})=>sum+BigInt(x.totalVnd),0n),1000n);
+      if(dimension==="LINE")assert.deepEqual(Object.fromEntries(r.data.rows.map((x:{id:string;totalVnd:string})=>[x.id,x.totalVnd])),{NOTEBOOK:"200",STATIONERY:"300",UNKNOWN:"500"});
       if(dimension==="GROUP")assert.ok(r.data.rows.some((x:{id:string;totalVnd:string})=>x.id==="unknown"&&x.totalVnd==="500"));
       if(dimension==="SKU")assert.ok(r.data.rows.some((x:{id:string;totalVnd:string})=>x.id===prefix+"V1"&&x.totalVnd==="300"));
     }
