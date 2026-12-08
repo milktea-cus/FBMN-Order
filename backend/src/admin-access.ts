@@ -79,13 +79,15 @@ async function changeLock(tx: Tx, userId: string, locked: boolean, actorId: stri
   await audit(tx,role+(locked?"_LOCK":"_UNLOCK"),actorId,userId);
 }
 
-export async function inviteStaff(db: PrismaClient, ownerId: string, email: string, expiresAt: Date) {
+export async function inviteStaff(db: PrismaClient, ownerId: string, email: string, expiresAt: Date, actor?:AdminActor) {
   const normalized = email.trim().toLowerCase();
   if (normalized.length>254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) ||
       !Number.isFinite(expiresAt.getTime()) || expiresAt.getTime()<=Date.now() ||
       expiresAt.getTime()>Date.now()+7*86400000) throw new ApiError(400,"invalid_field");
   return db.$transaction(async tx => {
+    await assertNppRunning(tx);
     await requireOwner(tx,ownerId);
+    if(actor){if(actor.id!==ownerId)throw unavailable();await assertCurrentAdmin(tx,actor);}
     if (await tx.user.findUnique({where:{email:normalized}}) ||
         await tx.customerActivation.findUnique({where:{email:normalized}})) throw conflict();
     await tx.staffInvitation.upsert({where:{email:normalized},create:{email:normalized,expiresAt,invitedBy:ownerId},
@@ -116,9 +118,11 @@ export async function enrollStaffIdentity(tx: Tx, identity: Identity) {
   return user;
 }
 
-export async function setStaffLocked(db: PrismaClient, ownerId: string, staffId: string, locked: boolean) {
+export async function setStaffLocked(db: PrismaClient, ownerId: string, staffId: string, locked: boolean, actor?:AdminActor) {
   return db.$transaction(async tx => {
+    await assertNppRunning(tx);
     await requireOwner(tx,ownerId);
+    if(actor){if(actor.id!==ownerId)throw unavailable();await assertCurrentAdmin(tx,actor);}
     const grant = await tx.adminGrant.findUnique({where:{userId:staffId},include:{user:true}});
     if (grant?.role!=="STAFF") throw missing();
     if (grant.user.active===!locked) return;
@@ -128,11 +132,13 @@ export async function setStaffLocked(db: PrismaClient, ownerId: string, staffId:
 
 // Assignment is one nullable FK. A transaction keeps a batch and its audit atomic.
 // Locked staff retain history/current assignments but cannot receive new assignments.
-export async function assignCustomers(db: PrismaClient, ownerId: string, customerIds: string[], staffId: string | null) {
+export async function assignCustomers(db: PrismaClient, ownerId: string, customerIds: string[], staffId: string | null, actor?:AdminActor) {
   if (customerIds.length<1 || customerIds.length>100 || new Set(customerIds).size!==customerIds.length ||
       customerIds.some(id=>!/^[A-Za-z0-9_-]{1,100}$/.test(id))) throw new ApiError(400,"invalid_field");
   return db.$transaction(async tx => {
+    await assertNppRunning(tx);
     await requireOwner(tx,ownerId);
+    if(actor){if(actor.id!==ownerId)throw unavailable();await assertCurrentAdmin(tx,actor);}
     if (staffId !== null) {
       const grant=await tx.adminGrant.findUnique({where:{userId:staffId},include:{user:true}});
       if (grant?.role!=="STAFF" || !grant.user.active || grant.user.role!=="ADMIN") throw missing();
@@ -182,9 +188,11 @@ export async function assertCurrentAdmin(tx:Tx,actor:AdminActor) {
       (grant.sessionValidAfter.getTime()>0&&(!actor.adminSessionCreatedAt||actor.adminSessionCreatedAt<=grant.sessionValidAfter)))
     throw unavailable();
 }
-export async function listStaff(db:PrismaClient,ownerId:string) {
+export async function listStaff(db:PrismaClient,ownerId:string,actor?:AdminActor) {
   return db.$transaction(async tx=>{
+    await assertNppRunning(tx);
     await requireOwner(tx,ownerId);
+    if(actor){if(actor.id!==ownerId)throw unavailable();await assertCurrentAdmin(tx,actor);}
     const grants=await tx.adminGrant.findMany({where:{role:"STAFF"},orderBy:{userId:"asc"},
       select:{user:{select:{id:true,email:true,active:true,_count:{select:{assignedCustomers:true}}}}}});
     const invitations=await tx.staffInvitation.findMany({where:{invitedBy:ownerId},orderBy:{email:"asc"},

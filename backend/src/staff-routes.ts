@@ -15,17 +15,17 @@ export function staffRoutes(db:PrismaClient,neon:NeonAuth){
     const token=sessionToken(req);if(!token)throw new ApiError(401,"unauthorized");
     const owner=await authenticatedAccount(db,neon,token,req,res,"ADMIN");
     if(req.method!==(list?"GET":"POST"))throw new ApiError(405,"method_not_allowed");
-    if(list){send(res,200,await listStaff(db,owner.id));return true;}
+    if(list){send(res,200,await listStaff(db,owner.id,owner));return true;}
     const b=await json(req);
-    if(invite){keys(b,["email"]);await inviteStaff(db,owner.id,field(b,"email",254),new Date(Date.now()+7*86400000-1000));}
+    if(invite){keys(b,["email"]);await inviteStaff(db,owner.id,field(b,"email",254),new Date(Date.now()+7*86400000-1000),owner);}
     else if(assign){
       keys(b,["customerIds","staffId"]);
       if(!Array.isArray(b.customerIds)||b.customerIds.some(x=>typeof x!=="string")||
           (b.staffId!==null&&(typeof b.staffId!=="string"||!/^[A-Za-z0-9_-]{1,100}$/.test(b.staffId))))throw new ApiError(400,"invalid_field");
-      await assignCustomers(db,owner.id,b.customerIds as string[],b.staffId as string|null);
+      await assignCustomers(db,owner.id,b.customerIds as string[],b.staffId as string|null,owner);
     }else{
       keys(b,["locked"]);if(typeof b.locked!=="boolean")throw new ApiError(400,"invalid_field");
-      await setStaffLocked(db,owner.id,lock![1]!,b.locked);
+      await setStaffLocked(db,owner.id,lock![1]!,b.locked,owner);
     }
     send(res,200,{ok:true});return true;
   };

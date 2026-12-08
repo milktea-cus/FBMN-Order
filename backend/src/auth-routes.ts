@@ -12,7 +12,7 @@ import { manualCustomerRoutes } from "./manual-customer-routes";
 import { zaloField, zaloNumbers, saveZalo } from "./customer-contacts";
 import { json, keys, field, optionalField } from "./request-fields";
 import { accountFor, authenticatedAccount, publicAccount } from "./accounts";
-import { assertNppRunning } from "./admin-access";
+import { assertNppRunning, requireOwner } from "./admin-access";
 import { staffRoutes } from "./staff-routes";
 import { publicSessionAccount } from "./price-access";
 import { loginBudget, loginStageRetry, traceAuth, transientAccount, transientProvider } from "./auth-diagnostics";
@@ -32,7 +32,7 @@ function otp(body: Record<string, unknown>) {
 function password(body: Record<string, unknown>, min = 8) {
   return field(body, "password", 128, min, false);
 }
-const authPaths = new Set(["signup", "login", "verify-email", "resend-verification", "forgot-password", "reset-password", "logout"]);
+const authPaths = new Set(["signup", "staff-signup", "login", "verify-email", "resend-verification", "forgot-password", "reset-password", "logout"]);
 const addressSelect = {id: true, label: true, recipient: true, phone: true, address: true, isDefault: true} as const;
 const profileSelect = {id: true, code: true, name: true, storeName: true, phone: true} as const;
 function addressFields(body: Record<string, unknown>) {
@@ -104,6 +104,17 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
           keys(body, ["email", "password", "name"]);
           await neon.action("/sign-up/email", {email: email(body), password: password(body), name: field(body, "name", 120)});
           break;
+        case "staff-signup": {
+          keys(body, ["email", "password", "name"]);
+          if(!native(req))throw new ApiError(403,"forbidden");
+          const address=email(body);
+          const invite=await db.staffInvitation.findUnique({where:{email:address}});
+          if(!invite||invite.expiresAt.getTime()<=Date.now())throw new ApiError(403,"account_unavailable");
+          await requireOwner(db,invite.invitedBy);
+          // Only create a provider identity; the verified sign-in still consumes the invite.
+          await neon.action("/sign-up/email",{email:address,password:password(body),name:field(body,"name",120)});
+          break;
+        }
         case "login": {
           keys(body, ["email", "password"]);
           await traceAuth("login", native(req) ? "android" : "browser", async step => {

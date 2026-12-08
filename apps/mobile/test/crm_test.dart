@@ -40,6 +40,24 @@ class CrmFixture implements AuthApi {
   }
 }
 void main(){
+  test('admin account carries explicit role without changing wire channel',(){
+    final account=AuthAccount.fromReply(const AuthReply({'user':{'id':'s','email':'s@example.invalid','role':'ADMIN','adminRole':'STAFF'}}));
+    expect(account.role,'ADMIN');expect(account.isStaff,isTrue);
+    expect(()=>AuthAccount.fromReply(const AuthReply({'user':{'id':'s','email':'s@example.invalid','role':'CUSTOMER','adminRole':'OWNER'}})),throwsA(isA<AuthFailure>()));
+  });
+  testWidgets('staff CRM has no owner-only create or assignment controls',(tester)async{
+    final api=CrmFixture();
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:AdminCrmPanel(
+      client:AdminOrderClient(api,'fixture.signed',staff:true),sessionError:(_)=>fail('session'),openOrder:(_)=>fail('order')))));
+    await tester.pumpAndSettle();
+    expect(find.text('Thêm khách hàng'),findsNothing);
+    expect(find.text('Nhân viên: Tất cả'),findsNothing);
+    expect(find.text('Khách mẫu'),findsOneWidget);
+    await tester.tap(find.text('Khách mẫu'));await tester.pumpAndSettle();
+    final finder=find.byType(SwitchListTile);
+    await tester.scrollUntilVisible(finder,100,scrollable:find.byType(Scrollable).last);
+    expect(tester.widget<SwitchListTile>(finder).onChanged,isNull);
+  });
   test('report money formatting preserves large VND integers exactly',(){
     expect(crmMoney('9007199254740993'),'9.007.199.254.740.993đ');
     expect(crmMoney('0'),'0đ');

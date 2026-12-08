@@ -83,8 +83,9 @@ class CheckoutAttempt extends ChangeNotifier {
 class SessionManager implements AuthApi {
   SessionManager(this.transport, this.store, this.handle,
     {required this.onInvalid, required this.onStorageFailure, Duration Function()? cacheClock,
-      PriceAccess? priceAccess, this.onPriceAccessChanged})
+      PriceAccess? priceAccess, this.onPriceAccessChanged, this.staffScoped=false})
       : _token = handle, _reads = _SessionReadCache(cacheClock), _priceAccess = priceAccess;
+  final bool staffScoped;
   final void Function()? onPriceAccessChanged;
   final checkoutAttempt = CheckoutAttempt();
   PriceAccess? _priceAccess;
@@ -376,7 +377,8 @@ class SessionManager implements AuthApi {
 
   Future<AuthReply> _call(String path, {required String method,
       Map<String,Object?>? body,String? token,void Function()? onDispatch}) async {
-    final policy = _readPolicy(path, method, body);
+    // A reassignment can be made remotely: STAFF must re-authorize each request.
+    final policy = staffScoped ? null : _readPolicy(path, method, body);
     Future<AuthReply> send() async {
       final priceEpoch = _priceDenialEpoch;
       final reply = await request(token, (used) {
