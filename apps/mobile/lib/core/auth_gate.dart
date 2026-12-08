@@ -4,6 +4,7 @@ import 'ui_feedback.dart';
 import 'brand_logo.dart';
 import 'notification_panel.dart';
 import 'glass_surface.dart';
+import 'catalog_images.dart';
 import 'platform/auth_viewport_stub.dart'
     if (dart.library.js_interop) 'platform/auth_viewport_web.dart';
 
@@ -16,7 +17,7 @@ enum _Mode { login, signup, verify, forgot, reset }
 
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key, required this.admin, required this.api,
-    required this.store, required this.builder, this.checkUpdate,
+    required this.store, required this.builder, this.checkUpdate,this.nppName,this.nppLogoKey,this.onChangeNpp,
     this.viewportWatch = watchAuthViewport});
 
   final bool admin;
@@ -24,6 +25,8 @@ class AuthGate extends StatefulWidget {
   final SessionStore store;
   final AuthenticatedBuilder builder;
   final VoidCallback? checkUpdate;
+  final String? nppName,nppLogoKey;
+  final VoidCallback? onChangeNpp;
   final VoidCallback Function(void Function(double, double)) viewportWatch;
 
   @override
@@ -53,7 +56,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   late final VoidCallback _stopViewportWatch;
 
   String get _role => widget.admin ? 'ADMIN' : 'CUSTOMER';
-  String get _title => widget.admin ? 'FBMN Sales' : 'FBMN Order';
+  String get _title => widget.admin ? 'FBMN Sales' : widget.nppName??'FBMN Order';
   String get _sessionPath => widget.admin ? '/api/v1/admin/session' : '/api/v1/me';
 
   @override
@@ -510,6 +513,30 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _changeNpp() async {
+    if(!mounted||_busy||widget.onChangeNpp==null)return;
+    final checkout=_scope?.checkoutAttempt;
+    if(checkout?.pending!=null||checkout?.sending==true){
+      tandoToast(context,'Hãy kiểm tra kết quả đơn đang gửi trước khi đổi NPP.',error:true);
+      return;
+    }
+    final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Đổi nhà phân phối?'),
+      content:const Text('Ứng dụng sẽ đăng xuất khỏi NPP hiện tại và xóa phiên, giỏ nháp/cache trên thiết bị. Giỏ online và các đơn đã gửi vẫn thuộc NPP cũ; không chuyển sang NPP mới.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Hủy')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Đổi NPP'))]));
+    if(!mounted||yes!=true||_busy)return;
+    if(_scope?.checkoutAttempt.pending!=null||_scope?.checkoutAttempt.sending==true)return;
+    _closeDialogs();
+    setState((){_busy=true;_locked=true;_account=null;});
+    try{
+      await _wipe();
+      if(mounted)widget.onChangeNpp!();
+    }catch(error){
+      if(mounted)setState(()=>_message=authMessage(error));
+    }finally{if(mounted)setState(()=>_busy=false);}
+  }
+
   void _switch(_Mode mode, {String? message}) {
     if (!mounted) return;
     setState(() {
@@ -629,7 +656,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     final account = _account;
     final scope = _scope;
     if (account != null && scope != null) {
-      return Stack(fit: StackFit.expand, children: [
+      return NppSwitchScope(change:widget.onChangeNpp==null?null:_changeNpp,child:Stack(fit: StackFit.expand, children: [
         Offstage(offstage: _revalidating || _locked, child: TickerMode(
           enabled: !_revalidating && !_locked,
           child: ExcludeFocus(excluding: _revalidating || _locked,
@@ -639,7 +666,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         )),
         // In the unlikely absence of a root overlay, still hide protected content.
         if ((_revalidating || _locked) && _resumeOverlay == null) _resumeCover(),
-      ]);
+      ]));
     }
     final mode = _mode;
     final title = switch (mode) {
@@ -653,6 +680,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       appBar: AppBar(title: Text(_title), backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent, elevation: 0, scrolledUnderElevation: 0,
         flexibleSpace: const GlassSurface(radius: 0), actions: [
+        if(widget.onChangeNpp!=null)IconButton(tooltip:'Đổi NPP',onPressed:_busy?null:_changeNpp,icon:const Icon(Icons.swap_horiz)),
         if (widget.checkUpdate != null)
           IconButton(tooltip: 'Kiểm tra cập nhật', onPressed: widget.checkUpdate,
               icon: const Icon(Icons.system_update_outlined)),
@@ -667,7 +695,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
             padding: EdgeInsets.all(compact ? 12 : 18),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (!compact) ...[
-              Center(child: TandoBrandLogo(admin: widget.admin, size: 64)),
+              Center(child: widget.nppLogoKey!=null?CatalogImage(imageKey:widget.nppLogoKey,size:64):TandoBrandLogo(admin: widget.admin, size: 64)),
               const SizedBox(height: 12),
             ],
             Text(_locked ? 'Kiểm tra phiên đăng nhập' : title,
@@ -734,4 +762,14 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       ]),
     );
   }
+}
+
+/// Expose only the AuthGate-fenced switch operation, never the raw router.
+class NppSwitchScope extends InheritedWidget {
+  const NppSwitchScope({super.key,required this.change,required super.child});
+  final VoidCallback? change;
+  static VoidCallback? of(BuildContext context)=>
+    context.dependOnInheritedWidgetOfExactType<NppSwitchScope>()?.change;
+  @override
+  bool updateShouldNotify(NppSwitchScope oldWidget)=>oldWidget.change!=change;
 }

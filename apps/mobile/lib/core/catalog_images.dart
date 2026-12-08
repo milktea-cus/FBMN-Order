@@ -31,6 +31,9 @@ class CatalogImages {
   }
 
   static bool canDisplay(Object? key) => origin.isNotEmpty && valid(key);
+  static String originFor(BuildContext context) =>
+    context.dependOnInheritedWidgetOfExactType<CatalogImageScope>()?.origin ?? origin;
+  static bool canDisplayAt(BuildContext context,Object? key)=>originFor(context).isNotEmpty&&valid(key);
   static final _key = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpg|png)$');
   static const _channel = NativeChannel('vn.tando/catalog_image');
   static bool valid(Object? key) => key is String && _key.firstMatch(key)?.group(0) == key;
@@ -70,11 +73,20 @@ class CatalogImage extends StatelessWidget {
     Widget placeholder() => Container(width: size, height: size,
       alignment: Alignment.center, color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: Icon(Icons.inventory_2_outlined, size: size / 2));
-    if (!CatalogImages.canDisplay(imageKey)) return placeholder();
+    if (!CatalogImages.canDisplayAt(context,imageKey)) return placeholder();
     return ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.network(
-      '${CatalogImages.origin}/v1/images/$imageKey',
+      '${CatalogImages.originFor(context)}/v1/images/$imageKey',
       width: size, height: size, fit: BoxFit.contain,
       errorBuilder: (_, _, _) => placeholder(),
     ));
   }
+}
+
+/// Admin/PWA retain their configured origin. Routed Customer never falls back
+/// to a compile-time NPP origin (an empty scoped origin means no images).
+class CatalogImageScope extends InheritedWidget {
+  const CatalogImageScope({super.key,required this.origin,required super.child});
+  final String origin;
+  @override
+  bool updateShouldNotify(CatalogImageScope oldWidget)=>origin!=oldWidget.origin;
 }

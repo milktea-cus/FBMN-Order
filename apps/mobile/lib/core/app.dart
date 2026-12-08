@@ -19,17 +19,21 @@ import 'update_gate.dart';
 import 'retained_tabs.dart';
 import 'glass_surface.dart';
 import 'count_badge.dart';
+import 'catalog_images.dart';
 
 enum AppChannel { admin, customer }
 
 class TandoApp extends StatefulWidget {
   const TandoApp({super.key, required this.channel, this.authApi, this.sessionStore,
-    this.updatesEnabled, this.appBuilder});
+    this.updatesEnabled, this.appBuilder,this.nppName,this.nppImageOrigin,this.nppLogoKey,this.onChangeNpp,this.navigatorKey});
   final AppChannel channel;
   final AuthApi? authApi;
   final SessionStore? sessionStore;
   final bool? updatesEnabled;
   final TransitionBuilder? appBuilder;
+  final String? nppName,nppImageOrigin,nppLogoKey;
+  final VoidCallback? onChangeNpp;
+  final GlobalKey<NavigatorState>? navigatorKey;
 
   @override
   State<TandoApp> createState() => _TandoAppState();
@@ -50,9 +54,13 @@ class _TandoAppState extends State<TandoApp> {
   Widget build(BuildContext context) {
     final admin = widget.channel == AppChannel.admin;
     return MaterialApp(
-      title: admin ? 'FBMN Sales' : 'FBMN Order',
+      title: admin ? 'FBMN Sales' : widget.nppName??'FBMN Order',
+      navigatorKey:widget.navigatorKey,
       debugShowCheckedModeBanner: false,
-      builder: widget.appBuilder,
+      builder: (context,child){
+        final content=widget.appBuilder?.call(context,child)??child??const SizedBox.shrink();
+        return widget.nppImageOrigin==null?content:CatalogImageScope(origin:widget.nppImageOrigin!,child:content);
+      },
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xFF7041B2),
@@ -74,10 +82,10 @@ class _TandoAppState extends State<TandoApp> {
         builder: (context, check) => AuthGate(
           admin: admin, api: _api,
           store: _store,
-          checkUpdate: check,
+          checkUpdate: check,nppName:widget.nppName,nppLogoKey:widget.nppLogoKey,onChangeNpp:widget.onChangeNpp,
           builder: (account, token, api, logout, sessionError) => _FoundationShell(
             key: ObjectKey(api), channel: widget.channel, account: account, token: token, api: api,
-            logout: logout, sessionError: sessionError, checkUpdate: check,
+            logout: logout, sessionError: sessionError, checkUpdate: check,nppName:widget.nppName,nppLogoKey:widget.nppLogoKey,
           ),
         ),
       ),
@@ -112,7 +120,7 @@ class _FoundationShell extends StatefulWidget {
     super.key,
     required this.channel, required this.account, required this.token,
     required this.api, required this.logout, required this.sessionError,
-    this.checkUpdate,
+    this.checkUpdate,this.nppName,this.nppLogoKey,
   });
   final AppChannel channel;
   final AuthAccount account;
@@ -121,6 +129,7 @@ class _FoundationShell extends StatefulWidget {
   final VoidCallback logout;
   final ValueChanged<AuthFailure> sessionError;
   final VoidCallback? checkUpdate;
+  final String? nppName,nppLogoKey;
 
   @override
   State<_FoundationShell> createState() => _FoundationShellState();
@@ -198,13 +207,14 @@ class _FoundationShellState extends State<_FoundationShell> {
         leading: cartOpen ? IconButton(tooltip: 'Quay lại', icon: const Icon(Icons.arrow_back),
           onPressed: () => setState(() => cartOpen = false)) : Padding(
           padding: const EdgeInsets.all(8),
-          child: TandoBrandLogo(admin: admin, size: 40),
+          child: widget.nppLogoKey!=null?CatalogImage(imageKey:widget.nppLogoKey,size:40):TandoBrandLogo(admin: admin, size: 40),
         ),
-        title: Text(cartOpen ? 'Giỏ hàng' : admin ? 'FBMN Sales' : 'FBMN Order', maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(cartOpen ? 'Giỏ hàng' : admin ? 'FBMN Sales' : widget.nppName??'FBMN Order', maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           NotificationBell(key: ValueKey(widget.account.id), api: widget.api, account: widget.account,
             token: widget.token, sessionError: widget.sessionError, openOrder: openNotifiedOrder),
           if (!admin) ...[
+            if(NppSwitchScope.of(context)!=null)IconButton(tooltip:'Đổi NPP',onPressed:NppSwitchScope.of(context),icon:const Icon(Icons.swap_horiz)),
             ContactButton(api: widget.api, token: widget.token, sessionError: widget.sessionError),
             if (widget.api is SessionManager)
               CartBadgeButton(session: widget.api as SessionManager, token: widget.token,
