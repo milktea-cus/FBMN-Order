@@ -1,0 +1,226 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {randomBytes,randomUUID} from "node:crypto";
+import {once} from "node:events";
+import {createApi} from "../src/server";
+import {createAuthRoutes} from "../src/auth-routes";
+import {NeonAuth} from "../src/neon-auth";
+import {spawnSync} from "node:child_process";
+import {createDb} from "../src/db";
+import {readConnectorConfig,prepareConnector,runConnectorOnce,type ConnectorConfig} from "../src/control-connector";
+import {applyControlCommand,claimControlOwner} from "../src/control-commands";
+
+const token=()=>randomBytes(32).toString("base64url");
+function fixture(id:string):ConnectorConfig{
+  const env={NODE_ENV:"test",FBMN_INSTANCE_ID:id,FBMN_BUILD_SHA:"a".repeat(40),FBMN_CONTROL_ORIGIN:"https://control.example.com",
+    FBMN_CONTROL_WRAP_KEY:token(),FBMN_CONTROL_ENROLLMENT_SECRET:token(),
+    FBMN_CONTROL_INVENTORY_JSON:JSON.stringify({repoId:id==="npp-a"?1:2,repoOwnerId:1,releaseIssue:2,repoFullName:"test/"+id,displayName:id,
+      apiOrigin:"https://"+id+".example.com",pagesOrigin:"https://"+id+".pages.dev",tursoUrl:"libsql://"+id+".turso.io",
+      neonAuthUrl:"https://ep-"+id+".neonauth.us-east-1.aws.neon.tech/neondb/auth",adminApplicationId:"vn.fbmn."+id.replace("-","")})};
+  return readConnectorConfig(env)!;
+}
+function migrate(file:string){
+  const url="file:"+file;
+  const result=spawnSync(process.execPath,["node_modules/prisma/build/index.js","migrate","deploy"],
+    {env:{...process.env,NODE_ENV:"test",DATABASE_URL:url,TURSO_DATABASE_URL:url},encoding:"utf8"});
+  assert.equal(result.status,0,result.stderr||"local migration failed");
+  return createDb({port:8080,url});
+}
+function cmd(instanceId:string,revision:number,type:string,payload:Record<string,unknown>,expired=false){
+  const now=Date.now();
+  return {commandId:instanceId+"-"+revision,instanceId,revision,type,payload,
+    issuedAt:new Date(now-(expired?120000:1000)).toISOString(),expiresAt:new Date(now+(expired?-1000:600000)).toISOString()};
+}
+
+test("Connector rejects unknown metadata, secret-bearing URLs and absent production trust",()=>{
+  assert.throws(()=>readConnectorConfig({NODE_ENV:"production"}));
+  const c=fixture("npp-a");
+  const base={NODE_ENV:"test",FBMN_INSTANCE_ID:c.instanceId,FBMN_BUILD_SHA:c.buildSha,FBMN_CONTROL_ORIGIN:c.origin,
+    FBMN_CONTROL_WRAP_KEY:c.wrapKey.toString("base64url"),FBMN_CONTROL_ENROLLMENT_SECRET:c.enrollmentSecret};
+  assert.throws(()=>readConnectorConfig({...base,FBMN_CONTROL_INVENTORY_JSON:JSON.stringify({...c.inventory,dbToken:token()})}));
+  assert.throws(()=>readConnectorConfig({...base,FBMN_CONTROL_INVENTORY_JSON:JSON.stringify({...c.inventory,apiOrigin:"https://a.example.com?token=x"})}));
+  assert.throws(()=>readConnectorConfig({...base,FBMN_CONTROL_ORIGIN:"http://control.example.com",FBMN_CONTROL_INVENTORY_JSON:JSON.stringify(c.inventory)}));
+  const neonUrl="https://ep-npp-a.neonauth.us-east-1.aws.neon.build/neondb/auth/";
+  const configWith=(neonAuthUrl:string)=>readConnectorConfig({...base,FBMN_CONTROL_INVENTORY_JSON:JSON.stringify({...c.inventory,neonAuthUrl})});
+  assert.equal(configWith(neonUrl)?.inventory.neonAuthUrl,neonUrl);
+  for(const url of [neonUrl+"?token=x",neonUrl+"#token",neonUrl.replace("https://","https://user:password@"),
+    neonUrl.replace(".build/",".build.evil.example/"),neonUrl.replace(".build/",".build:8443/"),"https://npp-a.neon.tech/neondb/auth"])
+    assert.throws(()=>configWith(url));
+});
+test("two independent NPPs: enrollment/rotation lost response, command ordering, ACK retry, verified owner and outage",async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"fbmn-control-"));
+  const a=migrate(join(dir,"a.db")),b=migrate(join(dir,"b.db"));
+  const ca=fixture("npp-a"),cb=fixture("npp-b");
+  type Credential={id:string;generation:number;secret:string};
+  const credentials=new Map<string,Credential>();
+  const pairing=new Map([[ca.instanceId,ca.enrollmentSecret],[cb.instanceId,cb.enrollmentSecret]]);
+  const queued=new Map<string,ReturnType<typeof cmd>>();
+  const receipts=new Map<string,string>();
+  let dropEnroll=true,dropRotate=true,dropAck=false,outage=false;
+  const transport:typeof fetch=async(input,init)=>{
+    if(outage)throw Error("offline");
+    assert.equal(init?.redirect,"error");assert.equal(init?.method,"POST");
+    const path=new URL(String(input));assert.equal(path.origin,ca.origin);
+    const body=JSON.parse(String(init?.body));
+    const {protocolVersion,instanceId,requestId,credentialId,generation}=body;
+    const secret=new Headers(init?.headers).get("Authorization")?.slice(7);
+    const current=credentials.get(instanceId);
+    const json=(extra:Record<string,unknown>={})=>new Response(JSON.stringify({protocolVersion,instanceId,requestId,credentialId,generation,ok:true,...extra}),{headers:{"content-type":"application/json"}});
+    const endpoint=path.pathname.split("/").pop();
+    if(endpoint==="enroll"){
+      if(current||pairing.get(instanceId)!==secret||!pairing.has(instanceId))return new Response(null,{status:401});
+      credentials.set(instanceId,{id:credentialId,generation,secret:body.credential});pairing.delete(instanceId);
+      if(dropEnroll){dropEnroll=false;throw Error("response lost");}
+      return json();
+    }
+    if(!current||current.id!==credentialId||current.secret!==secret||current.generation!==generation)return new Response(null,{status:401});
+    if(endpoint==="rotate"){
+      credentials.set(instanceId,{id:body.nextCredentialId,generation:body.nextGeneration,secret:body.nextCredential});
+      if(dropRotate){dropRotate=false;throw Error("response lost");}
+      return json({nextCredentialId:body.nextCredentialId});
+    }
+    if(endpoint==="heartbeat"){
+      assert.equal(body.inventory.repoId,instanceId===ca.instanceId?1:2);
+      assert.equal(body.inventory.dbToken,undefined);assert.equal(body.credential,undefined);
+      return json();
+    }
+    if(endpoint==="confirm")return json();
+    if(endpoint==="poll")return json({command:queued.get(instanceId)??null});
+    if(endpoint==="ack"){
+      const key=instanceId+":"+body.commandId,val=JSON.stringify([body.revision,body.status,body.errorCode]);
+      assert.ok(!receipts.has(key)||receipts.get(key)===val);
+      receipts.set(key,val);queued.delete(instanceId);
+      if(dropAck){dropAck=false;throw Error("response lost");}
+      return json();
+    }
+    throw Error("unexpected endpoint");
+  };
+  try{
+    await prepareConnector(a,ca);await prepareConnector(b,cb);
+    await assert.rejects(prepareConnector(a,cb));
+    await assert.rejects(prepareConnector(a,{...ca,wrapKey:randomBytes(32)}));
+    await assert.rejects(runConnectorOnce(a,ca,transport));
+    assert.equal((await a.controlConnectorState.findUniqueOrThrow({where:{id:"local"}})).enrolled,false);
+    await runConnectorOnce(a,{...ca,enrollmentSecret:undefined},transport);
+    await runConnectorOnce(b,cb,transport);
+    assert.equal((await a.nppAccessState.findUniqueOrThrow({where:{id:"local"}})).paused,true);
+    const raw=await a.controlConnectorState.findUniqueOrThrow({where:{id:"local"}});
+    assert.ok(!raw.credentialBox.includes(credentials.get(ca.instanceId)!.secret));
+    const send=async(c:ReturnType<typeof cmd>)=>{queued.set(c.instanceId,c);await runConnectorOnce(a,ca,transport);};
+    const invite=cmd(ca.instanceId,1,"OWNER_INVITE",{expectedOwnerId:null,email:"owner@example.com",subject:"neon-owner-a",claimUntil:new Date(Date.now()+3600000).toISOString()});
+    await assert.rejects(applyControlCommand(b,cb.instanceId,invite));
+    await assert.rejects(applyControlCommand(a,ca.instanceId,{...invite,revision:2}));
+    await send(invite);
+    assert.equal(await a.adminGrant.count(),0);
+    assert.equal(await claimControlOwner(a,{subject:"wrong-subject",email:"owner@example.com",name:"Owner",sessionCreatedAt:new Date()}),false);
+    assert.equal(await claimControlOwner(b,{subject:"neon-owner-a",email:"owner@example.com",name:"Owner",sessionCreatedAt:new Date()}),false);
+    assert.equal(await claimControlOwner(a,{subject:"neon-owner-a",email:"owner@example.com",name:"Owner",sessionCreatedAt:new Date()}),true);
+    const owner=(await a.adminGrant.findUniqueOrThrow({where:{ownerSlot:"OWNER"}})).userId;
+    const resume=cmd(ca.instanceId,2,"RESUME",{expectedAccessRevision:1});
+    dropAck=true;queued.set(ca.instanceId,resume);
+    await assert.rejects(runConnectorOnce(a,ca,transport));
+    assert.equal((await a.nppAccessState.findUniqueOrThrow({where:{id:"local"}})).paused,false);
+    assert.equal((await a.controlCommandReceipt.findUniqueOrThrow({where:{commandId:resume.commandId}})).acked,false);
+    await runConnectorOnce(a,ca,transport);
+    assert.equal((await applyControlCommand(a,ca.instanceId,resume)).status,"APPLIED");
+    await assert.rejects(applyControlCommand(a,ca.instanceId,{...resume,type:"PAUSE"}));
+    assert.equal((await b.nppAccessState.findUniqueOrThrow({where:{id:"local"}})).paused,true);
+    // A live replacement reserves the exact incoming Owner email even against
+    // the current Owner's customer activation / staff invitation writes.
+    const incomingEmail="next-owner@example.com";
+    await send(cmd(ca.instanceId,3,"OWNER_REPLACE",{expectedOwnerId:owner,email:incomingEmail,
+      subject:"neon-owner-next",claimUntil:new Date(Date.now()+3600000).toISOString()}));
+    const customer=await a.customer.create({data:{name:"Manual customer"}});
+    // Preserve the actual issuance time for each session and use a controllable
+    // clock so the strict post-transfer session fence is deterministic.
+    t.mock.timers.enable({apis:["Date"],now:Date.now()+100});
+    const sessions=new Map<string,{next:boolean;createdAt:Date}>();
+    const issue=(next:boolean,age=0)=>{
+      const token=randomUUID()+".signed";
+      sessions.set(token,{next,createdAt:new Date(Date.now()-age)});
+      return token;
+    };
+    const oldSession=issue(false),customerSession=issue(true);
+    let nextSignInAge=300001,issuedSession="";
+    const neon=new NeonAuth({baseUrl:String(ca.inventory.neonAuthUrl),origin:"https://npp-a.pages.dev"},async(input,init)=>{
+      if(new URL(String(input)).pathname.endsWith("/sign-in/email")){
+        const email=JSON.parse(String(init?.body)).email;
+        if(email!==incomingEmail)return Response.json({code:"INVALID_PASSWORD"},{status:401});
+        issuedSession=issue(true,nextSignInAge);
+        return Response.json({}, {headers:{"Set-Cookie":"__Secure-neon-auth.session_token="+issuedSession+"; Secure; HttpOnly"}});
+      }
+      if(new URL(String(input)).pathname.endsWith("/sign-out"))return Response.json({ok:true});
+      const token=new Headers(init?.headers).get("cookie")?.split("=")[1]??"";
+      const session=sessions.get(token);
+      if(!session)return Response.json(null);
+      const subject=session.next?"neon-owner-next":"neon-owner-a";
+      return Response.json({user:{id:subject,email:session.next?incomingEmail:"owner@example.com",name:"Fixture",emailVerified:true},
+        session:{userId:subject,createdAt:session.createdAt.toISOString(),expiresAt:new Date(session.createdAt.getTime()+86400000).toISOString()}});
+    });
+    const server=createApi(async()=>{},createAuthRoutes(a,neon));
+    server.listen(0,"127.0.0.1");await once(server,"listening");
+    const addr=server.address();assert.ok(addr&&typeof addr!=="string");
+    const call=async(path:string,session:string,body?:object)=>{
+      const response=await fetch("http://127.0.0.1:"+addr.port+"/api/v1/"+path,{method:body?"POST":"GET",
+        headers:{"X-Tando-Client":"android",Authorization:"Bearer "+session,...(body?{"Content-Type":"application/json"}:{})},
+        ...(body?{body:JSON.stringify(body)}:{})});
+      return {status:response.status,data:await response.json()};
+    };
+    let replacementId:string;
+    try{
+      const activation=await call("admin/customers/"+customer.id+"/activation",oldSession,{operationId:randomUUID(),email:incomingEmail});
+      assert.equal(activation.status,409);assert.equal(activation.data.error,"email_in_use");
+      assert.equal(await a.customerActivation.count({where:{email:incomingEmail}}),0);
+      assert.equal((await call("admin/staff/invite",oldSession,{email:incomingEmail})).status,409);
+      assert.equal((await call("me",customerSession)).status,403);
+      const login={email:incomingEmail,password:"fixture-password"};
+      const stale=await call("auth/admin-login",customerSession,login);
+      assert.equal(stale.status,403);assert.equal(stale.data.error,"account_unavailable");
+      assert.equal(await a.controlOwnerInvite.count(),1);
+      assert.equal((await a.adminGrant.findUniqueOrThrow({where:{ownerSlot:"OWNER"}})).userId,owner);
+      nextSignInAge=0;
+      const first=await call("auth/admin-login",customerSession,login);
+      const claimingSession=issuedSession;
+      assert.equal(first.status,409);assert.equal(first.data.error,"owner_relogin_required");
+      assert.equal(await a.controlOwnerInvite.count(),0);
+      assert.equal(await a.adminGrant.count(),1);
+      replacementId=(await a.adminGrant.findUniqueOrThrow({where:{ownerSlot:"OWNER"}})).userId;
+      assert.notEqual(replacementId,owner);
+      assert.equal((await a.user.findUniqueOrThrow({where:{id:owner}})).active,false);
+      // Even a provider response for the claiming session cannot cross the
+      // new Owner grant's sessionValidAfter fence.
+      assert.equal((await call("admin/session",claimingSession)).status,403);
+      assert.equal((await call("admin/session",oldSession)).status,403);
+      t.mock.timers.tick(1);
+      assert.equal((await call("auth/admin-login",customerSession,login)).status,200);
+      assert.notEqual(issuedSession,claimingSession);
+    }finally{t.mock.timers.reset();server.close();await once(server,"close");}
+    await send(cmd(ca.instanceId,4,"OWNER_LOCK",{expectedOwnerId:replacementId}));
+    assert.equal((await a.user.findUniqueOrThrow({where:{id:owner}})).active,false);
+    await send(cmd(ca.instanceId,5,"PAUSE",{expectedAccessRevision:2}));
+    await send(cmd(ca.instanceId,6,"RESUME",{expectedAccessRevision:3},true));
+    assert.equal((await a.controlCommandReceipt.findUniqueOrThrow({where:{revision:6}})).errorCode,"expired");
+    const restarted=createDb({port:8080,url:"file:"+join(dir,"a.db")});
+    try{
+      await prepareConnector(restarted,{...ca,enrollmentSecret:undefined});
+      outage=true;
+      await assert.rejects(runConnectorOnce(restarted,ca,transport));
+      assert.equal((await restarted.nppAccessState.findUniqueOrThrow({where:{id:"local"}})).paused,true);
+      assert.equal((await restarted.user.findUniqueOrThrow({where:{id:replacementId}})).active,false);
+      outage=false;
+      await restarted.controlConnectorState.update({where:{id:"local"},data:{rotatedAt:new Date(0)}});
+      const previous=credentials.get(ca.instanceId)!;
+      await assert.rejects(runConnectorOnce(restarted,ca,transport));
+      assert.notEqual(credentials.get(ca.instanceId)!.id,previous.id);
+      await runConnectorOnce(restarted,ca,transport);
+      const rotated=await restarted.controlConnectorState.findUniqueOrThrow({where:{id:"local"}});
+      assert.equal(rotated.generation,2);assert.equal(rotated.nextCredentialId,null);
+      assert.equal(credentials.get(cb.instanceId)!.generation,1);
+      assert.equal(await restarted.controlCommandReceipt.count(),6);
+      assert.equal(await b.controlCommandReceipt.count(),0);
+    }finally{await restarted.$disconnect();}
+  }finally{await a.$disconnect();await b.$disconnect();rmSync(dir,{recursive:true,force:true});}
+});

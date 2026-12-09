@@ -2,7 +2,7 @@ import {createHash} from "node:crypto";
 import type {IncomingMessage,ServerResponse} from "node:http";
 import type {Prisma,PrismaClient} from "@prisma/client";
 import { authenticatedAccount, directSalesReady } from "./accounts";
-import {assertCurrentAdmin,assertNppRunning} from "./admin-access";
+import {assertCurrentAdmin,assertNppRunning,ownerEmailReserved} from "./admin-access";
 import {ApiError,NeonAuth,checkOrigin,sessionToken} from "./neon-auth";
 import {field,json,keys,optionalField} from "./request-fields";
 import {zaloField,zaloNumbers,saveZalo} from "./customer-contacts";
@@ -70,7 +70,8 @@ export function manualCustomerRoutes(db:PrismaClient,neon:NeonAuth){
             before={email:pending?.email??null};
             if(email===null)await tx.customerActivation.deleteMany({where:{customerId}});
             else{
-              if(await tx.user.findUnique({where:{email}})||await tx.staffInvitation.findFirst({where:{email,expiresAt:{gt:new Date()}}}))return conflict("email_in_use");
+              if(await tx.user.findUnique({where:{email}})||await tx.staffInvitation.findFirst({where:{email,expiresAt:{gt:new Date()}}})||
+                 await ownerEmailReserved(tx,email))return conflict("email_in_use");
               const reserved=await tx.customerActivation.findUnique({where:{email}});
               if(reserved&&reserved.customerId!==customerId)return conflict("email_in_use");
               const entry={email,actorId:actor.id,expiresAt:new Date(Date.now()+7*86400000)};

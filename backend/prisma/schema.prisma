@@ -454,3 +454,40 @@ model AccessAudit {
   @@index([targetId, createdAt])
   @@map("access_audit")
 }
+
+model ControlConnectorState {
+  id String @id
+  instanceId String
+  credentialId String
+  credentialBox String
+  enrolled Boolean @default(false)
+  generation Int @default(1)
+  rotatedAt DateTime
+  nextCredentialId String?
+  nextCredentialBox String?
+  cursor Int @default(0)
+  updatedAt DateTime @updatedAt
+  @@map("control_connector_state")
+}
+
+model ControlCommandReceipt {
+  commandId String @id
+  revision Int @unique
+  fingerprint String
+  status String
+  errorCode String?
+  acked Boolean @default(false)
+  createdAt DateTime @default(now())
+  @@map("control_command_receipts")
+}
+
+model ControlOwnerInvite {
+  id String @id
+  commandId String @unique
+  expectedOwnerId String?
+  email String
+  subject String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  @@map("control_owner_invites")
+}

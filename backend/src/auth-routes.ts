@@ -12,7 +12,8 @@ import { manualCustomerRoutes } from "./manual-customer-routes";
 import { zaloField, zaloNumbers, saveZalo } from "./customer-contacts";
 import { json, keys, field, optionalField } from "./request-fields";
 import { accountFor, authenticatedAccount, publicAccount } from "./accounts";
-import { assertNppRunning, requireOwner } from "./admin-access";
+import { assertNppRunning, requireOwner, ownerEmailReserved } from "./admin-access";
+import { claimControlOwner } from "./control-commands";
 import { staffRoutes } from "./staff-routes";
 import { publicSessionAccount } from "./price-access";
 import { loginBudget, loginStageRetry, traceAuth, transientAccount, transientProvider } from "./auth-diagnostics";
@@ -109,6 +110,7 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
           keys(body, ["email", "password", "name"]);
           if(!native(req))throw new ApiError(403,"forbidden");
           const address=email(body);
+          if(await ownerEmailReserved(db,address))throw new ApiError(403,"account_unavailable");
           const invite=await db.staffInvitation.findUnique({where:{email:address}});
           if(!invite||invite.revoked||invite.expiresAt.getTime()<=Date.now())throw new ApiError(403,"account_unavailable");
           await requireOwner(db,invite.invitedBy);
@@ -131,8 +133,13 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
             const identity = await retry(() => step("provider_session",
               () => within(() => neon.identity(signed))), transientProvider);
             const credential = identity.renewedToken ?? signed;
-            const user = await retry(() => step("local_account",
-              () => within(() => accountFor(db, identity, adminLogin, adminLogin))), transientAccount).catch(async error=>{
+            const user = await retry(() => step("local_account", async () => {
+              // Only a fresh, verified native Admin login can consume the exact subject reservation.
+              // A newly granted Owner must sign in again after sessionValidAfter is advanced.
+              if (adminLogin && await within(() => claimControlOwner(db,identity)))
+                throw new ApiError(409,"owner_relogin_required");
+              return within(() => accountFor(db, identity, adminLogin, adminLogin));
+            }), transientAccount).catch(async error=>{
                 if(error instanceof ApiError&&(error.status===403||error.status===409||error.code==="npp_paused")){
                   try{await neon.action("/sign-out",{},credential);}catch{/* Never expose a denied login credential. */}
                 }

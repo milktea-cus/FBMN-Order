@@ -44,7 +44,7 @@ try {
 } finally { db.close(); }
 NODE
 
-# Independent FBMN baseline: all twelve migrations, no remote provider.
+# Independent FBMN baseline: all thirteen migrations, no remote provider.
 FBMN_BASELINE_LOCAL_DB="$tmp/fbmn-baseline.db" node --input-type=module <<'NODE'
 import {createClient} from "@libsql/client";
 import {baselinePlan,initializeEmptyBaseline,inspectBaseline} from "./dist/scripts/fbmn-baseline.mjs";
