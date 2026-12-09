@@ -110,6 +110,12 @@ test("Two independent NPPs: target binding, durable one-time enroll, owner ACK/h
     await assert.rejects(connector.call("poll",duplicate,aa.secret),expect(409));
     const lookup=newSecret();
     const auth=new AdminAuth("https://ep-control.neonauth.us-east-1.aws.neon.tech/neondb/auth","https://control.example.com",[actor],async(_url,init)=>{
+      if(String(_url).endsWith("/sign-in/email")){
+        const input=JSON.parse(String(init?.body));
+        if(input.password!=="local-test-password")return Response.json({error:"invalid"},{status:401});
+        return Response.json({ok:true},{headers:{"set-cookie":"__Secure-neon-auth.session_token=fresh.signed; Path=/; Secure; HttpOnly"}});
+      }
+      if(String(_url).endsWith("/sign-out"))return Response.json({ok:true});
       const cookie=new Headers(init?.headers).get("cookie");
       const isWrong=cookie?.endsWith("wrong.signed"),isStale=cookie?.endsWith("stale.signed");
       const subject=isWrong?"wrong-subject":actor.subject;
@@ -124,6 +130,12 @@ test("Two independent NPPs: target binding, durable one-time enroll, owner ACK/h
     const publicOrigin=await listen(resolver);
     const post=(origin:string,path:string,data:object,token?:string)=>fetch(origin+path,{method:"POST",headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},body:JSON.stringify(data)});
     // Return a fresh route using the real resolver contract and never expose admin endpoints.
+    const login=await post(internal,"/admin/v1/sign-in",{email:actor.email,password:"local-test-password"});
+    assert.equal(login.status,200);assert.equal((await login.json()).sessionToken,"fresh.signed");
+    assert.equal((await post(internal,"/admin/v1/sign-in",{email:"stranger@example.com",password:"local-test-password"})).status,401);
+    assert.equal((await post(internal,"/admin/v1/sign-in",{email:actor.email,password:"wrong"})).status,401);
+    assert.equal((await post(internal,"/admin/v1/sign-out",{},"fresh.signed")).status,200);
+    assert.equal((await post(publicOrigin,"/admin/v1/sign-in",{email:actor.email,password:"local-test-password"})).status,404);
     const response=await post(publicOrigin,"/api/v1/resolve",{code:a.route.code,protocolVersion:1});assert.equal(response.status,200);
     assert.equal((await response.json()).route.instanceId,aa.id);
     assert.equal((await post(publicOrigin,"/admin/v1/list",{query:"",offset:0})).status,404);

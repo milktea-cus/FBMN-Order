@@ -1,10 +1,11 @@
 import {Registry} from "./registry";
 import {Connector} from "./connector";
 import {AdminAuth} from "./admin-auth";
-import {server,limitedJson} from "./http";
+import {server,limitedJson,Limiter} from "./http";
 import {Fault,object,exact,instanceId,integer,string,secret,digest,matches,denied,missing,invalid,checkedOrigin,publicLogo} from "./validation";
 export function controlService(registry:Registry,connector:Connector,admin:AdminAuth,resolverSecret:string){
   const hash=digest(secret(resolverSecret));
+  const loginLimit=new Limiter();
   return server(async(req,path,body,bearer)=>{
     if(req.method==="GET"&&path==="/health")return {ok:true};
     if(req.method!=="POST")throw missing();
@@ -15,6 +16,12 @@ export function controlService(registry:Registry,connector:Connector,admin:Admin
       if(!bearer||!matches(bearer,hash))throw denied();return registry.resolve(body);
     }
     if(!path.startsWith("/admin/v1/"))throw missing();
+    if(path==="/admin/v1/sign-in"){
+      if(bearer!==undefined)throw denied();
+      loginLimit.check(req.socket.remoteAddress??"unknown",10);
+      return admin.signIn(body);
+    }
+    if(path==="/admin/v1/sign-out"){exact(object(body),[]);return admin.signOut(bearer);}
     const read=path==="/admin/v1/list"||path==="/admin/v1/detail";
     const actor=await admin.verify(bearer,!read);
     const b=object(body);
