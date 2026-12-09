@@ -40,7 +40,9 @@ function inventoryFor(v:unknown):Metadata {
     else if(k==="repoFullName")ok=/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(x);
     else if(k==="displayName")ok=x.length<=100&&x===x.trim();
     else if(k==="tursoUrl")ok=/^libsql:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.turso\.io$/.test(x);
-    else if(k==="neonAuthUrl")ok=/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.neon\.tech\/[a-zA-Z0-9_-]+\/auth$/.test(x);
+    // Match readNeonConfig's supported provider host/path forms, retaining
+    // canonical HTTPS syntax (no userinfo, port, query or fragment).
+    else if(k==="neonAuthUrl")ok=/^https:\/\/[a-z0-9-]+\.neonauth\.[a-z0-9.-]+\.neon\.(tech|build)\/[a-zA-Z0-9_-]+\/auth\/?$/.test(x);
     else if(k==="cloudflareAccountId")ok=/^[a-f0-9]{32}$/.test(x);
     else if(k==="adminApplicationId")ok=/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/.test(x)&&!["vn.fbmn.order","vn.fbmn.control"].includes(x);
     else if(k==="adminSignerSha256")ok=/^[a-f0-9]{64}$/.test(x);

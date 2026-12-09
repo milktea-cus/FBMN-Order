@@ -19,7 +19,7 @@ function fixture(id:string):ConnectorConfig{
     FBMN_CONTROL_WRAP_KEY:token(),FBMN_CONTROL_ENROLLMENT_SECRET:token(),
     FBMN_CONTROL_INVENTORY_JSON:JSON.stringify({repoId:id==="npp-a"?1:2,repoOwnerId:1,releaseIssue:2,repoFullName:"test/"+id,displayName:id,
       apiOrigin:"https://"+id+".example.com",pagesOrigin:"https://"+id+".pages.dev",tursoUrl:"libsql://"+id+".turso.io",
-      neonAuthUrl:"https://"+id+".neon.tech/neondb/auth",adminApplicationId:"vn.fbmn."+id.replace("-","")})};
+      neonAuthUrl:"https://ep-"+id+".neonauth.us-east-1.aws.neon.tech/neondb/auth",adminApplicationId:"vn.fbmn."+id.replace("-","")})};
   return readConnectorConfig(env)!;
 }
 function migrate(file:string){
@@ -43,8 +43,14 @@ test("Connector rejects unknown metadata, secret-bearing URLs and absent product
   assert.throws(()=>readConnectorConfig({...base,FBMN_CONTROL_INVENTORY_JSON:JSON.stringify({...c.inventory,dbToken:token()})}));
   assert.throws(()=>readConnectorConfig({...base,FBMN_CONTROL_INVENTORY_JSON:JSON.stringify({...c.inventory,apiOrigin:"https://a.example.com?token=x"})}));
   assert.throws(()=>readConnectorConfig({...base,FBMN_CONTROL_ORIGIN:"http://control.example.com",FBMN_CONTROL_INVENTORY_JSON:JSON.stringify(c.inventory)}));
+  const neonUrl="https://ep-npp-a.neonauth.us-east-1.aws.neon.build/neondb/auth/";
+  const configWith=(neonAuthUrl:string)=>readConnectorConfig({...base,FBMN_CONTROL_INVENTORY_JSON:JSON.stringify({...c.inventory,neonAuthUrl})});
+  assert.equal(configWith(neonUrl)?.inventory.neonAuthUrl,neonUrl);
+  for(const url of [neonUrl+"?token=x",neonUrl+"#token",neonUrl.replace("https://","https://user:password@"),
+    neonUrl.replace(".build/",".build.evil.example/"),neonUrl.replace(".build/",".build:8443/"),"https://npp-a.neon.tech/neondb/auth"])
+    assert.throws(()=>configWith(url));
 });
-test("two independent NPPs: enrollment/rotation lost response, command ordering, ACK retry, verified owner and outage",async()=>{
+test("two independent NPPs: enrollment/rotation lost response, command ordering, ACK retry, verified owner and outage",async t=>{
   const dir=mkdtempSync(join(tmpdir(),"fbmn-control-"));
   const a=migrate(join(dir,"a.db")),b=migrate(join(dir,"b.db"));
   const ca=fixture("npp-a"),cb=fixture("npp-b");
@@ -128,18 +134,31 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
     await send(cmd(ca.instanceId,3,"OWNER_REPLACE",{expectedOwnerId:owner,email:incomingEmail,
       subject:"neon-owner-next",claimUntil:new Date(Date.now()+3600000).toISOString()}));
     const customer=await a.customer.create({data:{name:"Manual customer"}});
-    const neon=new NeonAuth({baseUrl:"https://npp-a.neon.tech/neondb/auth",origin:"https://npp-a.pages.dev"},async(input,init)=>{
+    // Preserve the actual issuance time for each session and use a controllable
+    // clock so the strict post-transfer session fence is deterministic.
+    t.mock.timers.enable({apis:["Date"],now:Date.now()+100});
+    const sessions=new Map<string,{next:boolean;createdAt:Date}>();
+    const issue=(next:boolean,age=0)=>{
+      const token=randomUUID()+".signed";
+      sessions.set(token,{next,createdAt:new Date(Date.now()-age)});
+      return token;
+    };
+    const oldSession=issue(false),customerSession=issue(true);
+    let nextSignInAge=300001,issuedSession="";
+    const neon=new NeonAuth({baseUrl:String(ca.inventory.neonAuthUrl),origin:"https://npp-a.pages.dev"},async(input,init)=>{
       if(new URL(String(input)).pathname.endsWith("/sign-in/email")){
         const email=JSON.parse(String(init?.body)).email;
         if(email!==incomingEmail)return Response.json({code:"INVALID_PASSWORD"},{status:401});
-        return Response.json({}, {headers:{"Set-Cookie":"__Secure-neon-auth.session_token=next-owner.signed; Secure; HttpOnly"}});
+        issuedSession=issue(true,nextSignInAge);
+        return Response.json({}, {headers:{"Set-Cookie":"__Secure-neon-auth.session_token="+issuedSession+"; Secure; HttpOnly"}});
       }
       if(new URL(String(input)).pathname.endsWith("/sign-out"))return Response.json({ok:true});
-      const cookie=new Headers(init?.headers).get("cookie")??"";
-      const next=cookie.includes("next-owner.signed");
-      const subject=next?"neon-owner-next":"neon-owner-a";
-      return Response.json({user:{id:subject,email:next?incomingEmail:"owner@example.com",name:"Fixture",emailVerified:true},
-        session:{userId:subject,createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString()}});
+      const token=new Headers(init?.headers).get("cookie")?.split("=")[1]??"";
+      const session=sessions.get(token);
+      if(!session)return Response.json(null);
+      const subject=session.next?"neon-owner-next":"neon-owner-a";
+      return Response.json({user:{id:subject,email:session.next?incomingEmail:"owner@example.com",name:"Fixture",emailVerified:true},
+        session:{userId:subject,createdAt:session.createdAt.toISOString(),expiresAt:new Date(session.createdAt.getTime()+86400000).toISOString()}});
     });
     const server=createApi(async()=>{},createAuthRoutes(a,neon));
     server.listen(0,"127.0.0.1");await once(server,"listening");
@@ -152,21 +171,33 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
     };
     let replacementId:string;
     try{
-      const activation=await call("admin/customers/"+customer.id+"/activation","old-owner.signed",{operationId:randomUUID(),email:incomingEmail});
+      const activation=await call("admin/customers/"+customer.id+"/activation",oldSession,{operationId:randomUUID(),email:incomingEmail});
       assert.equal(activation.status,409);assert.equal(activation.data.error,"email_in_use");
       assert.equal(await a.customerActivation.count({where:{email:incomingEmail}}),0);
-      assert.equal((await call("admin/staff/invite","old-owner.signed",{email:incomingEmail})).status,409);
-      assert.equal((await call("me","next-owner.signed")).status,403);
-      const first=await call("auth/admin-login","next-owner.signed",{email:incomingEmail,password:"fixture-password"});
+      assert.equal((await call("admin/staff/invite",oldSession,{email:incomingEmail})).status,409);
+      assert.equal((await call("me",customerSession)).status,403);
+      const login={email:incomingEmail,password:"fixture-password"};
+      const stale=await call("auth/admin-login",customerSession,login);
+      assert.equal(stale.status,403);assert.equal(stale.data.error,"account_unavailable");
+      assert.equal(await a.controlOwnerInvite.count(),1);
+      assert.equal((await a.adminGrant.findUniqueOrThrow({where:{ownerSlot:"OWNER"}})).userId,owner);
+      nextSignInAge=0;
+      const first=await call("auth/admin-login",customerSession,login);
+      const claimingSession=issuedSession;
       assert.equal(first.status,409);assert.equal(first.data.error,"owner_relogin_required");
       assert.equal(await a.controlOwnerInvite.count(),0);
       assert.equal(await a.adminGrant.count(),1);
       replacementId=(await a.adminGrant.findUniqueOrThrow({where:{ownerSlot:"OWNER"}})).userId;
       assert.notEqual(replacementId,owner);
       assert.equal((await a.user.findUniqueOrThrow({where:{id:owner}})).active,false);
-      await new Promise(resolve=>setTimeout(resolve,5));
-      assert.equal((await call("auth/admin-login","next-owner.signed",{email:incomingEmail,password:"fixture-password"})).status,200);
-    }finally{server.close();await once(server,"close");}
+      // Even a provider response for the claiming session cannot cross the
+      // new Owner grant's sessionValidAfter fence.
+      assert.equal((await call("admin/session",claimingSession)).status,403);
+      assert.equal((await call("admin/session",oldSession)).status,403);
+      t.mock.timers.tick(1);
+      assert.equal((await call("auth/admin-login",customerSession,login)).status,200);
+      assert.notEqual(issuedSession,claimingSession);
+    }finally{t.mock.timers.reset();server.close();await once(server,"close");}
     await send(cmd(ca.instanceId,4,"OWNER_LOCK",{expectedOwnerId:replacementId}));
     assert.equal((await a.user.findUniqueOrThrow({where:{id:owner}})).active,false);
     await send(cmd(ca.instanceId,5,"PAUSE",{expectedAccessRevision:2}));
