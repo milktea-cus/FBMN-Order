@@ -17,6 +17,14 @@ class CustomerRelayContractTest {
         assertTrue(Signature.getInstance("SHA256withECDSA").apply { initVerify(key.public); update(text.toByteArray()) }.verify(bytes))
         assertFalse(Signature.getInstance("SHA256withECDSA").apply { initVerify(key.public); update(text.replace("npp-a","npp-b").toByteArray()) }.verify(bytes))
     }
+    @Test fun cleanupOnlySignsKnownAndPossibleCasEpochs() {
+        assertEquals(listOf(1),CustomerRelayContract.cleanupRevisions(null,0))
+        assertEquals(listOf(4,5),CustomerRelayContract.cleanupRevisions(4,4))
+        assertEquals(listOf(2,7,8),CustomerRelayContract.cleanupRevisions(2,7))
+        assertEquals(listOf(4),CustomerRelayContract.cleanupRevisions(4,null))
+        assertEquals(listOf(Int.MAX_VALUE-1),CustomerRelayContract.cleanupRevisions(null,Int.MAX_VALUE-1))
+        assertTrue(CustomerRelayContract.cleanupRevisions(null,null).isEmpty())
+    }
     @Test fun staleOrForeignRefreshCannotReachTheCurrentBinding() {
         val data=mapOf("kind" to "refresh","instanceId" to "npp-a","bindingRevision" to "7")
         assertTrue(CustomerRelayContract.refresh(data,"npp-a",7))

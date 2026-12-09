@@ -43,6 +43,13 @@ internal object CustomerRelayContract {
             when (it) { null -> "null"; is Int -> it.toString(); else -> "\"$it\"" }
         }
     }
+    // A registration can only commit its signed expected revision + 1.
+    // Include the base as well for recovery of an already-active remote row.
+    // The caller MUST confirm the actual active revision before sending an
+    // unacknowledged candidate; this list alone is not proof of commitment.
+    fun cleanupRevisions(acknowledged:Int?, attempted:Int?):List<Int> =
+        listOfNotNull(acknowledged,attempted,attempted?.takeIf { it<Int.MAX_VALUE-1 }?.plus(1))
+            .filter { it in 1 until Int.MAX_VALUE }.distinct()
     fun refresh(data: Map<String,String>, instanceId: String, revision: Int): Boolean =
         revision > 0 && data.keys == setOf("kind", "instanceId", "bindingRevision") &&
             data["kind"] == "refresh" && data["instanceId"] == instanceId && data["bindingRevision"] == revision.toString()

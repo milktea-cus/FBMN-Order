@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tando/core/auth_api.dart';
@@ -41,7 +42,8 @@ class RelayApi implements AuthApi,CustomerPushTarget{
       return AuthReply({'bindingRevision':revision,'active':true});
     }
     if(endpoint=='revoke'){
-      return AuthReply({'bindingRevision':revision+1,'active':false},token:'logout-renewal');
+      if(body['expectedRevision']==revision&&active){revision++;active=false;}
+      return AuthReply({'bindingRevision':revision,'active':active},token:'logout-renewal');
     }
     throw const AuthFailure('invalid_response');
   }
@@ -51,6 +53,18 @@ class NativeFixture{
   final installation='a'*64;
   bool active=false,tokenCurrent=false,nonceReady=false,wrongInstance=false,bindResult=true;
   int revision=0,binds=0;
+  int? attempted;
+  Map<String,Object?>? cleanup;
+  Map<String,Object?> signed(int epoch)=>{'instanceId':'npp-a','userId':'customer-a',
+    'installationId':installation,'expectedRevision':epoch,'signature':'native-fixture'};
+  void invalidate(){
+    final ack=active?revision:null;
+    cleanup={'scope':'npp-a|https://api-a.example.com|https://auth-a.example.com/db/auth',
+      'status':attempted==null?null:signed(0),'fallback':ack==null?null:signed(ack),
+      'candidates':<int>{?ack,?attempted,if(attempted!=null)attempted!+1}
+        .where((epoch)=>epoch>0).map(signed).toList()};
+    active=false;attempted=null;revision=0;
+  }
   Future<void> Function(String)? after;
   Future<Object?> invoke(MethodCall call)async{
     calls.add(call);
@@ -66,6 +80,7 @@ class NativeFixture{
       expect(args['generation'],'local-generation-a');
       expect(args.containsKey('challengeNonce'),isFalse);
       if(args['challengeId']!=null&&!nonceReady){return null;}
+      if(args['endpoint']!='status'){attempted=args['expectedRevision'] as int;}
       return {'instanceId':wrongInstance?'npp-b':'npp-a','installationId':installation,
         'userId':'customer-a','expectedRevision':args['expectedRevision'],
         'requestId':'request-${calls.length}','issuedAt':DateTime.now().toUtc().toIso8601String(),
@@ -75,12 +90,11 @@ class NativeFixture{
         if(args['challengeId']!=null)'challengeNonce':'A'*43};
     }
     if(call.method=='customerBind'){
-      binds++;revision=args['bindingRevision'] as int;active=bindResult;return bindResult;
+      binds++;revision=args['bindingRevision'] as int;active=bindResult;attempted=null;return bindResult;
     }
     if(call.method=='customerCurrent'){return active&&revision==args['bindingRevision'];}
     if(call.method=='customerRevoke'){
-      return {'instanceId':'npp-a','userId':'customer-a','installationId':installation,'expectedRevision':revision,
-        'signature':'pre-signed-revoke-only'};
+      final snapshot=cleanup;cleanup=null;return snapshot;
     }
     throw StateError('Unexpected native method ${call.method}');
   }
@@ -157,10 +171,61 @@ void main(){
     expect(waits,80);expect(native.binds,0);expect(api.calls,['status','register','challenge']);
   });
   test('native logout routes a pre-signed revoke only to the selected NPP and keeps renewal for sign-out',()async{
-    final api=RelayApi();native.revision=3;
+    final api=RelayApi()..revision=3..active=true;
+    native.revision=3;native.active=true;native.invalidate();
     expect(await PushDevice.revoke(api,'session-a'),'logout-renewal');
     expect(api.calls,['revoke']);expect(api.bodies.single['expectedRevision'],3);
     expect(native.calls.map((c)=>c.method),['customerRevoke']);
+  });
+  for(final previous in [0,4]){
+    test('logout drains a committed but unacknowledged registration (previous $previous)',()async{
+      final api=RelayApi()..known=true..revision=previous..active=(previous>0)..renew=true;
+      native.revision=previous;native.active=previous>0;
+      final dispatched=Completer<void>(),release=Completer<void>();
+      api.after=(endpoint)async{
+        if(endpoint=='register'){dispatched.complete();await release.future;}
+      };
+      final session=SessionManager(api,MemoryStore(),'session-a',onInvalid:(_)=>fail('Unexpected invalidation'),
+        onStorageFailure:()=>fail('Storage'));
+      final registration=registerCustomerPush(session,'session-a','customer-a',current:()=>true);
+      final rejected=expectLater(registration,throwsA(isA<AuthFailure>()));
+      await dispatched.future;
+      await session.close(forSignOut:true);
+      native.invalidate();
+      final drain=session.drainSignOutTokens();
+      release.complete();
+      final tokens=await drain;
+      await rejected;
+      expect(api.revision,previous+1);expect(api.active,isTrue);expect(native.binds,0);
+      expect(await PushDevice.revoke(api,tokens.first),'logout-renewal');
+      expect(api.calls.take(4),['status','register','status','revoke']);
+      expect(api.bodies[3]['expectedRevision'],previous+1);
+      expect(api.tokens[3],'renewed-session');
+      expect(api.active,isFalse);expect(api.revision,previous+2);
+      expect(native.active,isFalse);
+    });
+  }
+  test('an uncommitted attempted epoch is never blindly revoked',()async{
+    final api=RelayApi()..revision=4..active=true;
+    native.revision=4;native.active=true;native.attempted=4;native.invalidate();
+    await PushDevice.revoke(api,'session-a');
+    expect(api.calls,['status','revoke']);
+    expect(api.bodies.last['expectedRevision'],4);
+    expect(api.active,isFalse);
+  });
+  test('unavailable status only revokes the acknowledged epoch, not the candidate',()async{
+    final api=RelayApi()..revision=4..active=true;
+    api.after=(endpoint)async{if(endpoint=='status'){throw const AuthFailure('unavailable',503);}};
+    native.revision=4;native.active=true;native.attempted=4;native.invalidate();
+    await PushDevice.revoke(api,'session-a');
+    expect(api.calls,['status','revoke']);
+    expect(api.bodies.last['expectedRevision'],4);
+  });
+  test('first registration with no committed epoch never sends a speculative revoke',()async{
+    final api=RelayApi();
+    native.attempted=0;native.invalidate();
+    expect(await PushDevice.revoke(api,'session-a'),'session-a');
+    expect(api.calls,['status']);
   });
   test('scoped NPP transport retains native auth capabilities and fences foreign Relay requests',()async{
     final now=DateTime.now().toUtc();

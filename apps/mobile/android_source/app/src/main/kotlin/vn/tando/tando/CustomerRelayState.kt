@@ -34,7 +34,9 @@ internal object CustomerRelayState {
     private var preparedToken:Pair<String,String>? = null
     private var pending:Pending? = null
     private val nonces = LinkedHashMap<String,Nonce>()
-    private var cleanup:Pair<Long,Map<String,Any?>>? = null
+    // Snapshot only the old identity and bounded epochs, never its session or token.
+    private data class Cleanup(val until:Long, val state:JSONObject, val acknowledged:Int?, val pendingRevision:Int?)
+    private var cleanup:Cleanup? = null
     private fun allowed(context:Context) = context.packageName == "vn.fbmn.order"
     private fun file(context:Context) = AtomicFile(File(context.noBackupFilesDir,"fbmn-customer-push-v1"))
     private fun hash(value:ByteArray) = MessageDigest.getInstance("SHA-256").digest(value)
@@ -85,6 +87,8 @@ internal object CustomerRelayState {
     @Synchronized fun begin(context:Context,scope:String,userId:String):Pair<String,String> {
         CustomerRelayContract.scopeInstance(scope); require(CustomerRelayContract.opaque.matches(userId))
         val state=read(context)
+        // A new preparation must never inherit the previous login's cleanup capability.
+        cleanup=null
         val identity=identity(!state.has("installationId"))
         if(state.has("installationId")) check(state.getString("installationId")==identity.first)
         if(state.optString("scope")!=scope || state.optString("userId")!=userId) {
@@ -155,8 +159,15 @@ internal object CustomerRelayState {
     @Synchronized fun invalidate(context:Context) {
         val state=read(context)
         try {
-            if(state.getBoolean("active") && state.getInt("bindingRevision")>0 && hasSession(context,state))
-                cleanup=Pair(System.currentTimeMillis()+60000,signed(state,"revoke",state.getInt("bindingRevision"),null))
+            if(hasSession(context,state) && state.has("installationId")) {
+                val acknowledged=state.getInt("bindingRevision").takeIf { state.getBoolean("active") && it>0 }
+                val attempted=pending?.takeIf { it.generation==state.getString("generation") }?.revision
+                // The register response may still be in flight. Retain only the old
+                // identity and possible epochs; actual proofs are signed after drain.
+                cleanup=if(acknowledged!=null || attempted!=null)
+                    Cleanup(System.currentTimeMillis()+180000,JSONObject(state.toString()),acknowledged,attempted)
+                    else null
+            }
         }catch(_:Exception) { /* Local invalidation must not depend on remote cleanup. */ }
         state.put("generation",UUID.randomUUID().toString()).put("active",false).put("bindingRevision",0)
         for(key in listOf("scope","userId","tokenHash","marker")) state.remove(key)
@@ -169,7 +180,15 @@ internal object CustomerRelayState {
     }
     @Synchronized fun takeRevoke(context:Context):Map<String,Any?>? {
         require(allowed(context)); val old=cleanup; cleanup=null
-        return old?.takeIf { it.first>System.currentTimeMillis() }?.second
+        if(old==null || old.until<=System.currentTimeMillis()) return null
+        // No session, nonce or register proof survives invalidation. A new begin
+        // clears this one-use snapshot. Status must confirm an attempted epoch
+        // before Flutter sends any revoke other than the acknowledged fallback.
+        val revisions=CustomerRelayContract.cleanupRevisions(old.acknowledged,old.pendingRevision)
+        return mapOf("scope" to old.state.getString("scope"),
+            "status" to old.pendingRevision?.let { signed(old.state,"status",0,null) },
+            "fallback" to old.acknowledged?.let { signed(old.state,"revoke",it,null) },
+            "candidates" to revisions.map { signed(old.state,"revoke",it,null) })
     }
     @Synchronized fun marker(context:Context):String? {
         val state=read(context)
