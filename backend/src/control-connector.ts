@@ -1,13 +1,13 @@
 import {createCipheriv,createDecipheriv,randomBytes,randomUUID} from "node:crypto";
 import type {PrismaClient,ControlConnectorState} from "@prisma/client";
-import {parseImageOrigin} from "./config";
+import {parseImageOrigin,readDatabaseUrl} from "./config";
 import {applyControlCommand,exact,integer,object} from "./control-commands";
 
 const local="local";
 const prefix="/v1/connector/";
 const rotationAge=30*86400000;
 const invalid=()=>new Error("Invalid Control Connector configuration or response");
-type Metadata=Record<string,string|number>;
+export type Metadata=Record<string,string|number>;
 export type ConnectorConfig={instanceId:string;origin:string;inventory:Metadata;buildSha:string;wrapKey:Buffer;enrollmentSecret?:string};
 function isSecret(v:unknown):v is string {
   return typeof v==="string"&&/^[A-Za-z0-9_-]{43}$/.test(v)&&Buffer.from(v,"base64url").toString("base64url")===v;
@@ -18,14 +18,14 @@ function checkedOrigin(v:unknown):string {
   if(typeof v!=="string"||!parseImageOrigin(v))throw invalid();
   return v;
 }
-function inventoryFor(v:unknown):Metadata {
+export function inventoryFor(v:unknown):Metadata {
   const raw=object(v);
   const out:Metadata={};
-  const numbers=["repoId","repoOwnerId","releaseIssue"];
+  const numbers=["repoId","repoOwnerId","releaseIssue","releaseActorId"];
   const origins=["apiOrigin","pagesOrigin","imageOrigin","releaseOrigin"];
-  const ids=["prismaProjectId","prismaServiceId","pagesProject","imageWorker","imageBucket","releaseWorker","releaseBucket",
+  const ids=["prismaWorkspaceId","prismaProjectId","prismaServiceId","pagesProject","imageWorker","imageBucket","releaseWorker","releaseBucket",
     "neonProjectId","firebaseAdminProjectId","databaseProjectId","databaseId","backupReference"];
-  const allowed=new Set([...numbers,...origins,...ids,"repoFullName","displayName","tursoUrl","neonAuthUrl",
+  const allowed=new Set([...numbers,...origins,...ids,"repoFullName","repoOwnerType","displayName","tursoUrl","neonAuthUrl",
     "cloudflareAccountId","adminApplicationId","adminSignerSha256","firebaseAdminAppId","adminVersion","backupStatus","backupAt"]);
   for(const [k,x] of Object.entries(raw)){
     if(!allowed.has(k))throw invalid();
@@ -38,6 +38,7 @@ function inventoryFor(v:unknown):Metadata {
     let ok=false;
     if(ids.includes(k))ok=id.test(x);
     else if(k==="repoFullName")ok=/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(x);
+    else if(k==="repoOwnerType")ok=x==="User"||x==="Organization";
     else if(k==="displayName")ok=x.length<=100&&x===x.trim();
     else if(k==="tursoUrl")ok=/^libsql:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.turso\.io$/.test(x);
     // Match readNeonConfig's supported provider host/path forms, retaining
@@ -55,6 +56,8 @@ function inventoryFor(v:unknown):Metadata {
   }
   for(const k of ["repoId","repoOwnerId","releaseIssue","repoFullName","displayName","apiOrigin","pagesOrigin","tursoUrl","neonAuthUrl","adminApplicationId"])
     if(!Object.hasOwn(out,k))throw invalid();
+  if(out.repoOwnerType!==undefined&&out.releaseActorId!==undefined&&
+    ((out.repoOwnerType==="User")!==(out.repoOwnerId===out.releaseActorId)))throw invalid();
   return out;
 }
 export function readConnectorConfig(env:NodeJS.ProcessEnv):ConnectorConfig|undefined{
@@ -70,10 +73,10 @@ export function readConnectorConfig(env:NodeJS.ProcessEnv):ConnectorConfig|undef
     if(!env.FBMN_CONTROL_INVENTORY_JSON||env.FBMN_CONTROL_INVENTORY_JSON.length>16384)throw invalid();
     inventory=inventoryFor(JSON.parse(env.FBMN_CONTROL_INVENTORY_JSON));
   }catch{throw invalid();}
-  // Only protected runtime inventory is used. Never accept inventory from customers,
-  // Control commands, HTTP headers, free-form JSON or environment variable enumeration.
+  // Inventory comes only from reviewed deployment configuration. Never accept it
+  // from customers, Control commands, HTTP headers or environment enumeration.
   if(origin===inventory.apiOrigin||origin===inventory.pagesOrigin)throw invalid();
-  if(production&&(inventory.tursoUrl!==env.TURSO_DATABASE_URL||
+  if(production&&(inventory.tursoUrl!==readDatabaseUrl(env)||
       inventory.neonAuthUrl!==env.NEON_AUTH_BASE_URL||
       inventory.pagesOrigin!==env.FBMN_AUTH_ORIGIN||
       inventory.imageOrigin!==env.FBMN_IMAGE_ORIGIN||
@@ -97,7 +100,7 @@ function generate(c:ConnectorConfig){
 function unbox(c:ConnectorConfig,credentialId:string,box:string):string{
   try{
     const b=Buffer.from(box,"base64url");
-    if(b.length!==71)throw invalid(); // 12-byte nonce + 16-byte tag + 43-byte secret
+    if(b.length!==71)throw invalid();
     const decipher=createDecipheriv("aes-256-gcm",c.wrapKey,b.subarray(0,12));
     decipher.setAAD(aad(c,credentialId));decipher.setAuthTag(b.subarray(12,28));
     const secret=Buffer.concat([decipher.update(b.subarray(28)),decipher.final()]).toString("utf8");
@@ -159,8 +162,7 @@ async function call(c:ConnectorConfig,endpoint:Endpoint,a:Auth,payload:Record<st
 }
 async function enroll(db:PrismaClient,c:ConnectorConfig,s:ControlConnectorState,transport:typeof fetch,signal?:AbortSignal){
   const candidate=auth(c,s);
-  // Confirm first: if Control consumed the enrollment code but its response was
-  // lost, the durable candidate is already authenticated; do not consume a new code.
+  // Recover a committed enrollment without consuming a second pairing code.
   try{await call(c,"confirm",candidate,{},transport,signal);}
   catch(e){
     if(!(e instanceof Unauthorized)||!c.enrollmentSecret)throw e;
@@ -188,8 +190,7 @@ async function rotate(db:PrismaClient,c:ConnectorConfig,s:ControlConnectorState,
   try{await call(c,"confirm",next,{},transport,signal);}
   catch(e){
     if(!(e instanceof Unauthorized))throw e;
-    // Control must atomically swap the credential hash and revoke the previous
-    // credential. Retrying with the candidate recovers from a lost response.
+    // Control atomically swaps the credential; confirm recovers a lost response.
     await call(c,"rotate",auth(c,s),{nextCredentialId:nextId,nextCredential:next.secret,nextGeneration:next.generation},transport,signal);
   }
   await db.$transaction(async tx=>{

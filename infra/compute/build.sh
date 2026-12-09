@@ -13,6 +13,10 @@ npm --prefix ../../backend run build
 rm -rf dist
 mkdir -p dist/src dist/node_modules/.prisma
 cp -R ../../backend/dist/src/. dist/src/
+# Optional generated, strictly allowlisted public metadata. No runtime secrets.
+if [ -f ../../backend/dist/instance.public.json ]; then
+  cp ../../backend/dist/instance.public.json dist/instance.public.json
+fi
 cp service.mjs runtime.mjs dist/
 # Bind the actual checked-out revision to the shipped bundle, not a caller header.
 revision="$(git rev-parse HEAD)"

@@ -1,4 +1,5 @@
 import { readConfig, readImageOrigin } from "./config";
+import { loadPublicRuntime } from "./public-runtime";
 import { createDb } from "./db";
 import { createApi } from "./server";
 import { NeonAuth, readNeonConfig } from "./neon-auth";
@@ -8,7 +9,8 @@ import { createFcmSender, startPushWorker } from "./push-worker";
 import {createWebPushSender,validPushEdgeKey} from "./web-push";
 import {readConnectorConfig,prepareConnector,startControlConnector} from "./control-connector";
 
-export async function startApi(env: NodeJS.ProcessEnv) {
+export async function startApi(inputEnv: NodeJS.ProcessEnv) {
+  const env = loadPublicRuntime(inputEnv);
   const config = readConfig(env);
   const imageOrigin = readImageOrigin(env);
   const neonConfig = readNeonConfig(env);
