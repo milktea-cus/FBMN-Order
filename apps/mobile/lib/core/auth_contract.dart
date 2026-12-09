@@ -1,7 +1,9 @@
-// A price approval denial is a business restriction, not loss of identity.
+// These specific capability denials follow successful identity checks.
 // Other 401/403 replies must never supply a replacement credential.
 bool sessionRenewalAllowed(int status, Object? code) =>
-    status != 401 && (status != 403 || code == 'price_approval_required');
+    status != 401 && (status != 403 || const {
+      'price_approval_required', 'customer_push_relay_required', 'catalog_owner_required',
+    }.contains(code));
 
 class AuthFailure implements Exception {
   const AuthFailure(this.code, [this.status = 0, this.renewedToken]);
@@ -28,6 +30,8 @@ class AuthFailure implements Exception {
     'customer_already_linked' => 'Khách đã có tài khoản. Tải lại hồ sơ.',
     'customer_changed' || 'customer_conflict' => 'Hồ sơ đã thay đổi hoặc yêu cầu bị trùng. Tải lại dữ liệu.',
     'price_approval_required' => 'Tài khoản đang chờ duyệt xem giá. Vui lòng liên hệ nhà phân phối.',
+    'customer_push_relay_required' => 'Thông báo đẩy cho khách hàng chưa được kích hoạt.',
+    'catalog_owner_required' => 'Chỉ chủ nhà phân phối được cập nhật ảnh danh mục.',
     'price_access_not_ready' => 'Chưa sẵn sàng quản lý quyền xem giá. Vui lòng thử lại.',
     'direct_sales_not_ready' => 'Chưa sẵn sàng bán hàng trực tiếp. Vui lòng thử lại.',
     'npp_paused' => 'Nhà phân phối đang tạm ngừng hoạt động. Vui lòng thử lại sau.',

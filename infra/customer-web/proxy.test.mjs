@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {handleRequest} from "./proxy.mjs";
 const WEB_ORIGIN = "https://app.example.invalid";
-const env = {FBMN_WEB_ORIGIN:WEB_ORIGIN,TANDO_API_ORIGIN:"https://api.example.invalid",TANDO_AUTH_ORIGIN:"https://auth.example.invalid"};
+const env = {FBMN_WEB_ORIGIN:WEB_ORIGIN,FBMN_API_ORIGIN:"https://api.example.invalid"};
 const cookie = "__Host-tando-session";
 const flags = "; Path=/; Secure; HttpOnly; SameSite=Strict";
 const customer = {id:"customer1",role:"CUSTOMER",email:"a@example.invalid"};
@@ -36,8 +36,8 @@ test("login, account binding, renewal, error and logout do not expose credential
   const calls=[];
   const provider=async(url,init)=>{
     calls.push({url,headers:init.headers,body:init.body});
-    assert.ok(url.startsWith(env.TANDO_API_ORIGIN+"/api/v1/"));
-    assert.equal(init.headers.get("origin"),env.TANDO_AUTH_ORIGIN);
+    assert.ok(url.startsWith(env.FBMN_API_ORIGIN+"/api/v1/"));
+    assert.equal(init.headers.get("origin"),WEB_ORIGIN);
     assert.equal(init.headers.get("authorization"),null);
     if(url.endsWith("/auth/login"))return Response.json({user:customer},{headers:header("first.signed")});
     if(url.endsWith("/auth/logout"))throw Error("provider outage");
@@ -143,10 +143,10 @@ test("Web Push generation comes from matched cookie; stale tabs cannot bind or r
     assert.equal(init.headers.get("x-tando-push-edge"),"a".repeat(64));
     assert.equal(init.headers.get("x-tando-account"),"customer1");
     assert.equal(init.headers.get("cookie"),cookie+"=fixture.signed");
-    assert.ok(url.startsWith(env.TANDO_API_ORIGIN+"/api/v1/me/web-push/"));
+    assert.ok(url.startsWith(env.FBMN_API_ORIGIN+"/api/v1/me/web-push/"));
     return Response.json({ok:true});
   };
-  const pushEnv={...env,TANDO_WEB_PUSH_EDGE_KEY:"a".repeat(64)};
+  const pushEnv={...env,FBMN_WEB_PUSH_EDGE_KEY:"a".repeat(64)};
   assert.equal((await handleRequest(request("/api/v1/me/web-push/register",
     {method:"POST",body:{endpoint},headers}),env,upstream)).status,503);
   assert.equal((await handleRequest(request("/api/v1/me/web-push/register",
@@ -162,14 +162,14 @@ test("matched logout revokes push even without local binding; failed revoke neve
   const gen="12345678-1234-4234-8234-123456789abc";
   const headers={"Cookie":cookie+"=customer1:"+gen+":fixture.signed",
     "X-Tando-Account":"customer1","X-Tando-Login-Id":gen};
-  const pushEnv={...env,TANDO_WEB_PUSH_EDGE_KEY:"a".repeat(64)};
+  const pushEnv={...env,FBMN_WEB_PUSH_EDGE_KEY:"a".repeat(64)};
   for(const failRevoke of [false,true]){
     const seen=[];
     const r=await handleRequest(request("/api/v1/auth/logout",{method:"POST",headers}),pushEnv,async(url,init)=>{
       seen.push(url);
       if(url.endsWith("/web-push/revoke")){
         assert.equal(init.headers.get("x-tando-login-id"),gen);
-        assert.equal(init.headers.get("x-tando-push-edge"),pushEnv.TANDO_WEB_PUSH_EDGE_KEY);
+        assert.equal(init.headers.get("x-tando-push-edge"),pushEnv.FBMN_WEB_PUSH_EDGE_KEY);
         if(failRevoke)throw Error("offline");
         return Response.json({ok:true},{headers:{"Set-Cookie":cookie+"=renewed.signed; Path=/; Secure; HttpOnly; SameSite=Strict"}});
       }
@@ -186,14 +186,14 @@ test("matched logout revokes push even without local binding; failed revoke neve
 
 test("release check uses only the configured issuer and sanitizes upstream proof",async()=>{
   const key="a".repeat(64),revision="b".repeat(40),path="/api/v1/release-check";
-  const bindings={...env,TANDO_WEB_PUSH_EDGE_KEY:key};
+  const bindings={...env,FBMN_WEB_PUSH_EDGE_KEY:key};
   const bad=await handleRequest(request(path),env,()=>{throw Error("must not dispatch")});
   assert.equal(bad.status,503);
   for(const webPush of ["ready","paused"]){
     const result=await handleRequest(request(path,{headers:{Cookie:"fixture","X-Tando-Push-Edge":"wrong","X-Tando-Account":"fixture"}}),bindings,async(url,init)=>{
-      assert.equal(url,env.TANDO_API_ORIGIN+path);assert.equal(init.method,"GET");
+      assert.equal(url,env.FBMN_API_ORIGIN+path);assert.equal(init.method,"GET");
       assert.equal(init.headers.get("x-tando-push-edge"),key);
-      assert.equal(init.headers.get("origin"),env.TANDO_AUTH_ORIGIN);
+      assert.equal(init.headers.get("origin"),WEB_ORIGIN);
       assert.equal(init.headers.get("cookie"),null);assert.equal(init.headers.get("x-tando-account"),null);
       assert.equal(init.redirect,"manual");
       return Response.json({revision,webPush,unexpected:key},{headers:{"Set-Cookie":"fixture"}});
@@ -212,7 +212,7 @@ test("release check uses only the configured issuer and sanitizes upstream proof
 test("manual redirect mode works without a Pages opt-in flag and never consumes redirect cookies",async()=>{
   const gen="12345678-1234-4234-8234-123456789abc";
   const headers={Cookie:cookie+"=customer1:"+gen+":original.signed","X-Tando-Account":"customer1","X-Tando-Login-Id":gen};
-  const bindings={...env,TANDO_WEB_PUSH_EDGE_KEY:"a".repeat(64)};
+  const bindings={...env,FBMN_WEB_PUSH_EDGE_KEY:"a".repeat(64)};
   const seen=[];
   const provider=async(url,init)=>{
     seen.push({url,redirect:init.redirect,cookie:init.headers.get("cookie")});
@@ -224,9 +224,9 @@ test("manual redirect mode works without a Pages opt-in flag and never consumes 
   assert.deepEqual(await logout.json(),{ok:true,outcome:"expired",revocationConfirmed:false});
   assert.match(logout.headers.get("set-cookie"),/Max-Age=0/);
   assert.deepEqual(seen.map(call=>call.url),[
-    env.TANDO_API_ORIGIN+"/api/v1/release-check",
-    env.TANDO_API_ORIGIN+"/api/v1/me/web-push/revoke",
-    env.TANDO_API_ORIGIN+"/api/v1/auth/logout"
+    env.FBMN_API_ORIGIN+"/api/v1/release-check",
+    env.FBMN_API_ORIGIN+"/api/v1/me/web-push/revoke",
+    env.FBMN_API_ORIGIN+"/api/v1/auth/logout"
   ]);
   assert.ok(seen.every(call=>call.redirect==="manual"));
   assert.equal(seen[2].cookie,cookie+"=original.signed");
@@ -234,7 +234,7 @@ test("manual redirect mode works without a Pages opt-in flag and never consumes 
 
 test("unconfigured or inherited Pages and API origins never dispatch",async()=>{
   let calls=0;const upstream=()=>{calls++;throw Error("must not dispatch")};
-  for(const config of [{...env,FBMN_WEB_ORIGIN:undefined},{...env,FBMN_WEB_ORIGIN:"https://tando-web-4kk.pages.dev"},{...env,TANDO_API_ORIGIN:"https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build"}]){
+  for(const config of [{...env,FBMN_API_ORIGIN:undefined,TANDO_API_ORIGIN:"https://api.example.invalid"},{...env,FBMN_WEB_ORIGIN:undefined},{...env,FBMN_WEB_ORIGIN:"https://tando-web-4kk.pages.dev"},{...env,FBMN_API_ORIGIN:"https://ik5uf7pptx22qo81b0vzfr2e.sin.prisma.build"}]){
     assert.equal((await handleRequest(request("/api/v1/auth/login",{method:"POST"}),config,upstream)).status,503);
   }
   assert.equal(calls,0);

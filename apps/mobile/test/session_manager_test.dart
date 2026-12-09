@@ -102,6 +102,25 @@ void main() {
     await session.close();
   });
 
+  test('native push and catalog capability denials preserve validated session renewal', () async {
+    final store=MemoryStore('old.signed');
+    final api=FixtureApi();
+    final session=SessionManager(api,store,'old.signed',
+      onInvalid:(_)=>fail('invalid'),onStorageFailure:()=>fail('storage'));
+    api.reply=(_)async=>throw const AuthFailure('customer_push_relay_required',403,'push-rotated.signed');
+    await expectLater(session.call('/api/v1/me/devices/register',method:'POST',token:session.handle),
+      throwsA(isA<AuthFailure>().having((e)=>e.code,'code','customer_push_relay_required')));
+    expect(store.value,'push-rotated.signed');
+    await expectLater(session.request(session.handle,(_)async=>
+      throw const AuthFailure('catalog_owner_required',403,'staff-rotated.signed')),
+      throwsA(isA<AuthFailure>().having((e)=>e.code,'code','catalog_owner_required')));
+    expect(store.value,'staff-rotated.signed');
+    expect(session.invalidated,isFalse);
+    expect(sessionRenewalAllowed(401,'catalog_owner_required'),isFalse);
+    expect(sessionRenewalAllowed(403,'forbidden'),isFalse);
+    await session.close();
+  });
+
   test('late rejection or success cannot overwrite or invalidate a renewed token', () async {
     final store = MemoryStore('old.signed');
     final api = FixtureApi();

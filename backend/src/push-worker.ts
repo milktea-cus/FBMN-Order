@@ -51,6 +51,8 @@ export function createFcmSender(raw:string|undefined,request:typeof fetch=fetch,
     return cached.token;
   }
   return async message=>{
+    // This is the NPP-specific Admin credential, never the shared Customer credential.
+    if(message.channel!=="ADMIN")return "retry";
     try{
       const token=await access();
       // Only opaque identifiers and a channel. No order/customer/address or price
@@ -88,7 +90,8 @@ export async function enqueuePush(db:PrismaClient,now=new Date(),webPushEnabled=
       AND (u."role"='CUSTOMER' OR EXISTS(SELECT 1 FROM "admin_grants" g WHERE g."userId"=u."id" AND
         (g."role"='OWNER' OR (g."role"='STAFF' AND EXISTS(SELECT 1 FROM "orders" o
           JOIN "customers" c ON c."id"=o."customerId" WHERE o."id"=n."orderId" AND c."assignedStaffId"=u."id")))))
-      AND ((${lane!=="web"?1:0}=1 AND d."active"=1 AND d."token" NOT LIKE 'webpush/%') OR
+      AND ((${lane!=="web"?1:0}=1 AND d."active"=1 AND d."token" NOT LIKE 'webpush/%'
+          AND d."channel"='ADMIN') OR
         (${webPushEnabled&&lane!=="native"?1:0}=1 AND d."active"=0 AND d."channel"='CUSTOMER'
           AND d."id" LIKE 'webpush/%' AND d."token" LIKE 'webpush/endpoint/%' AND
           (CASE WHEN typeof(d."updatedAt") IN ('integer','real') THEN julianday(d."updatedAt"/1000.0,'unixepoch') ELSE julianday(d."updatedAt") END)>=julianday(${browserCutoff})))
@@ -128,7 +131,8 @@ export async function deliverPushBatch(db:PrismaClient,sender:PushSender,now=new
   if((await db.nppAccessState.findUnique({where:{id:"local"},select:{paused:true}}))?.paused!==false)return stats;
   const deviceFilter:Prisma.DeviceTokenWhereInput|undefined=lane==="web"
     ?{token:{startsWith:webTokenPrefix}}
-    :lane==="native"||!webPushEnabled?{NOT:{token:{startsWith:webTokenPrefix}}}:undefined;
+    :lane==="native"?{channel:"ADMIN",NOT:{token:{startsWith:webTokenPrefix}}}
+    :!webPushEnabled?{channel:"ADMIN",NOT:{token:{startsWith:webTokenPrefix}}}:undefined;
   const due:Prisma.PushDeliveryWhereInput={state:"PENDING",nextAttemptAt:{lte:now},OR:[{leaseUntil:null},{leaseUntil:{lt:now}}],
     ...(deviceFilter?{device:{is:deviceFilter}}:{})};
   const rows=await db.pushDelivery.findMany({where:due,orderBy:[{nextAttemptAt:"asc"},{notificationId:"asc"},{deviceId:"asc"}],take:20,
@@ -152,7 +156,7 @@ export async function deliverPushBatch(db:PrismaClient,sender:PushSender,now=new
     const eligible=browser
       ?webPushEnabled&&!d.active&&d.channel==="CUSTOMER"&&d.id.startsWith(webTokenPrefix)&&
         !!decodeWebToken(d.token)&&now.getTime()-d.updatedAt.getTime()<=webPushLeaseMs
-      :d.active;
+      :d.active&&d.channel==="ADMIN";
     // Recheck current role, assignment and pause immediately before provider send.
     // An in-flight provider message carries opaque IDs only; opening still requires scoped API access.
     const state=await db.nppAccessState.findUnique({where:{id:"local"},select:{paused:true}});

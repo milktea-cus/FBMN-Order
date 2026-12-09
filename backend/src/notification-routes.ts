@@ -100,6 +100,7 @@ export function notificationRoutes(db:PrismaClient,neon:NeonAuth) {
       const id=field(b,"installationId",36,36);
       if(!uuid.test(id))throw new ApiError(400,"invalid_field");
       if(registering){
+        if(user.role!=="ADMIN")throw new ApiError(403,"customer_push_relay_required");
         const deviceToken=field(b,"token",4096,16,false);
         if(deviceToken.startsWith(webTokenPrefix)||!/^[A-Za-z0-9_:.~+-]+$/.test(deviceToken))throw new ApiError(400,"invalid_field");
         await db.$transaction(async tx=>{

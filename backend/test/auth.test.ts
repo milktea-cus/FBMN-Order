@@ -12,9 +12,11 @@ const config = {baseUrl: "https://ep-example.neonauth.c-2.us-east-2.aws.neon.tec
 test("Neon configuration is HTTPS, explicit and fail closed", () => {
   assert.equal(readNeonConfig({}), undefined);
   assert.deepEqual(readNeonConfig({NEON_AUTH_BASE_URL: config.baseUrl, TANDO_AUTH_ORIGIN: config.origin}), config);
-  const prod = {NODE_ENV:"production", NEON_AUTH_BASE_URL:config.baseUrl, TANDO_AUTH_ORIGIN:config.origin,
+  const prod = {NODE_ENV:"production", NEON_AUTH_BASE_URL:config.baseUrl, FBMN_AUTH_ORIGIN:config.origin,
     FBMN_EXPECTED_NEON_AUTH_URL:config.baseUrl, FBMN_EXPECTED_AUTH_ORIGIN:config.origin};
   assert.deepEqual(readNeonConfig(prod), config);
+  assert.throws(()=>readNeonConfig({...prod,FBMN_AUTH_ORIGIN:undefined,TANDO_AUTH_ORIGIN:config.origin}));
+  assert.throws(()=>readNeonConfig({...prod,TANDO_AUTH_ORIGIN:"https://other.example.invalid"}));
   assert.throws(() => readNeonConfig({...prod,FBMN_EXPECTED_AUTH_ORIGIN:"https://other.example.com"}));
   assert.throws(() => readNeonConfig({NEON_AUTH_BASE_URL: config.baseUrl}));
   assert.throws(() => readNeonConfig({NEON_AUTH_BASE_URL: "https://evil.invalid/neondb/auth", TANDO_AUTH_ORIGIN: config.origin}));
@@ -118,6 +120,12 @@ test("auth endpoints verify live identity, reject role injection and isolate pro
     assert.deepEqual(await pendingCart.json(),{error:"price_approval_required"});
     assert.equal(pendingCart.headers.get("x-tando-session"),"rotated.signed");
     const renewUser = await db.user.findUniqueOrThrow({where:{authSubject:subject("renew")}});
+    const installationId="12345678-1234-4234-8234-123456789abc";
+    const relay=await request("/me/devices/register","renew","POST",{installationId,token:"synthetic-customer-token"});
+    assert.equal(relay.status,403);
+    assert.deepEqual(await relay.json(),{error:"customer_push_relay_required"});
+    assert.equal(relay.headers.get("x-tando-session"),"rotated.signed");
+    assert.equal(await db.deviceToken.findUnique({where:{id:installationId}}),null);
     const pendingWeb = await request("/me/cart",undefined,"GET",undefined,{
       Origin:config.origin,"X-Tando-Client":"web",
       Cookie:"__Host-tando-session=renew.signed","X-Tando-Account":renewUser.id});

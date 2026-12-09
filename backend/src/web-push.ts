@@ -4,6 +4,7 @@ import type {PrismaClient} from "@prisma/client";
 import {authenticatedAccount} from "./accounts";
 import {ApiError,NeonAuth,checkOrigin,sessionToken} from "./neon-auth";
 import {field,json,keys} from "./request-fields";
+import {parseImageOrigin} from "./config";
 import type {PushSender} from "./push-worker";
 
 // Slash namespaces are deliberately outside the legacy native token/UUID
@@ -22,7 +23,6 @@ export function trustedPushEdge(expected:string|undefined,supplied:unknown):bool
     timingSafeEqual(Buffer.from(expected,"hex"),Buffer.from(supplied,"hex"));
 }
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const subject="https://tando-web-4kk.pages.dev";
 const b64=(data:unknown)=>Buffer.from(JSON.stringify(data)).toString("base64url");
 // Only fixed public browser push-service origins and capability paths;
 // never follow redirects or use client-provided headers/URLs elsewhere.
@@ -51,8 +51,11 @@ export function decodeWebToken(token:string):URL|null {
 }
 
 export type WebPushConfig={publicKey:string;sender:PushSender};
-export function createWebPushSender(raw:string|undefined,request:typeof fetch=fetch):WebPushConfig|null {
-  if(!raw?.trim())return null;
+export function createWebPushSender(raw:string|undefined,request:typeof fetch=fetch,origin?:string):WebPushConfig|null {
+  // Contact URI in the VAPID JWT is this NPP's verified PWA origin,
+  // not a host inherited from the original application.
+  const subject=parseImageOrigin(origin);
+  if(!raw?.trim()||!subject)return null;
   let privateKey:ReturnType<typeof createPrivateKey>,publicKey:string;
   try{
     const jwk=JSON.parse(raw);

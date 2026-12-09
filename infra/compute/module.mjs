@@ -12,8 +12,9 @@ export default appRoot("fbmn-instance", ({ provision }) => {
   const fcmServiceAccount = provision(variable.secret({ name: "FBMN_ADMIN_FCM_SERVICE_ACCOUNT" }));
   const webPushVapid = provision(variable.secret({ name: "FBMN_WEB_PUSH_VAPID_JWK" }));
   const webPushEdge = provision(variable.secret({ name: "FBMN_WEB_PUSH_EDGE_KEY" }));
+  const resendApiKey = provision(variable.secret({ name: "RESEND_API_KEY" }));
   provision(api, {
     deps: {},
-    input: { tursoUrl, tursoToken, neonAuthUrl, authOrigin, fcmServiceAccount, webPushVapid, webPushEdge },
+    input: { tursoUrl, tursoToken, neonAuthUrl, authOrigin, fcmServiceAccount, webPushVapid, webPushEdge, resendApiKey },
   });
 });

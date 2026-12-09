@@ -3,6 +3,7 @@ import { createDb } from "./db";
 import { createApi } from "./server";
 import { NeonAuth, readNeonConfig } from "./neon-auth";
 import { createAuthRoutes } from "./auth-routes";
+import { createOtpWebhook } from "./auth-email-webhook";
 import { createFcmSender, startPushWorker } from "./push-worker";
 import {createWebPushSender,validPushEdgeKey} from "./web-push";
 
@@ -12,11 +13,18 @@ export async function startApi(env: NodeJS.ProcessEnv) {
   const neonConfig = readNeonConfig(env);
   const fcm = createFcmSender(env.FBMN_ADMIN_FCM_SERVICE_ACCOUNT, fetch, env.FBMN_ADMIN_FIREBASE_PROJECT_ID);
   if(env.NODE_ENV === "production" && !fcm) throw new Error("Firebase service credential required");
-  const edgeKey=env.TANDO_WEB_PUSH_EDGE_KEY;
-  const webPush=validPushEdgeKey(edgeKey)?createWebPushSender(env.TANDO_WEB_PUSH_VAPID_JWK):null;
-  if(!webPush&&(edgeKey||env.TANDO_WEB_PUSH_VAPID_JWK)){
+  // Legacy aliases are local fixtures only, never a production fallback.
+  const edgeKey=env.FBMN_WEB_PUSH_EDGE_KEY??(env.NODE_ENV==="production"?undefined:env.TANDO_WEB_PUSH_EDGE_KEY);
+  const vapid=env.FBMN_WEB_PUSH_VAPID_JWK??(env.NODE_ENV==="production"?undefined:env.TANDO_WEB_PUSH_VAPID_JWK);
+  const webPush=validPushEdgeKey(edgeKey)?createWebPushSender(vapid,fetch,neonConfig?.origin):null;
+  if(env.NODE_ENV==="production"&&!webPush)throw Error("Instance Web Push credentials required");
+  if(!webPush&&(edgeKey||vapid)){
     console.warn("Web Push configuration unavailable; browser deliveries paused");
   }
+  const otpWebhook = createOtpWebhook(neonConfig,env.RESEND_API_KEY,imageOrigin);
+  // SMTP remains managed by Neon until the separately verified cutover.
+  // A missing/malformed optional mail configuration must not prevent API startup.
+  if(env.RESEND_API_KEY&&!otpWebhook)console.warn("Branded auth email webhook unavailable");
   const db = createDb(config);
   // Distinct timers, enqueue budgets, leases and provider waits. A slow web
   // endpoint cannot occupy the native FCM loop or its due-row batch.
@@ -26,10 +34,13 @@ export async function startApi(env: NodeJS.ProcessEnv) {
   const wakePush = () => {nativePush?.wake();browserPush?.wake();};
   const routes = neonConfig ? createAuthRoutes(db, new NeonAuth(neonConfig), wakePush,webPush,edgeKey,imageOrigin) : undefined;
   // Verify schema exists without returning any row values to the caller.
-  const revision=env.TANDO_BUILD_SHA;
+  const revision=env.FBMN_BUILD_SHA??(env.NODE_ENV==="production"?undefined:env.TANDO_BUILD_SHA);
   const release=neonConfig&&revision&&/^[a-f0-9]{40}$/.test(revision)
     ?{revision,origin:neonConfig.origin,edgeKey,webPushReady:!!webPush}:undefined;
-  const server = createApi(async () => { await db.$queryRaw`SELECT 1 FROM "users" LIMIT 1`; }, routes, release);
+  const server = createApi(async () => { await db.$queryRaw`SELECT 1 FROM "users" LIMIT 1`; }, async(req,res,send)=>{
+    if(otpWebhook&&await otpWebhook(req,res,send))return true;
+    return routes?routes(req,res,send):false;
+  }, release);
   server.listen(config.port, "0.0.0.0", () => console.log("FBMN API listening"));
   server.on("error", () => {
     console.error("API listener failed");

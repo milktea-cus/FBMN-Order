@@ -1,3 +1,4 @@
+import {createFixtureOwner} from "./support/access-fixtures";
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {generateKeyPairSync,verify} from "node:crypto";
@@ -18,6 +19,7 @@ test("Web Push allows only browser capability endpoints and authenticates an emp
     endpoint+"?x=1",endpoint+"#fragment","https://127.0.0.1/"+"a".repeat(40)])
     assert.equal(pushEndpoint(invalid),null);
   const {privateKey,publicKey}=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+  const origin="https://app.example.invalid";
   let status=201,calls=0,last="";
   const config=createWebPushSender(JSON.stringify(privateKey.export({format:"jwk"})),async(url,opts)=>{
     calls++;
@@ -32,11 +34,11 @@ test("Web Push allows only browser capability endpoints and authenticates an emp
     assert.ok(head&&payload&&sig);
     const data=JSON.parse(Buffer.from(payload!,"base64url").toString());
     assert.equal(data.aud,"https://web.push.apple.com");
-    assert.equal(data.sub,"https://tando-web-4kk.pages.dev");
+    assert.equal(data.sub,origin);
     assert.ok(verify("sha256",Buffer.from(head+"."+payload),{key:publicKey,dsaEncoding:"ieee-p1363"},Buffer.from(sig!,"base64url")));
     if(last)assert.equal(header,last);last=header;
     return new Response(null,{status});
-  });
+  },origin);
   assert.ok(config);
   const message={token,notificationId:"private-order",recipientId:"private-account",channel:"CUSTOMER"};
   assert.equal(await config.sender(message),"accepted");
@@ -44,8 +46,10 @@ test("Web Push allows only browser capability endpoints and authenticates an emp
   assert.equal(await config.sender({...message,channel:"ADMIN"}),"unregistered");
   assert.equal(calls,2);
   assert.equal(createWebPushSender(undefined),null);
+  assert.equal(createWebPushSender(JSON.stringify(privateKey.export({format:"jwk"}))),null);
+  assert.equal(createWebPushSender(JSON.stringify(privateKey.export({format:"jwk"})),fetch,"https://tando-web-4kk.pages.dev"),null);
   for(const bad of ["broken JSON","{}",JSON.stringify({kty:"EC",crv:"P-256",d:"bad"})]){
-    assert.equal(createWebPushSender(bad),null);
+    assert.equal(createWebPushSender(bad,fetch,origin),null);
   }
 });
 
@@ -147,6 +151,7 @@ test("11F native FCM progresses while Web Push is stalled and backlogged",{timeo
   assert.ok(config.url.startsWith("file:"));
   const db=createDb(config),now=new Date(),unique=randomUUID();
   const user=await db.user.create({data:{authSubject:unique,email:unique+"@lane.example.invalid"}});
+  const admin=await createFixtureOwner(db,{data:{authSubject:"native-"+unique,email:"native-"+unique+"@lane.example.invalid",role:"ADMIN"}});
   let release!:()=>void,started!:()=>void;
   const blocked=new Promise<void>(resolve=>{release=resolve;});
   const waiting=new Promise<void>(resolve=>{started=resolve;});
@@ -158,9 +163,12 @@ test("11F native FCM progresses while Web Push is stalled and backlogged",{timeo
       return {id:webDeviceId(gen),userId:user.id,token:webToken("https://web.push.apple.com/"+gen.replaceAll("-","")),channel:"CUSTOMER" as const,active:false,updatedAt:new Date(now.getTime()-4000)};
     });
     await db.deviceToken.createMany({data:devices});
-    await db.deviceToken.create({data:{id:nativeId,userId:user.id,token:nativeToken,channel:"CUSTOMER",active:true,updatedAt:new Date(now.getTime()-2000)}});
+    await db.deviceToken.create({data:{id:nativeId,userId:admin.id,token:nativeToken,channel:"ADMIN",active:true,updatedAt:new Date(now.getTime()-2000)}});
+    const legacyId=randomUUID();
+    await db.deviceToken.create({data:{id:legacyId,userId:user.id,token:"legacy-"+unique,channel:"CUSTOMER",active:true,updatedAt:new Date(now.getTime()-2000)}});
     const older=await db.notification.create({data:{userId:user.id,kind:"ORDER_STATUS",title:"synthetic",body:"synthetic",dedupeKey:unique+"-old",createdAt:new Date(now.getTime()-3000)}});
     const newer=await db.notification.create({data:{userId:user.id,kind:"ORDER_STATUS",title:"synthetic",body:"synthetic",dedupeKey:unique+"-new",createdAt:now}});
+    const nativeNotice=await db.notification.create({data:{userId:admin.id,kind:"ORDER_NEW",title:"synthetic",body:"synthetic",dedupeKey:unique+"-admin",createdAt:now}});
     const nativeTokens:string[]=[];
     webRun=deliverPushBatch(db,async message=>{
       assert.ok(message.token.startsWith(webTokenPrefix));
@@ -171,12 +179,18 @@ test("11F native FCM progresses while Web Push is stalled and backlogged",{timeo
     assert.equal(await db.pushDelivery.count({where:{notificationId:older.id}}),100);
     await deliverPushBatch(db,async message=>{nativeTokens.push(message.token);return "accepted";},now,false,"native");
     assert.ok(nativeTokens.includes(nativeToken));
-    assert.ok(nativeTokens.every(token=>!token.startsWith(webTokenPrefix)));
-    assert.equal((await db.pushDelivery.findUniqueOrThrow({where:{notificationId_deviceId:{notificationId:newer.id,deviceId:nativeId}}})).state,"SENT");
+    assert.ok(nativeTokens.every(token=>!token.startsWith(webTokenPrefix)&&token!=="legacy-"+unique));
+    assert.equal(await db.pushDelivery.count({where:{notificationId:newer.id,deviceId:legacyId}}),0);
+    assert.equal((await db.pushDelivery.findUniqueOrThrow({where:{notificationId_deviceId:{notificationId:nativeNotice.id,deviceId:nativeId}}})).state,"SENT");
     assert.equal(await db.pushDelivery.count({where:{notificationId:older.id,state:"SENT"}}),0);
     assert.equal(await db.pushDelivery.count({where:{notificationId:older.id,attempts:{gt:0}}}),1);
   }finally{
     release();await webRun?.catch(()=>{});
+    await db.pushDelivery.deleteMany({where:{notification:{is:{userId:admin.id}}}});
+    await db.notification.deleteMany({where:{userId:admin.id}});
+    await db.deviceToken.deleteMany({where:{userId:admin.id}});
+    await db.adminGrant.deleteMany({where:{userId:admin.id}});
+    await db.user.delete({where:{id:admin.id}});
     await db.pushDelivery.deleteMany({where:{notification:{is:{userId:user.id}}}});
     await db.notification.deleteMany({where:{userId:user.id}});
     await db.deviceToken.deleteMany({where:{userId:user.id}});

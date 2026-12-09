@@ -1,7 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { ApiError } from "./neon-auth";
 
-export async function json(req: IncomingMessage, maxBytes=16384): Promise<Record<string, unknown>> {
+export async function readJsonBytes(req: IncomingMessage, maxBytes=16384): Promise<Buffer> {
   if (req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
     throw new ApiError(415, "json_required");
   }
@@ -13,8 +13,13 @@ export async function json(req: IncomingMessage, maxBytes=16384): Promise<Record
     if (size > maxBytes) throw new ApiError(413, "body_too_large");
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+export async function json(req: IncomingMessage, maxBytes=16384): Promise<Record<string, unknown>> {
+  const raw=await readJsonBytes(req,maxBytes);
   try {
-    const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const value: unknown = JSON.parse(raw.toString("utf8"));
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
     return value as Record<string, unknown>;
   } catch { throw new ApiError(400, "invalid_json"); }

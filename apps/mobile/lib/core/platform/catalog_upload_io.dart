@@ -28,7 +28,7 @@ Future<AuthReply> uploadCatalogImage(String origin, String token,
       if (response.statusCode != 201) {
         final code = decoded is Map ? decoded['error'] : null;
         throw AuthFailure(code is String ? code : 'image_unavailable', response.statusCode,
-          response.statusCode == 401 || response.statusCode == 403 ? null : renewed);
+          sessionRenewalAllowed(response.statusCode, code) ? renewed : null);
       }
       if (decoded is! Map<String,dynamic> || !validKey(decoded['imageKey'])) throw const AuthFailure('invalid_image');
       return AuthReply(decoded, token: renewed);

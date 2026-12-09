@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {handler} from './worker.mjs';
 const jpeg=Uint8Array.from([255,216,255,224,0,2,255,217]);
-function setup(role='ADMIN',status=200,renewed){
+function setup(role='ADMIN',status=200,renewed,adminRole='OWNER'){
  const objects=new Map();
  const bucket={
    async put(key,bytes,opts){
@@ -21,7 +21,7 @@ function setup(role='ADMIN',status=200,renewed){
    assert.equal(url,'https://api.example.invalid/api/v1/admin/session');
    assert.equal(init.redirect,'manual');
    assert.equal(init.headers.Authorization,'Bearer admin.signed');
-   return Response.json({user:{role}},{status,headers:renewed===undefined?{}:{'x-tando-session':renewed}});
+   return Response.json({user:{role,adminRole}},{status,headers:renewed===undefined?{}:{'x-tando-session':renewed}});
  });
  const call=(path,method='GET',body,headers={})=>app(new Request('https://images.invalid'+path,{method,headers,body}),{IMAGES:bucket,FBMN_API_ORIGIN:'https://api.example.invalid',FBMN_WEB_ORIGIN:'https://app.example.invalid'});
  const upload=(bytes=jpeg,overrides={})=>call('/v1/images','POST',bytes,{
@@ -144,4 +144,34 @@ test('public entrypoint remains locked until independent production bindings are
   const env=new Proxy({},{get(){throw Error('must not access provider bindings')}});
   const result=await worker.fetch(new Request('https://worker.example.invalid/health'),env);
   assert.equal(result.status,503);
+});
+
+test('public email logo reads exactly one fixed private R2 object',async()=>{
+ const {call,objects,calls}=setup();
+ const path='/branding/fbmn-transparent-logo.webp',bytes=Uint8Array.from([82,73,70,70,4,0,0,0,87,69,66,80]);
+ assert.equal((await call(path)).status,404);
+ objects.set(path.slice(1),{size:bytes.length,httpMetadata:{contentType:'image/webp'},body:bytes});
+ const logo=await call(path);assert.equal(logo.status,200);
+ assert.equal(logo.headers.get('content-type'),'image/webp');
+ assert.deepEqual(new Uint8Array(await logo.arrayBuffer()),bytes);
+ const head=await call(path,'HEAD');assert.equal(head.status,200);assert.equal((await head.arrayBuffer()).byteLength,0);
+ assert.equal((await call(path,'PUT',bytes)).status,404);
+ assert.equal((await call(path+'?other=1')).status,404);
+ assert.equal((await call('/branding/secret.json')).status,404);
+ assert.equal(calls.length,0);
+ objects.get(path.slice(1)).httpMetadata.contentType='text/html';
+ assert.equal((await call(path)).status,404);
+});
+
+test('STAFF and unclassified ADMIN cannot write to the catalog image bucket',async()=>{
+ for(const role of ['STAFF',null]){
+  const {upload,objects}=setup('ADMIN',200,'staff-rotated.signed',role);
+  const response=await upload();assert.equal(response.status,403);
+  assert.equal((await response.json()).error,role==='STAFF'?'catalog_owner_required':'forbidden');
+  assert.equal(response.headers.get('x-tando-session'),role==='STAFF'?'staff-rotated.signed':null);
+  assert.equal(objects.size,0);
+ }
+ const bad=setup('ADMIN',200,'invalid token','STAFF');
+ const denied=await bad.upload();assert.equal(denied.status,503);
+ assert.equal(denied.headers.get('x-tando-session'),null);assert.equal(bad.objects.size,0);
 });
