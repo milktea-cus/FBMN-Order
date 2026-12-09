@@ -165,7 +165,9 @@ internal object CustomerRelayState {
                 // The register response may still be in flight. Retain only the old
                 // identity and possible epochs; actual proofs are signed after drain.
                 cleanup=if(acknowledged!=null || attempted!=null)
-                    Cleanup(System.currentTimeMillis()+180000,JSONObject(state.toString()),acknowledged,attempted)
+                    Cleanup(System.currentTimeMillis()+180000,JSONObject()
+                        .put("scope",state.getString("scope")).put("userId",state.getString("userId"))
+                        .put("installationId",state.getString("installationId")),acknowledged,attempted)
                     else null
             }
         }catch(_:Exception) { /* Local invalidation must not depend on remote cleanup. */ }
@@ -180,7 +182,7 @@ internal object CustomerRelayState {
     }
     @Synchronized fun takeRevoke(context:Context):Map<String,Any?>? {
         require(allowed(context)); val old=cleanup; cleanup=null
-        if(old==null || old.until<=System.currentTimeMillis()) return null
+        if(old==null || old.until<=System.currentTimeMillis() || hasSession(context,old.state)) return null
         // No session, nonce or register proof survives invalidation. A new begin
         // clears this one-use snapshot. Status must confirm an attempted epoch
         // before Flutter sends any revoke other than the acknowledged fallback.
