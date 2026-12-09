@@ -22,7 +22,7 @@ printf 'export default "%s";\n' "$revision" > dist/revision.mjs
 # Bundle only the reviewed immutable baseline into production Compute.
 # This path matches the pinned migration's import.meta.url. No secrets stored.
 mkdir -p dist/scripts dist/prisma/migrations/20261130000000_initial
-cp ../../backend/scripts/turso-production.mjs dist/scripts/
+cp ../../backend/scripts/turso-production.mjs ../../backend/scripts/fbmn-baseline.mjs dist/scripts/
 cp ../../backend/prisma/migrations/20261130000000_initial/migration.sql \
   dist/prisma/migrations/20261130000000_initial/
 mkdir -p dist/prisma/migrations/20261201000000_catalog_account
@@ -43,6 +43,11 @@ mkdir -p dist/prisma/migrations/20261205000000_product_packs
 cp ../../backend/prisma/migrations/20261205000000_product_packs/migration.sql dist/prisma/migrations/20261205000000_product_packs/
 mkdir -p dist/prisma/migrations/20261206000000_customer_price_access
 cp ../../backend/prisma/migrations/20261206000000_customer_price_access/migration.sql dist/prisma/migrations/20261206000000_customer_price_access/
+for migration in 20261208000000_owner_staff_access 20261208010000_fbmn_catalog; do
+  mkdir -p "dist/prisma/migrations/$migration"
+  cp "../../backend/prisma/migrations/$migration/migration.sql" "dist/prisma/migrations/$migration/"
+done
+node --input-type=module -e 'import("./dist/scripts/fbmn-baseline.mjs").then(m => {if(m.baselinePlan().receipts.length!==12)throw Error("Incomplete FBMN baseline")})'
 node --input-type=module -e 'import("./dist/scripts/turso-production.mjs").then(m => {
   const p = m.reviewedPlan();
   if (p.schema.filter(x => x.type === "table").length !== 11 || m.catalogPlan().schema.length !== 7 || m.orderingPlan().schema.length !== 2 || m.intakePlan().schema.length !== 4 || m.contactPlan().schema.length !== 1 || m.directSalesPlan().schema.length !== 5 || m.salesPolishPlan().schema.length !== 1 || m.homePlan().schema.length !== 2 || m.packPlan().schema.length !== 2 || m.priceAccessPlan().schema.length !== 1)

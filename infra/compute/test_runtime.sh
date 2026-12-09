@@ -43,3 +43,18 @@ try {
   if (found.state !== "INITIALIZED") throw Error("Bundled schema receipt invalid");
 } finally { db.close(); }
 NODE
+
+# Independent FBMN baseline: all twelve migrations, no remote provider.
+FBMN_BASELINE_LOCAL_DB="$tmp/fbmn-baseline.db" node --input-type=module <<'NODE'
+import {createClient} from "@libsql/client";
+import {baselinePlan,initializeEmptyBaseline,inspectBaseline} from "./dist/scripts/fbmn-baseline.mjs";
+const db=createClient({url:"file:"+process.env.FBMN_BASELINE_LOCAL_DB});
+try {
+ const plan=baselinePlan();
+ if((await inspectBaseline(db,plan)).state!=="EMPTY")throw Error("Expected empty FBMN fixture");
+ if((await initializeEmptyBaseline(db,plan)).state!=="INITIALIZED")throw Error("FBMN baseline failed");
+ if((await initializeEmptyBaseline(db,plan)).state!=="INITIALIZED")throw Error("FBMN baseline is not idempotent");
+ const row=(await db.execute("SELECT paused,revision FROM npp_access_state WHERE id='local'")).rows[0];
+ if(Number(row?.paused)!==1||Number(row?.revision)!==1)throw Error("Fresh NPP must remain paused");
+} finally {db.close();}
+NODE

@@ -57,7 +57,7 @@ async function currentUnread(tx:Tx,user:Account){
       WHERE o."id"=n."orderId" AND c."assignedStaffId"=${user.id}))`;
   return Number(rows[0]?.count??0);
 }
-export function notificationRoutes(db:PrismaClient,neon:NeonAuth,adminNativePushOnly=false) {
+export function notificationRoutes(db:PrismaClient,neon:NeonAuth) {
   return async(req:IncomingMessage,res:ServerResponse,send:Send):Promise<boolean>=>{
     const route=req.url?.split("?")[0]??"";
     const action=route.slice("/api/v1/me/".length);
@@ -100,7 +100,7 @@ export function notificationRoutes(db:PrismaClient,neon:NeonAuth,adminNativePush
       const id=field(b,"installationId",36,36);
       if(!uuid.test(id))throw new ApiError(400,"invalid_field");
       if(registering){
-        if(adminNativePushOnly&&user.role!=="ADMIN")throw new ApiError(403,"customer_push_relay_required");
+        if(user.role!=="ADMIN")throw new ApiError(403,"customer_push_relay_required");
         const deviceToken=field(b,"token",4096,16,false);
         if(deviceToken.startsWith(webTokenPrefix)||!/^[A-Za-z0-9_:.~+-]+$/.test(deviceToken))throw new ApiError(400,"invalid_field");
         await db.$transaction(async tx=>{

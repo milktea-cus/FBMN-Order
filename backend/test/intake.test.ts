@@ -43,9 +43,12 @@ test("LOT 06: admin intake, revision/idempotency, history, per-account inbox and
     await db.customerPriceAccess.create({data:{customerId:approvedBuyer.id,approved:true}});
     const adminDevice=randomUUID(),buyerDevice=randomUUID();
     const adminToken="synthetic_admin_token_12345",buyerToken="synthetic_buyer_token_12345";
-    for(const [who,installationId,token] of [["admin",adminDevice,adminToken],["buyer",buyerDevice,buyerToken]]){
-      assert.equal((await call("me/devices/register",who,"POST",{installationId,token})).status,200);
-    }
+    assert.equal((await call("me/devices/register","admin","POST",{installationId:adminDevice,token:adminToken})).status,200);
+    const denied=await call("me/devices/register","buyer","POST",{installationId:buyerDevice,token:buyerToken});
+    assert.equal(denied.status,403);assert.equal(denied.data.error,"customer_push_relay_required");
+    assert.equal(await db.deviceToken.findUnique({where:{id:buyerDevice}}),null);
+    // Old registrations can still be revoked but never delivered through Admin FCM.
+    await db.deviceToken.create({data:{id:buyerDevice,userId:buyer.id,token:buyerToken,channel:"CUSTOMER",active:true}});
     // Tokens and owners are not exposed to inbox clients, and a client cannot set role.
     assert.equal((await call("me/devices/register","buyer","POST",{installationId:randomUUID(),token:buyerToken,channel:"ADMIN"})).status,400);
     const group=await db.productGroup.create({data:{name:prefix}});
@@ -113,19 +116,20 @@ test("LOT 06: admin intake, revision/idempotency, history, per-account inbox and
     const registered=await db.deviceToken.findUniqueOrThrow({where:{id:adminDevice}});
     assert.ok(notice.createdAt.getTime()>=registered.updatedAt.getTime(),"notification and registration must use the same timestamp precision");
     const attempts:PushMessage[]=[];
-    await deliverPushBatch(db,async message=>{attempts.push(message);return message.token===adminToken?"retry":"accepted";});
+    await deliverPushBatch(db,async message=>{attempts.push(message);return message.token===adminToken?"retry":"accepted";},new Date(),false,"native");
     assert.ok(wakes>0,"successful order mutations wake the durable worker");
     const adminDelivery=await db.pushDelivery.findUniqueOrThrow({where:{notificationId_deviceId:{notificationId:notice.id,deviceId:adminDevice}}});
     assert.equal(adminDelivery.state,"PENDING");assert.equal(adminDelivery.attempts,1);
     assert.ok(attempts.some(x=>x.notificationId===notice.id&&x.recipientId===admin.id&&x.channel==="ADMIN"));
     const buyerNotices=await db.notification.findMany({where:{userId:buyer.id,orderId:id}});
     assert.equal(buyerNotices.length,4);
-    assert.equal(await db.pushDelivery.count({where:{deviceId:buyerDevice,state:"SENT"}}),4);
+    assert.equal(await db.pushDelivery.count({where:{deviceId:buyerDevice}}),0);
+    assert.ok(attempts.every(m=>m.channel==="ADMIN"));
     await db.pushDelivery.update({where:{notificationId_deviceId:{notificationId:notice.id,deviceId:adminDevice}},data:{nextAttemptAt:new Date(Date.now()-1000)}});
-    await deliverPushBatch(db,async message=>{attempts.push(message);return "accepted";});
+    await deliverPushBatch(db,async message=>{attempts.push(message);return "accepted";},new Date(),false,"native");
     const accepted=await db.pushDelivery.findUniqueOrThrow({where:{notificationId_deviceId:{notificationId:notice.id,deviceId:adminDevice}}});
     assert.equal(accepted.state,"SENT");assert.equal(accepted.attempts,2);
-    const count=attempts.length;await deliverPushBatch(db,async message=>{attempts.push(message);return "accepted";});
+    const count=attempts.length;await deliverPushBatch(db,async message=>{attempts.push(message);return "accepted";},new Date(),false,"native");
     assert.equal(attempts.length,count);
     await call("me/notifications/read-all","buyer","POST",{});
     assert.equal((await call("me/notifications","buyer")).data.unread,0);

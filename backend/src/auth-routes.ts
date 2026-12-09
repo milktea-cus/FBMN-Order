@@ -52,13 +52,13 @@ function coordinates(body: Record<string, unknown>) {
   return {latitude, longitude};
 }
 
-export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>void=()=>{},webPush:WebPushConfig|null=null,webPushEdgeKey?:string,imageOrigin?:string,adminNativePushOnly=false) {
+export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>void=()=>{},webPush:WebPushConfig|null=null,webPushEdgeKey?:string,imageOrigin?:string) {
   const verify=(keys:(string|null|undefined)[])=>verifyImages(keys,imageOrigin);
   const home = homeRoutes(db, neon, {verify});
   const catalog = catalogRoutes(db, neon, home.invalidate, verify);
   const ordering = orderingRoutes(db, neon, wakePush);
   const adminOrders = adminOrderRoutes(db, neon, wakePush);
-  const notifications = notificationRoutes(db, neon, adminNativePushOnly);
+  const notifications = notificationRoutes(db, neon);
   const browserPush=webPushRoutes(db,neon,webPush,webPushEdgeKey);
   const crm = crmRoutes(db, neon);
   const manualCustomers = manualCustomerRoutes(db, neon);

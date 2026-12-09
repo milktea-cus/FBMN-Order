@@ -7,7 +7,10 @@ export type Identity = { subject: string; email: string; name: string; sessionCr
 export type NeonConfig = { baseUrl: string; origin: string };
 export function readNeonConfig(env: NodeJS.ProcessEnv): NeonConfig | undefined {
   const base = env.NEON_AUTH_BASE_URL?.trim();
-  const origin = env.TANDO_AUTH_ORIGIN?.trim();
+  const currentOrigin = env.FBMN_AUTH_ORIGIN?.trim();
+  const legacyOrigin = env.TANDO_AUTH_ORIGIN?.trim();
+  if(currentOrigin && legacyOrigin && currentOrigin!==legacyOrigin)throw Error("Conflicting auth origins");
+  const origin = currentOrigin ?? (env.NODE_ENV==="production"?undefined:legacyOrigin);
   if (env.NODE_ENV === "production" &&
       (!base || !origin || base !== env.FBMN_EXPECTED_NEON_AUTH_URL ||
        origin !== env.FBMN_EXPECTED_AUTH_ORIGIN ||
@@ -22,7 +25,7 @@ export function readNeonConfig(env: NodeJS.ProcessEnv): NeonConfig | undefined {
       url.port || !/^[a-z0-9-]+\.neonauth\.[a-z0-9.-]+\.neon\.(tech|build)$/.test(url.hostname) ||
       !/^\/[a-zA-Z0-9_-]+\/auth\/?$/.test(url.pathname)) throw new Error("Invalid Neon Auth URL");
   if (site.protocol !== "https:" || site.username || site.password || site.origin !== origin) {
-    throw new Error("Invalid Tando auth origin");
+    throw new Error("Invalid FBMN auth origin");
   }
   return {baseUrl: url.href.replace(/\/$/, ""), origin: site.origin};
 }
