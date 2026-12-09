@@ -1,18 +1,25 @@
 export type RuntimeConfig = { port: number; url: string; authToken?: string };
 
+// Prisma and the runtime accept the same URL. The old name remains compatible,
+// but two different targets must never be silently resolved by precedence.
+export function readDatabaseUrl(env:NodeJS.ProcessEnv):string {
+  const primary=env.DATABASE_URL?.trim(),legacy=env.TURSO_DATABASE_URL?.trim();
+  if((primary!==undefined&&!primary)||(legacy!==undefined&&!legacy))throw Error("Empty database URL");
+  if(primary&&legacy&&primary!==legacy)throw Error("Conflicting database URLs");
+  const url=primary??legacy;
+  if(!url)throw Error("DATABASE_URL or TURSO_DATABASE_URL required");
+  return url;
+}
 export function readConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
   const rawPort = env.PORT ?? "8080";
   const port = Number(rawPort);
   if (!/^\d+$/.test(rawPort) || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error("Invalid PORT");
   }
-  const url = env.TURSO_DATABASE_URL?.trim();
-  if (!url) throw new Error("TURSO_DATABASE_URL required");
+  const url = readDatabaseUrl(env);
   const authToken = env.TURSO_AUTH_TOKEN?.trim();
   if (env.NODE_ENV === "production") {
     const parsed = new URL(url);
-    // Runtime values and an independently provisioned expected target must
-    // match exactly. No inherited target or local fallback is allowed.
     const instanceId = env.FBMN_INSTANCE_ID;
     const expected = env.FBMN_EXPECTED_TURSO_URL;
     if (env.FBMN_PRODUCTION_ENABLED !== "true" || !instanceId ||
