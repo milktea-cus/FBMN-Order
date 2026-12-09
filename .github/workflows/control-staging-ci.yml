@@ -1,0 +1,46 @@
+name: FBMN Control staging CI
+on:
+  pull_request:
+    branches: [control-staging]
+  push:
+    branches: [control-staging]
+permissions:
+  contents: read
+concurrency:
+  group: control-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: control
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Enforce staging boundary (no NPP runtime or production changes)
+        working-directory: .
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git diff --name-only "$BASE" HEAD | while IFS= read -r path; do
+            case "$path" in
+              control/*|.github/workflows/ci.yml|.github/workflows/control-staging-ci.yml) ;;
+              *) echo "Unexpected staging change: $path"; exit 1;;
+            esac
+          done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Validate isolated schema and test
+        run: |
+          export DATABASE_URL="file:$PWD/prisma/ci.db"
+          export NODE_ENV=test
+          npm run db:validate
+          npm run db:generate
+          npm run db:migrate:local
+          npm test

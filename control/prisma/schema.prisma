@@ -1,0 +1,85 @@
+generator client {
+  provider = "prisma-client-js"
+  engineType = "client"
+}
+datasource db {
+  provider = "sqlite"
+  url = env("DATABASE_URL")
+}
+model Instance {
+  id String @id
+  expectedJson String
+  observedJson String?
+  verifiedAt DateTime
+  verifiedBy String
+  evidence String
+  logoKey String?
+  contact String?
+  pairHash String?
+  pairExpiresAt DateTime?
+  credentialId String? @unique
+  credentialHash String?
+  generation Int @default(0)
+  relayHash String?
+  relayGeneration Int @default(0)
+  enrolledAt DateTime?
+  lastHeartbeat DateTime?
+  buildSha String?
+  actualPaused Boolean @default(true)
+  desiredPaused Boolean @default(true)
+  accessRevision Int @default(1)
+  cursor Int @default(0)
+  heartbeatCursor Int @default(0)
+  ownerJson String?
+  initialOwnerJson String?
+  pendingOwnerJson String?
+  routes RouteCode[]
+  commands Command[]
+  resources Resource[]
+  createdAt DateTime @default(now())
+}
+model Resource {
+  key String @id
+  instanceId String
+  instance Instance @relation(fields:[instanceId],references:[id],onDelete:Restrict)
+}
+model RouteCode {
+  code String @id
+  instanceId String
+  instance Instance @relation(fields:[instanceId],references:[id],onDelete:Restrict)
+  state String @default("PENDING")
+  revision Int
+  createdAt DateTime @default(now())
+  @@index([instanceId,state])
+}
+model Command {
+  id String @id
+  instanceId String
+  instance Instance @relation(fields:[instanceId],references:[id],onDelete:Restrict)
+  revision Int
+  type String
+  payloadJson String
+  issuedAt DateTime
+  expiresAt DateTime
+  status String @default("PENDING")
+  errorCode String?
+  ackAt DateTime?
+  @@unique([instanceId,revision])
+}
+model Audit {
+  id String @id @default(uuid())
+  instanceId String
+  actor String
+  kind String
+  detail String
+  createdAt DateTime @default(now())
+  @@index([instanceId,createdAt])
+}
+model RequestReceipt {
+  instanceId String
+  requestId String
+  fingerprint String
+  expiresAt DateTime
+  @@id([instanceId,requestId])
+  @@index([expiresAt])
+}

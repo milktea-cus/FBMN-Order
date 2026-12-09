@@ -1,6 +1,7 @@
 name: FBMN CI
 on:
   pull_request:
+    branches-ignore: [control-staging]
   push:
     branches: [main]
   workflow_dispatch:
