@@ -19,8 +19,7 @@ const secret=(v:string|undefined):v is string=>!!v&&/^[A-Za-z0-9_-]{43}$/.test(v
 export function readCustomerRelayConfig(env:NodeJS.ProcessEnv):CustomerRelayConfig|null {
   const origin=env.FBMN_CUSTOMER_RELAY_ORIGIN,credential=env.FBMN_CUSTOMER_RELAY_TOKEN;
   if(origin===undefined&&credential===undefined&&env.NODE_ENV!=="production")return null;
-  // This public origin is a protected deployment pin, not an HTTP parameter or
-  // a destination inferred from an untrusted inventory/profile.
+  // A protected public destination pin, never a caller-supplied host/profile.
   if(!origin||!parseImageOrigin(origin)||!secret(credential)||
       !env.FBMN_INSTANCE_ID||!/^[a-z][a-z0-9-]{1,62}$/.test(env.FBMN_INSTANCE_ID)||
       [env.FBMN_CONTROL_ORIGIN,env.FBMN_AUTH_ORIGIN,env.FBMN_IMAGE_ORIGIN].includes(origin)||
@@ -81,7 +80,7 @@ export class CustomerRelay {
         body:JSON.stringify(body)});
       const value=await responseJson(r);
       if(!r.ok){
-        // A broken server-to-server credential must not sign out the Customer.
+        // Broken server credentials must not sign out the Customer.
         const error=value.error;
         const code=typeof error==="string"?error:typeof error==="object"&&error!==null&&"code" in error?error.code:undefined;
         if(r.status===409&&(code==="state_conflict"||code==="token_proof_required"))throw new ApiError(409,code);
@@ -126,9 +125,10 @@ export function customerRelayRoutes(db:PrismaClient,neon:NeonAuth,relay:Customer
     const proof=validateRelayProof(action,b,relay.config.instanceId,account.id);
     const id=relayPrefix+proof.installationId;
     if(action==="revoke"){
-      // Local delivery stops even if the Relay is offline. The device has
-      // already invalidated its native generation before this cleanup request.
-      await db.deviceToken.updateMany({where:{id,userId:account.id,channel:"CUSTOMER"},data:{active:false}});
+      // Fence local cleanup with the signed epoch too. A delayed logout must
+      // never disable a newer registration of the same user and installation.
+      if(proof.revision>0)await db.deviceToken.updateMany({where:{id,userId:account.id,channel:"CUSTOMER",
+        token:relayReference(proof.installationId,proof.revision)},data:{active:false}});
     }else await assertNppRunning(db);
     const result=await relay.call(action,b);
     if(action==="register"){

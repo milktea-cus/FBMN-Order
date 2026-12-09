@@ -15,6 +15,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,13 +26,25 @@ import java.util.UUID
 private const val PUSH_CHANNEL = "tando-orders-v1"
 private const val PUSH_PERMISSION = 8120
 private val opaqueId = Regex("^[A-Za-z0-9_-]{1,100}$")
-
-private object PushSignal {
-    @Volatile var listener: (() -> Unit)? = null
+private object PushSignal { @Volatile var listener: (() -> Unit)? = null }
+private fun displayGeneric(context:Context,id:String) {
+    if(!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+    if(Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) return
+    val manager=context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if(Build.VERSION.SDK_INT>=26) manager.createNotificationChannel(
+        NotificationChannel(PUSH_CHANNEL,"Đơn hàng FBMN",NotificationManager.IMPORTANCE_HIGH))
+    val intent=Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    val click=PendingIntent.getActivity(context,0,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val notification=NotificationCompat.Builder(context,PUSH_CHANNEL)
+        .setSmallIcon(R.drawable.ic_tando_notification).setContentTitle("FBMN")
+        .setContentText("Có cập nhật đơn hàng. Mở ứng dụng để xem thông báo.")
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(true)
+        .setPriority(NotificationCompat.PRIORITY_HIGH).setContentIntent(click).build()
+    manager.notify(id,1,notification)
 }
 
-/** No session bearer or order/customer content is stored in push state.
- * A login-generation nonce fences late token registrations after logout. */
+/** Admin retains its own FCM path. Shared Customer uses a separate installation
+ * key and a generation-fenced Relay binding, never an Admin provider token. */
 internal object PushState {
     private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "tando-push-v1"))
     private fun sessionExists(context: Context) = context.packageName == BuildConfig.FBMN_ADMIN_APPLICATION_ID &&
@@ -62,6 +75,7 @@ internal object PushState {
         return mapOf("installationId" to value.getString("installationId"),"generation" to value.getString("generation"))
     }
     @Synchronized fun invalidate(context: Context) {
+        if(context.packageName=="vn.fbmn.order") { CustomerRelayState.invalidate(context); return }
         val state = read(context)
         state.put("generation",UUID.randomUUID().toString()).put("userId",JSONObject.NULL).put("seen",JSONArray())
         write(context,state)
@@ -79,6 +93,7 @@ internal object PushState {
         return true
     }
     @Synchronized fun marker(context: Context): String? {
+        if(context.packageName=="vn.fbmn.order") return CustomerRelayState.marker(context)
         if (!sessionExists(context)) return null
         val state = read(context)
         if (state.isNull("userId")) return null
@@ -86,6 +101,13 @@ internal object PushState {
         return if (seen.length() == 0) null else seen.optString(seen.length()-1)
     }
     @Synchronized fun display(context: Context,data: Map<String,String>) {
+        if(context.packageName=="vn.fbmn.order") {
+            if(CustomerRelayState.receive(context,data)) {
+                PushSignal.listener?.invoke()
+                displayGeneric(context,"fbmn-customer-refresh")
+            }
+            return
+        }
         if (!sessionExists(context)) return
         val channel = when (context.packageName) {
             BuildConfig.FBMN_ADMIN_APPLICATION_ID -> "ADMIN"
@@ -98,33 +120,18 @@ internal object PushState {
         val seen = state.optJSONArray("seen") ?: JSONArray()
         val ids = (0 until seen.length()).map { seen.optString(it) }
         if (ids.contains(id)) return
-        // Persist only the already validated opaque deduplication ID; Flutter
-        // gets a content-free signal, and can recover the marker after resume.
         state.put("seen",JSONArray((ids + id).takeLast(256)))
         write(context,state)
         PushSignal.listener?.invoke()
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
-        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
-            NotificationChannel(PUSH_CHANNEL,"Đơn hàng FBMN",NotificationManager.IMPORTANCE_HIGH))
-        val intent = Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val click = PendingIntent.getActivity(context,0,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val notification = NotificationCompat.Builder(context,PUSH_CHANNEL)
-            .setSmallIcon(R.drawable.ic_tando_notification).setContentTitle("FBMN")
-            .setContentText("Có cập nhật đơn hàng. Mở ứng dụng để xem thông báo.")
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH).setContentIntent(click).build()
-        // A retry replaces the same system notification instead of creating another.
-        manager.notify(id,1,notification)
+        displayGeneric(context,id)
     }
 }
 class TandoMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
-        try { PushState.display(this,message.data) } catch (_: Exception) { /* never log payloads */ }
+        try { PushState.display(this,message.data) } catch (_: Exception) { /* Never log payloads or challenge nonces. */ }
     }
     // Token rotation is reconciled by the authenticated shell on resume and
-    // during its periodic inbox refresh, never with a stale session here.
+    // during periodic inbox refresh, never with a stale session here.
 }
 internal class PushBridge(private val activity: MainActivity, private val channel: MethodChannel) {
     private var permissionResult: MethodChannel.Result? = null
@@ -134,11 +141,38 @@ internal class PushBridge(private val activity: MainActivity, private val channe
     }
     private fun allowed(): Boolean = NotificationManagerCompat.from(activity).areNotificationsEnabled() &&
         (Build.VERSION.SDK_INT < 33 || activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+    private fun revision(call:MethodCall,key:String):Int {
+        val raw=call.argument<Number>(key)
+        require(raw is Int || raw is Long)
+        val value=raw.toLong(); require(value in 0..Int.MAX_VALUE.toLong())
+        return value.toInt()
+    }
     fun bind() {
         PushSignal.listener = signal
         channel.setMethodCallHandler { call,result ->
             try {
                 when(call.method) {
+                    "customerPrepare" -> {
+                        if(activity.packageName!="vn.fbmn.order" || !allowed() || FirebaseApp.getApps(activity).isEmpty()) result.success(null)
+                        else {
+                            val scope=call.argument<String>("scope") ?: error("Missing scope")
+                            val user=call.argument<String>("userId") ?: error("Missing user")
+                            val ticket=CustomerRelayState.begin(activity,scope,user)
+                            FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+                                if(!active || !task.isSuccessful) result.success(null)
+                                else try { result.success(CustomerRelayState.prepared(activity,ticket.first,ticket.second,task.result)) }
+                                catch(_:Exception) { result.error("push_unavailable","Notification registration unavailable",null) }
+                            }
+                        }
+                    }
+                    "customerProof" -> result.success(CustomerRelayState.proof(activity,
+                        call.argument<String>("generation") ?: error("Missing generation"),
+                        call.argument<String>("endpoint") ?: error("Missing endpoint"),revision(call,"expectedRevision"),call.argument<String>("challengeId")))
+                    "customerBind" -> result.success(allowed() && FirebaseApp.getApps(activity).isNotEmpty() && CustomerRelayState.bind(activity,
+                        call.argument<String>("generation") ?: error("Missing generation"),revision(call,"bindingRevision")))
+                    "customerCurrent" -> result.success(allowed() && CustomerRelayState.current(activity,
+                        call.argument<String>("generation") ?: error("Missing generation"),revision(call,"bindingRevision")))
+                    "customerRevoke" -> result.success(CustomerRelayState.takeRevoke(activity))
                     "installationId" -> result.success(PushState.installation(activity))
                     "marker" -> result.success(PushState.marker(activity))
                     "permission" -> {

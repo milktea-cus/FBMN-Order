@@ -3,6 +3,7 @@ import 'auth_api.dart';
 import 'app.dart';
 import 'brand_logo.dart';
 import 'catalog_images.dart';
+import 'customer_push.dart';
 import 'platform/native_channel.dart';
 
 /// Public resolver v1. Only the build-trusted resolver can name an API;
@@ -28,7 +29,6 @@ class NppRoute{
   final int revision;
   final DateTime expiresAt;
   final String? logoKey;
-  // A target change must never restore a token from the prior backend/issuer.
   String get namespace=>'$id|$apiOrigin|$authIssuer';
   bool usable(DateTime now)=>now.toUtc().isBefore(expiresAt);
   static NppRoute parse(Map<String,dynamic> data,String requested,{DateTime? clock}){
@@ -68,14 +68,17 @@ typedef NppResolver=Future<NppRoute> Function(String code);
 typedef NppApiFactory=AuthApi Function(NppRoute route);
 typedef NppStoreFactory=SessionStore Function(NppRoute route);
 
-/// Separate, immutable transport for each confirmed route. No global
-/// mutable origin and no token/queue replay after a context has closed.
-class NppBoundApi implements AuthApi{
-  NppBoundApi(this.route,this.transport,{DateTime Function()? clock,this.resolver}):_clock=clock??DateTime.now,_current=route;
+/// A scoped native transport retains native auth/push/logout capabilities.
+/// Production owns one HTTP client; the optional delegate is for contract tests.
+class NppBoundApi extends TandoAuthApi implements CustomerPushTarget{
+  NppBoundApi(this.route,this.transport,{DateTime Function()? clock,this.resolver})
+      :_clock=clock??DateTime.now,_current=route,super(origin:route.apiOrigin);
   final NppRoute route;
-  final AuthApi transport;
+  final AuthApi? transport;
   final DateTime Function() _clock;
   final NppResolver? resolver;
+  @override String get pushInstanceId=>route.id;
+  @override String get pushNamespace=>route.namespace;
   NppRoute _current;
   Future<NppRoute>? _refreshing;
   bool _closed=false;
@@ -84,8 +87,6 @@ class NppBoundApi implements AuthApi{
     if(lookup==null){throw const AuthFailure('npp_route_unavailable',503);}
     final fresh=await lookup(route.code);
     if(_closed){throw const AuthFailure('session_changed');}
-    // No background target or branding replacement. A different target needs
-    // a new explicit confirmation and cannot reuse the old credential.
     if(!fresh.usable(_clock())||fresh.namespace!=route.namespace||
       fresh.code!=route.code||fresh.imageOrigin!=route.imageOrigin||
       fresh.name!=route.name||fresh.logoKey!=route.logoKey||fresh.revision<_current.revision){
@@ -101,9 +102,11 @@ class NppBoundApi implements AuthApi{
     try{await pending;}finally{if(identical(_refreshing,pending)){_refreshing=null;}}
     if(_closed){throw const AuthFailure('session_changed');}
   }
+  @override
   void close(){
     if(_closed){return;}
     _closed=true;
+    super.close();
     final target=transport;
     if(target is TandoAuthApi)target.close();
   }
@@ -111,9 +114,15 @@ class NppBoundApi implements AuthApi{
   Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token})async{
     await _ensureCurrent();
     if(_closed){throw const AuthFailure('session_changed');}
-    // Shared Customer registration must wait for the tenant-bound relay.
+    // Shared Customer must never use the NPP Admin Firebase registration path.
     if(path.startsWith('/api/v1/me/devices/')){throw const AuthFailure('not_configured',503);}
-    final result=await transport.call(path,method:method,body:body,token:token);
+    if(path.startsWith('/api/v1/me/relay/')&&body?['instanceId']!=route.id){
+      throw const AuthFailure('invalid_response');
+    }
+    final delegate=transport;
+    final result=delegate==null
+      ?await super.call(path,method:method,body:body,token:token)
+      :await delegate.call(path,method:method,body:body,token:token);
     if(_closed){throw const AuthFailure('session_changed');}
     return result;
   }
@@ -141,8 +150,7 @@ Future<NppRoute> resolveNpp(String code)async{
   }finally{api.close();}
 }
 
-/// Only Android Customer uses this router. PWA and Admin remain bound to
-/// their own deployment. Every switch mounts a new AuthGate and SessionManager.
+/// Android Customer only; PWA/Admin retain their own immutable deployments.
 class NppCustomerApp extends StatefulWidget{
   const NppCustomerApp({super.key,this.resolver=resolveNpp,this.memory=const NppRouteMemory(),
     this.apiFactory,this.storeFactory,this.linkOrigin=const String.fromEnvironment('FBMN_LINK_ORIGIN')});
@@ -246,14 +254,12 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     try{
       await widget.memory.write(route.code);
       if(!mounted){return;}
-      final next=NppBoundApi(route,widget.apiFactory?.call(route)??TandoAuthApi(origin:route.apiOrigin),resolver:widget.resolver);
+      final next=NppBoundApi(route,widget.apiFactory?.call(route),resolver:widget.resolver);
       final nextStore=widget.storeFactory?.call(route)??AndroidSessionStore(namespace:route.namespace);
       setState((){routes[route.id]=route;api=next;store=nextStore;active=route;candidate=null;busy=false;});
     }catch(e){if(mounted)setState((){busy=false;error=authMessage(e);});}
   }
   Future<void> change() async {
-    // AuthGate has already fenced work and cleared the old session. A fresh
-    // widget tree and a fresh transport cannot inherit old local state.
     serial++;
     api?.close();
     PaintingBinding.instance.imageCache.clear();
