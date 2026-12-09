@@ -7,7 +7,7 @@ abstract interface class CustomerPushTarget {
   String get pushNamespace;
 }
 CustomerPushTarget? customerPushTarget(AuthApi api) {
-  final transport=api is SessionManager?api.transport:api;
+  final Object transport=api is SessionManager?api.transport:api;
   return transport is CustomerPushTarget?transport:null;
 }
 const _native=NativeChannel('vn.tando/push');
@@ -31,7 +31,7 @@ Future<bool> registerCustomerPush(AuthApi api,String session,String userId,{
     if(!current()){throw const AuthFailure('session_changed');}
     final body=await _native.invokeMapMethod<String,dynamic>('customerProof',{
       'generation':generation,'endpoint':endpoint,'expectedRevision':revision,
-      if(challengeId!=null)'challengeId':challengeId,
+      'challengeId':?challengeId,
     }).timeout(const Duration(seconds:5));
     if(!current()){throw const AuthFailure('session_changed');}
     if(body==null){return null;}
