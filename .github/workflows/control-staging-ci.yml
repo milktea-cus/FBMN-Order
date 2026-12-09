@@ -44,3 +44,58 @@ jobs:
           npm run db:generate
           npm run db:migrate:local
           npm test
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: control/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          channel: stable
+          cache: true
+      - uses: gradle/actions/setup-gradle@v4
+      - run: bash scripts/bootstrap_android.sh
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze
+      - run: flutter test
+      - name: Compile Android Control (debug CI only)
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          for attempt in 1 2 3; do
+            if flutter build apk --debug 2>&1 | tee "$log"; then exit 0; fi
+            if [ "$attempt" -eq 3 ] || ! grep -Eqi '429|Too Many Requests' "$log"; then exit 1; fi
+            sleep "$((30 * attempt))"
+          done
+      - name: Native updater contract
+        working-directory: control/mobile/android
+        run: bash gradlew :app:testDebugUnitTest
+      - name: Verify isolated Android package and permissions
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          test -s "$apk"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
+          "$aapt" dump badging "$apk" | grep -F "package: name='vn.fbmn.control'"
+          permissions="$("$aapt" dump permissions "$apk")"
+          grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' <<< "$permissions"
+          if grep -Eq 'ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|CAMERA|POST_NOTIFICATIONS' <<< "$permissions"; then
+            echo "Unexpected NPP/mobile permissions"; exit 1
+          fi
+      - name: Save CI-only offline debug APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fbmn-control-debug-ci
+          path: control/mobile/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

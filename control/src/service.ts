@@ -26,7 +26,8 @@ export function controlService(registry:Registry,connector:Connector,admin:Admin
     const actor=await admin.verify(bearer,!read);
     const b=object(body);
     if(path==="/admin/v1/list"){
-      exact(b,["query","offset"]);return registry.list(b.query===""?"":string(b.query,80),integer(b.offset,0));
+      exact(b,Object.hasOwn(b,"filter")?["query","offset","filter"]:["query","offset"]);
+      return registry.list(b.query===""?"":string(b.query,80),integer(b.offset,0),Object.hasOwn(b,"filter")?string(b.filter,16):"ALL");
     }
     if(path==="/admin/v1/detail"){exact(b,["instanceId"]);return registry.detail(instanceId(b.instanceId));}
     if(path==="/admin/v1/create")return registry.create(b,actor);

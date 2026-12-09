@@ -12,6 +12,7 @@ class NativeTools {
   }
   Future<Uint8List?> qr(String link)=>_tools.invokeMethod<Uint8List>('qr',{'link':link});
   Future<void> shareQr(String link)=>_tools.invokeMethod<void>('shareQr',{'link':link});
+  Future<void> copyPairing(String value)=>_tools.invokeMethod<void>('copyPairing',{'value':value});
   Future<Json> update(String action,[Json args=const {}])async{
     final result=await _update.invokeMapMethod<String,dynamic>(action,args);
     return jsonMap(result);

@@ -59,13 +59,22 @@ export class Registry {
       return {...view(n,now),route:{code:route,state:"PENDING",link:this.linkOrigin+"/npp/"+route,revision:1}};
     });
   }
-  async list(query:string="",offset=0){
+  async list(query:string="",offset=0,filter="ALL"){
     const q=query.trim().toLowerCase();
     // Cap the registry page, no unbounded public search or enumeration.
     const rows=await this.db.instance.findMany({orderBy:{id:"asc"},take:1001});
     if(rows.length>1000)throw conflict(); // MVP registry capacity, never silently truncate.
-    const matches=rows.filter(n=>!q||n.id.includes(q)||String(expected(n).displayName).toLowerCase().includes(q));
-    return {instances:matches.slice(offset,offset+50).map(n=>view(n,this.clock())),total:matches.length};
+    if(!["ALL","ONLINE","OFFLINE","UNPAIRED","PAUSED"].includes(filter))throw invalid();
+    const now=this.clock();
+    const routeIds=q?(await this.db.routeCode.findMany({where:{code:{contains:q.toUpperCase()},state:{in:["PENDING","ACTIVE"]}},select:{instanceId:true}})).map(r=>r.instanceId):[];
+    const matches=rows.filter(n=>{
+      const m=expected(n),observed=n.observedJson?JSON.parse(n.observedJson):{};
+      const connection=fresh(n,now)?"ONLINE":n.enrolledAt?"OFFLINE":"UNPAIRED";
+      return (filter==="ALL"||connection===filter||(filter==="PAUSED"&&(n.actualPaused||n.desiredPaused)))&&
+        (!q||n.id.includes(q)||String(m.displayName).toLowerCase().includes(q)||routeIds.includes(n.id)||
+        String(observed.adminVersion??m.adminVersion??"").toLowerCase().includes(q)||String(n.buildSha??"").includes(q));
+    });
+    return {instances:matches.slice(offset,offset+50).map(n=>view(n,now)),total:matches.length};
   }
   async detail(id:string){
     const n=await getInstance(this.db,id);

@@ -136,6 +136,12 @@ test("Two independent NPPs: target binding, durable one-time enroll, owner ACK/h
     assert.equal((await post(internal,"/admin/v1/sign-in",{email:actor.email,password:"wrong"})).status,401);
     assert.equal((await post(internal,"/admin/v1/sign-out",{},"fresh.signed")).status,200);
     assert.equal((await post(publicOrigin,"/admin/v1/sign-in",{email:actor.email,password:"local-test-password"})).status,404);
+    const listing=await post(internal,"/admin/v1/list",{query:a.route.code,offset:0,filter:"ONLINE"},"fresh.signed");
+    assert.equal(listing.status,200);
+    const matches=await listing.json();assert.equal(matches.total,1);assert.equal(matches.instances[0].id,aa.id);
+    assert.equal((await post(internal,"/admin/v1/list",{query:"",offset:0,filter:"WRONG"},"fresh.signed")).status,400);
+    const paused=await post(internal,"/admin/v1/list",{query:"",offset:0,filter:"PAUSED"},"fresh.signed");
+    assert.equal(paused.status,200);assert.equal((await paused.json()).total,1);
     const response=await post(publicOrigin,"/api/v1/resolve",{code:a.route.code,protocolVersion:1});assert.equal(response.status,200);
     assert.equal((await response.json()).route.instanceId,aa.id);
     assert.equal((await post(publicOrigin,"/admin/v1/list",{query:"",offset:0})).status,404);

@@ -1,6 +1,11 @@
 package vn.fbmn.control
 
 import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Build
+import android.os.PersistableBundle
+import android.os.Handler
+import android.os.Looper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -33,6 +38,27 @@ class MainActivity : FlutterActivity() {
             channel.setMethodCallHandler { call,result ->
                 try {
                     when(call.method) {
+                        "copyPairing" -> {
+                            val value=call.argument<String>("value") ?: error("missing")
+                            require(Regex("[A-Za-z0-9_-]{43}").matches(value))
+                            val clipboard=getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                            val clip=ClipData.newPlainText("FBMN pairing",value)
+                            if(Build.VERSION.SDK_INT>=24)clip.description.extras=PersistableBundle().apply {
+                                putBoolean("android.content.extra.IS_SENSITIVE",true)
+                            }
+                            clipboard.setPrimaryClip(clip)
+                            // Clear only our own unchanged clip; never erase unrelated clipboard data.
+                            Handler(Looper.getMainLooper()).postDelayed({
+                                try {
+                                    val current=clipboard.primaryClip
+                                    if(current?.description?.label=="FBMN pairing" && current.getItemAt(0).text?.toString()==value){
+                                        if(Build.VERSION.SDK_INT>=28)clipboard.clearPrimaryClip()
+                                        else clipboard.setPrimaryClip(ClipData.newPlainText("",""))
+                                    }
+                                }catch(_:Exception){}
+                            },60000)
+                            result.success(null)
+                        }
                         "open" -> {
                             val raw = call.argument<String>("url") ?: error("missing")
                             require(validHttps(raw))

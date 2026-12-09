@@ -206,7 +206,11 @@ class _DetailPageState extends State<DetailPage>{
           title:const Text('Mã ghép nối dùng một lần'),
           content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
             const Text('Chỉ chuyển mã qua cấu hình bí mật của đúng backend NPP. Không đưa vào QR, Issue hoặc tin nhắn công khai.'),
-            const SizedBox(height:12),SelectableText(secret,style:const TextStyle(fontFamily:'monospace')),
+            const SizedBox(height:12),Text(secret,style:const TextStyle(fontFamily:'monospace')),
+            OutlinedButton(onPressed:()async{
+              try{await tools.copyPairing(secret);if(c.mounted)message(c,'Đã sao chép mã nhạy cảm. Chỉ dán vào secret của NPP.');}
+              catch(e){if(c.mounted)message(c,failureMessage(e));}
+            },child:const Text('Sao chép mã bí mật')),
             Text('Hết hạn: '+display(r['expiresAt'])),
           ]),actions:[FilledButton(onPressed:()=>Navigator.pop(c),child:const Text('Đã ghi nhận'))]));
       }else{
@@ -290,7 +294,7 @@ class _DetailPageState extends State<DetailPage>{
         final share=link!=null&&data['actualPaused']==false&&data['desiredPaused']==false;
         return [Section('Mã định tuyến Customer',[
           InfoRow('Mã hiện tại',latest?['code']),InfoRow('Trạng thái',stateLabel(latest?['state'])),InfoRow('Revision',latest?['revision']),
-          if(share)...[
+          if(link!=null&&share)...[
             InfoRow('Link mời',link),action('Sao chép mã',()=>copy(display(latest!['code']))),
             action('Sao chép link',()=>copy(link)),action('Hiển thị / chia sẻ QR',()=>qr(link)),
           ]else const Text('QR chỉ được chia sẻ khi route ACTIVE, NPP không tạm dừng và link khớp origin tin cậy của nền tảng.'),
@@ -363,7 +367,7 @@ class _OwnerDialogState extends State<OwnerDialog>{
     ])),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Hủy')),
       FilledButton(onPressed:!verified?null:(){
         if(email.text.trim().isEmpty||id.text.trim().isEmpty||proof.text.trim().isEmpty)return;
-        Navigator.pop(context,{'email':email.text.trim().toLowerCase(),widget.existing?'ownerId':'subject':id.text.trim(),
+        Navigator.pop(context,{'email':email.text.trim().toLowerCase(),(widget.existing?'ownerId':'subject'):id.text.trim(),
           'verificationRef':proof.text.trim(),if(widget.existing)'active':active});
       },child:const Text('Tiếp tục'))]);
 }
