@@ -45,7 +45,8 @@ class NppRoute{
       if(v==null){throw const AuthFailure('invalid_npp_route');}
       return v;
     }
-    final id=text('instanceId',63),code=text('code',48),name=text('name',80);
+    // Control inventory and Resolver v1 permit display names up to 100 units.
+    final id=text('instanceId',63),code=text('code',48),name=text('name',100);
     final api=origin('apiOrigin'),auth=origin('authOrigin'),image=origin('imageOrigin');
     final issuer=text('authIssuer',300);
     final u=Uri.tryParse(issuer);
