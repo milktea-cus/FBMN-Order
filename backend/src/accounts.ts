@@ -19,6 +19,10 @@ export async function accountFor(db: PrismaClient, identity: Identity, allowAdmi
         const previous=await tx.user.findUnique({where:{authSubject:identity.subject}});
         if(previous)return previous;
         await assertNppRunning(tx);
+        // Reserve an invited Owner's provider email from ordinary Customer/Staff enrollment.
+        const ownerInvite=await tx.controlOwnerInvite.findUnique({where:{id:"local"}});
+        if(ownerInvite && ownerInvite.email===identity.email && ownerInvite.expiresAt.getTime()>Date.now())
+          throw new ApiError(403,"account_unavailable");
         if(await tx.user.findUnique({where:{email:identity.email}}))throw new ApiError(409,"account_conflict");
         const invite=await tx.staffInvitation.findUnique({where:{email:identity.email}});
         if(invite&&invite.expiresAt.getTime()>Date.now()){

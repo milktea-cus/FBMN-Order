@@ -33,11 +33,15 @@ async function verifiedAdminAccount(tx: Tx, identity: Identity) {
 
 // Trusted server-side boundary only: never accept a role or subject from an HTTP client.
 // The provider verifies the live session/subject/email before any mutation.
-// Connector command authentication, replay protection and dispatch belong to LOT 06.
+// Connector claims use the same transaction helper, never a Control-supplied user session.
 export async function provisionOwner(db: PrismaClient, neon: NeonAuth, verifiedSession: string,
   expectedOwnerId: string | null, actorId: string) {
   const identity = await neon.identity(verifiedSession);
-  return db.$transaction(async tx => {
+  return db.$transaction(tx => provisionOwnerIdentity(tx,identity,expectedOwnerId,actorId));
+}
+
+// Internal boundary: identity must come from this instance's live verified Neon session.
+export async function provisionOwnerIdentity(tx: Tx, identity: Identity, expectedOwnerId: string | null, actorId: string) {
     const prior = await tx.adminGrant.findUnique({where:{ownerSlot}});
     if ((prior?.userId ?? null) !== expectedOwnerId) throw conflict();
     const account = await verifiedAdminAccount(tx,identity);
@@ -64,16 +68,16 @@ export async function provisionOwner(db: PrismaClient, neon: NeonAuth, verifiedS
     await tx.staffInvitation.deleteMany({where:{email:identity.email}});
     await audit(tx,prior?"OWNER_TRANSFER":"OWNER_BOOTSTRAP",actorId,account.id,{previousOwnerId:prior?.userId??null});
     return {userId:account.id};
-  });
 }
 
 export async function setOwnerLocked(db: PrismaClient, expectedOwnerId: string, locked: boolean, actorId: string) {
-  return db.$transaction(async tx => {
+  return db.$transaction(tx=>setOwnerLockedTx(tx,expectedOwnerId,locked,actorId));
+}
+export async function setOwnerLockedTx(tx: Tx, expectedOwnerId: string, locked: boolean, actorId: string) {
     const owner = await tx.adminGrant.findUnique({where:{ownerSlot},include:{user:true}});
     if (!owner || owner.userId !== expectedOwnerId) throw conflict();
     if (owner.user.active === !locked) return;
     await changeLock(tx,owner.userId,locked,actorId,"OWNER");
-  });
 }
 
 async function changeLock(tx: Tx, userId: string, locked: boolean, actorId: string, role: string) {
@@ -180,7 +184,9 @@ export async function assignCustomers(db: PrismaClient, ownerId: string, custome
 }
 
 export async function setNppPaused(db: PrismaClient, paused: boolean, actorId: string, expectedRevision: number) {
-  return db.$transaction(async tx=>{
+  return db.$transaction(tx=>setNppPausedTx(tx,paused,actorId,expectedRevision));
+}
+export async function setNppPausedTx(tx:Tx,paused:boolean,actorId:string,expectedRevision:number) {
     const state=await tx.nppAccessState.findUniqueOrThrow({where:{id:stateId}});
     if(state.revision!==expectedRevision) throw conflict();
     if(state.paused===paused) return state;
@@ -189,7 +195,6 @@ export async function setNppPaused(db: PrismaClient, paused: boolean, actorId: s
     if(changed.count!==1) throw conflict();
     await audit(tx,paused?"NPP_PAUSE":"NPP_RESUME",actorId,stateId,{revision:expectedRevision+1});
     return tx.nppAccessState.findUniqueOrThrow({where:{id:stateId}});
-  });
 }
 
 export async function assertNppRunning(tx: Tx) {

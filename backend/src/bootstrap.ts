@@ -6,6 +6,7 @@ import { createAuthRoutes } from "./auth-routes";
 import { createOtpWebhook } from "./auth-email-webhook";
 import { createFcmSender, startPushWorker } from "./push-worker";
 import {createWebPushSender,validPushEdgeKey} from "./web-push";
+import {readConnectorConfig,prepareConnector,startControlConnector} from "./control-connector";
 
 export async function startApi(env: NodeJS.ProcessEnv) {
   const config = readConfig(env);
@@ -25,7 +26,14 @@ export async function startApi(env: NodeJS.ProcessEnv) {
   // SMTP remains managed by Neon until the separately verified cutover.
   // A missing/malformed optional mail configuration must not prevent API startup.
   if(env.RESEND_API_KEY&&!otpWebhook)console.warn("Branded auth email webhook unavailable");
+  const control = readConnectorConfig(env);
   const db = createDb(config);
+  // Refuse production startup before serving traffic if the persistent instance binding
+  // is invalid or the initial unpaired database is not paused.
+  try { if(control) await prepareConnector(db,control); }
+  catch(error) { await db.$disconnect(); throw error; }
+  const connector = control ? startControlConnector(db,control) : null;
+  const stopConnector = () => connector?.stop() ?? Promise.resolve();
   // Distinct timers, enqueue budgets, leases and provider waits. A slow web
   // endpoint cannot occupy the native FCM loop or its due-row batch.
   const nativePush = fcm ? startPushWorker(db,fcm,false,"native") : null;
@@ -46,17 +54,18 @@ export async function startApi(env: NodeJS.ProcessEnv) {
     console.error("API listener failed");
     process.exitCode = 1;
     stopPush();
-    void db.$disconnect();
+    void stopConnector().then(()=>db.$disconnect()).catch(()=>{process.exitCode=1;});
   });
   let stopping = false;
   const shutdown = () => {
     if (stopping) return;
     stopping = true;
     stopPush();
+    const stopped = stopConnector();
     const deadline = setTimeout(() => process.exit(1), 10000);
     deadline.unref();
     server.close(() => {
-      void db.$disconnect().then(() => { clearTimeout(deadline); }).catch(() => { process.exitCode = 1; });
+      void stopped.then(()=>db.$disconnect()).then(() => { clearTimeout(deadline); }).catch(() => { process.exitCode = 1; });
     });
   };
   process.on("SIGTERM", shutdown);

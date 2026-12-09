@@ -10,7 +10,7 @@ test("reviewed full FBMN baseline includes access and catalog constraints; atomi
  const db=createClient({url:"file:"+join(tmp,"fresh.db")}),bad=createClient({url:"file:"+join(tmp,"legacy.db")});
  try{
   const plan=baselinePlan();
-  assert.equal(plan.receipts.length,migrations.length);assert.equal(migrations.length,12);
+  assert.equal(plan.receipts.length,migrations.length);assert.equal(migrations.length,13);
   assert.ok(plan.schema.some(x=>x.name==="orders_sales_staff_immutable"&&x.type==="trigger"));
   assert.ok(plan.schema.some(x=>x.name==="order_items_fbmn_snapshot_immutable"&&x.type==="trigger"));
   assert.equal((await inspectBaseline(db,plan)).state,"EMPTY");
@@ -18,7 +18,7 @@ test("reviewed full FBMN baseline includes access and catalog constraints; atomi
   assert.deepEqual(await inspectBaseline(db,plan),{state:"INITIALIZED",sha256:plan.sha256});
   const state=(await db.execute('SELECT id,paused,revision FROM "npp_access_state"')).rows[0];
   assert.equal(state.id,"local");assert.equal(Number(state.paused),1);assert.equal(Number(state.revision),1);
-  for(const name of ["users","admin_grants","customers","products","orders","order_items","staff_invitations"]){
+  for(const name of ["users","admin_grants","customers","products","orders","order_items","staff_invitations","control_connector_state","control_command_receipts","control_owner_invites"]){
    assert.equal(Number((await db.execute('SELECT count(*) AS n FROM "'+name+'"')).rows[0].n),0);
   }
   assert.equal((await initializeEmptyBaseline(db,plan)).state,"INITIALIZED");
