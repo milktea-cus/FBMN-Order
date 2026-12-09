@@ -104,11 +104,11 @@ class _RegistryHomeState extends State<RegistryHome>{
       for(final n in rows)Card(child:ListTile(contentPadding:const EdgeInsets.symmetric(horizontal:16,vertical:10),
         leading:CircleAvatar(backgroundColor:const Color(0xffeee7fa),child:Icon(Icons.storefront,color:purple)),
         title:Text(display(jsonMap(n['inventory'])['displayName']),style:const TextStyle(fontWeight:FontWeight.bold)),
-        subtitle:Text(display(n['id'])+' • '+stateLabel(n['connection'])+'\n'+(n['connection']=='ONLINE'?pauseLabel(n['actualPaused']):'Trạng thái thực tế chưa xác nhận')),
+        subtitle:Text('${display(n['id'])} • ${stateLabel(n['connection'])}\n${n['connection']=='ONLINE'?pauseLabel(n['actualPaused']):'Trạng thái thực tế chưa xác nhận'}'),
         trailing:const Icon(Icons.chevron_right),onTap:busy?null:()=>open(n))),
       if(total>50)Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
         TextButton(onPressed:busy||offset==0?null:()=>load(page:offset-50),child:const Text('Trang trước')),
-        Text('Trang '+(offset~/50+1).toString()),
+        Text('Trang ${offset~/50+1}'),
         TextButton(onPressed:busy||offset+50>=total?null:()=>load(page:offset+50),child:const Text('Trang sau')),
       ]),
     ])));
@@ -174,19 +174,20 @@ class _DetailPageState extends State<DetailPage>{
   Json? n;
   bool busy=false,loading=true,uncertain=false;
   String? error;
-  int tab=0;
+  int tab=0,detailSerial=0;
   static const tabs=['Tổng quan','Owner','Định tuyến','Hạ tầng','Phát hành','Backup & log'];
   static const tools=NativeTools();
   static const linkOrigin=String.fromEnvironment('FBMN_LINK_ORIGIN');
   @override void initState(){super.initState();unawaited(load());}
   Future<void> load()async{
+    final serial=++detailSerial;
     setState((){loading=true;error=null;});
     try{
       final result=await widget.session.call('detail',{'instanceId':widget.instanceId});
       if(result['id']!=widget.instanceId)throw const ControlFailure('invalid_response');
-      if(mounted)setState((){n=result;uncertain=false;});
-    }catch(e){if(mounted){setState(()=>error=failureMessage(e));widget.onInvalid();}}
-    finally{if(mounted)setState(()=>loading=false);}
+      if(mounted&&serial==detailSerial)setState((){n=result;uncertain=false;});
+    }catch(e){if(mounted&&serial==detailSerial){setState(()=>error=failureMessage(e));widget.onInvalid();}}
+    finally{if(mounted&&serial==detailSerial)setState(()=>loading=false);}
   }
   bool get enabled=>!busy&&!loading&&!uncertain&&error==null;
   Future<void> mutate(String action,Json body,String title,String explanation,{bool pair=false})async{
@@ -211,7 +212,7 @@ class _DetailPageState extends State<DetailPage>{
               try{await tools.copyPairing(secret);if(c.mounted)message(c,'Đã sao chép mã nhạy cảm. Chỉ dán vào secret của NPP.');}
               catch(e){if(c.mounted)message(c,failureMessage(e));}
             },child:const Text('Sao chép mã bí mật')),
-            Text('Hết hạn: '+display(r['expiresAt'])),
+            Text('Hết hạn: ${display(r['expiresAt'])}'),
           ]),actions:[FilledButton(onPressed:()=>Navigator.pop(c),child:const Text('Đã ghi nhận'))]));
       }else{
         message(context,action=='command'?'Đã gửi lệnh. Chờ ACK và heartbeat, chưa coi là đã áp dụng.':'Đã nhận phản hồi. Đang tải lại hồ sơ.');
@@ -225,7 +226,7 @@ class _DetailPageState extends State<DetailPage>{
     }finally{if(mounted)setState(()=>busy=false);}
   }
   Future<void> command(String type,Json payload)=>mutate('command',{'command':{'type':type,'payload':payload}},commandsVi[type]??type,
-    'Lệnh gửi đến đúng NPP '+widget.instanceId+'. Chỉ xác nhận kết quả khi có ACK và heartbeat. Không gửi lại mù nếu mất kết nối.');
+    'Lệnh gửi đến đúng NPP ${widget.instanceId}. Chỉ xác nhận kết quả khi có ACK và heartbeat. Không gửi lại mù nếu mất kết nối.');
   Future<void> ownerInput(bool existing)async{
     if(!enabled)return;
     final owner=n?['owner'];
@@ -265,7 +266,7 @@ class _DetailPageState extends State<DetailPage>{
         return [
           Section('Tình trạng NPP',[InfoRow('Tên',inv['displayName']),InfoRow('ID',data['id']),InfoRow('Kết nối',stateLabel(data['connection'])),
             InfoRow('Heartbeat cuối',data['heartbeat']),InfoRow('Mong muốn',pauseLabel(data['desiredPaused'])),
-            InfoRow('Thực tế',online?pauseLabel(data['actualPaused']):'Chưa biết; lần cuối: '+pauseLabel(data['actualPaused'])),
+            InfoRow('Thực tế',online?pauseLabel(data['actualPaused']):'Chưa biết; lần cuối: ${pauseLabel(data['actualPaused'])}'),
             InfoRow('Đồng bộ lệnh',reconciled&&!pending?'Đã đối chiếu':'Đang chờ ACK / heartbeat'),
             if(data['enrolled']!=true)action('Cấp mã ghép nối',()=>mutate('pair',{},'Cấp mã ghép nối','Mã dùng một lần, hiệu lực 10 phút; mã trước sẽ không còn hiệu lực.',pair:true)),
             action('Tạm dừng NPP',()=>command('PAUSE',{'expectedAccessRevision':data['accessRevision']}),allow:canCommand),
@@ -298,9 +299,9 @@ class _DetailPageState extends State<DetailPage>{
             InfoRow('Link mời',link),action('Sao chép mã',()=>copy(display(latest!['code']))),
             action('Sao chép link',()=>copy(link)),action('Hiển thị / chia sẻ QR',()=>qr(link)),
           ]else const Text('QR chỉ được chia sẻ khi route ACTIVE, NPP không tạm dừng và link khớp origin tin cậy của nền tảng.'),
-          action('Kích hoạt mã',()=>mutate('route',{'action':'ACTIVATE'},'Kích hoạt mã','Máy chủ kiểm tra Owner, RESUME, ACK, heartbeat và manifest.'),allow:latest?['state']=='PENDING'&&online&&canCommand),
-          action('Đổi mã',()=>mutate('route',{'action':'ROTATE'},'Đổi mã định tuyến','Mã cũ bị thu hồi vĩnh viễn. Mã mới ở trạng thái PENDING.')),
-          action('Thu hồi mã',()=>mutate('route',{'action':'REVOKE'},'Thu hồi mã','Mã cũ không dùng lại được. Customer đã lưu route có thể còn TTL; khóa nghiệp vụ thực tế tại NPP bằng PAUSE.'),allow:latest!=null&&latest['state']!='REVOKED'),
+          action('Kích hoạt mã',()=>mutate('route',{'action':'ACTIVATE','expectedRevision':latest?['revision'],'expectedCode':latest?['code'],'expectedState':latest?['state']},'Kích hoạt mã','Máy chủ kiểm tra Owner, RESUME, ACK, heartbeat và manifest.'),allow:latest?['state']=='PENDING'&&online&&canCommand),
+          action('Đổi mã',()=>mutate('route',{'action':'ROTATE','expectedRevision':latest?['revision'],'expectedCode':latest?['code'],'expectedState':latest?['state']},'Đổi mã định tuyến','Mã cũ bị thu hồi vĩnh viễn. Mã mới ở trạng thái PENDING.')),
+          action('Thu hồi mã',()=>mutate('route',{'action':'REVOKE','expectedRevision':latest?['revision'],'expectedCode':latest?['code'],'expectedState':latest?['state']},'Thu hồi mã','Mã cũ không dùng lại được. Customer đã lưu route có thể còn TTL; khóa nghiệp vụ thực tế tại NPP bằng PAUSE.'),allow:latest!=null&&latest['state']!='REVOKED'),
         ]),Section('Lịch sử mã',[for(final r in routes)InfoRow(stateLabel(r['state']),r['code'])])];
       case 3:
         final console=jsonMap(data['console']);
@@ -326,7 +327,7 @@ class _DetailPageState extends State<DetailPage>{
           const Text('Backup do hạ tầng NPP thực hiện; Control chỉ lưu metadata, không truy cập DB nghiệp vụ.')]),
           Section('Lịch sử lệnh (100 gần nhất)',[if(commands.isEmpty)const Text('Chưa có lệnh.'),
             for(final c in commands)Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-              InfoRow(commandsVi[c['type']]??display(c['type']),stateLabel(c['status'])+' • revision '+display(c['revision'])),
+              InfoRow(commandsVi[c['type']]??display(c['type']),'${stateLabel(c['status'])} • revision ${display(c['revision'])}'),
               InfoRow('Command ID',c['commandId']),InfoRow('ACK',c['ackAt']),if(c['errorCode']!=null)InfoRow('Lỗi',c['errorCode']),const Divider(),
             ])]),
           Section('Audit (100 gần nhất)',[for(final a in jsonRows(data['audit']))Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -344,7 +345,7 @@ class _DetailPageState extends State<DetailPage>{
     if(loading||busy)const LinearProgressIndicator(),
     if(error!=null)Padding(padding:const EdgeInsets.all(12),child:Text(error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
     if(uncertain)const Padding(padding:EdgeInsets.all(12),child:Text('Kết quả chưa xác định. Bấm tải lại trước khi thực hiện lệnh khác.')),
-    Expanded(child:n==null?const Center(child:Text('Chưa có hồ sơ được xác nhận.')):RefreshIndicator(onRefresh:busy?()async{}:load,
+    Expanded(child:n==null?const Center(child:Text('Chưa có hồ sơ được xác nhận.')):RefreshIndicator(onRefresh:busy||loading?()async{}:load,
       child:ListView(padding:const EdgeInsets.all(12),children:content(n!)))),
   ]));
 }

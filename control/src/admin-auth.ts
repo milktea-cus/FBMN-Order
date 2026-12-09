@@ -1,5 +1,5 @@
 import {Fault,denied,invalid,object,exact,subject,email,string,checkedOrigin} from "./validation";
-import {limitedJson} from "./http";
+import {limitedJson,Limiter} from "./http";
 import type {Actor} from "./registry";
 
 export class AdminAuth {
@@ -20,12 +20,14 @@ export class AdminAuth {
       body:JSON.stringify(body),redirect:"error",cache:"no-store",signal:AbortSignal.timeout(8000)});
     }catch{throw new Fault(503,"auth_unavailable");}
   }
+  private readonly loginLimits=new Limiter();
   async signIn(raw:unknown){
     const b=object(raw);exact(b,["email","password"]);
     const address=email(b.email);
     if(typeof b.password!=="string"||b.password.length<1||b.password.length>256)throw invalid();
     // No discovery or creation of Super Admin accounts through this endpoint.
     if(![...this.allowed.values()].includes(address))throw denied();
+    this.loginLimits.check(address,10);
     const r=await this.authAction("/sign-in/email",{email:address,password:b.password});
     if(!r.ok){
       await r.body?.cancel();

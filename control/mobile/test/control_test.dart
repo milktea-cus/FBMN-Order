@@ -10,9 +10,9 @@ class Fixture implements ControlClient {
     calls.add(action);
     if(action=='sign-in')return {'sessionToken':'fixture.signed','actor':{'subject':'super-admin','email':body['email']}};
     if(deny)throw const ControlFailure('unauthorized',401);
-    if(action=='list')return {'instances':[
-      {'id':'npp-a','inventory':{'displayName':'NPP A'},'connection':'ONLINE','actualPaused':false},
-    ],'total':1};
+    if(action=='list'){
+      return {'instances':[{'id':'npp-a','inventory':{'displayName':'NPP A'},'connection':'ONLINE','actualPaused':false}],'total':1};
+    }
     return {'ok':true};
   }
   @override void close(){}

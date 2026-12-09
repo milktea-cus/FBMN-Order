@@ -18,6 +18,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import android.os.SystemClock
 
 // Native code owns the URL, package identity, manifest validation, files and installer.
 // No Flutter-supplied file path or download origin is ever trusted.
@@ -28,6 +30,7 @@ internal class NativeUpdater(
     companion object {
         // Serial across Activity recreation, so two downloads cannot write the same partial file.
         private val executor = Executors.newSingleThreadExecutor()
+        private val deadlineExecutor = Executors.newSingleThreadScheduledExecutor()
     }
 
     private data class Offer(
@@ -144,10 +147,11 @@ internal class NativeUpdater(
             setRequestProperty("Cache-Control", "no-cache")
         }
 
-    private fun bounded(input: InputStream, limit: Int): String = input.use { source ->
+    private fun bounded(input: InputStream, limit: Int, deadline: Long): String = input.use { source ->
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(4096)
         while (true) {
+            need(SystemClock.elapsedRealtime() < deadline, "request_timeout")
             val count = source.read(buffer)
             if (count < 0) break
             need(out.size() + count <= limit, "manifest_too_large")
@@ -170,15 +174,17 @@ internal class NativeUpdater(
         val app = UpdateContract.channel(packageName)
         val installed = installed()
         val conn = connection("/v1/apps/$app/latest")
+        val deadline = SystemClock.elapsedRealtime() + 45000L
+        val timer = deadlineExecutor.schedule({ conn.disconnect() },45,TimeUnit.SECONDS)
         try {
             val status = conn.responseCode
             if (status == 404) {
                 val body = conn.errorStream ?: fail("manifest_unavailable")
-                need(JSONObject(bounded(body, 4096)).optString("error") == "no_release", "manifest_unavailable")
+                need(JSONObject(bounded(body, 4096, deadline)).optString("error") == "no_release", "manifest_unavailable")
                 return null
             }
             need(status == 200, "manifest_unavailable")
-            val json = JSONObject(bounded(conn.inputStream, 16384))
+            val json = JSONObject(bounded(conn.inputStream, 16384, deadline))
             val code = number(json, "versionCode")
             val minimum = number(json, "minSupportedVersionCode")
             val size = number(json, "size")
@@ -196,6 +202,7 @@ internal class NativeUpdater(
             if (code <= localCode) return null
             return Offer(app, code, name, minimum, size, sha, cert, notes, localCode)
         } finally {
+            timer.cancel(false)
             conn.disconnect()
         }
     }
@@ -273,6 +280,8 @@ internal class NativeUpdater(
         }
 
         val conn = connection(UpdateContract.path(offer.channel, offer.code))
+        val deadline = SystemClock.elapsedRealtime() + 300000L
+        val timer = deadlineExecutor.schedule({ conn.disconnect() },300,TimeUnit.SECONDS)
         try {
             if (offset > 0) {
                 conn.setRequestProperty("Range", "bytes=$offset-")
@@ -283,6 +292,8 @@ internal class NativeUpdater(
                 discard(part, meta)
                 fail("release_changed")
             }
+            // Transient errors must not invalidate a previously validated partial.
+            if (status == 429 || status in 500..599) fail("download_unavailable")
             val tag = conn.getHeaderField("ETag")
             val length = conn.getHeaderField("Content-Length")?.toLongOrNull()
             val encoding = conn.getHeaderField("Content-Encoding")
@@ -310,10 +321,15 @@ internal class NativeUpdater(
             progress(offer, offset)
             var received = offset
             var last = offset
+            if (offset > 0 && (!part.isFile || part.length() != offset)) {
+                discard(part, meta)
+                fail("invalid_range")
+            }
             FileOutputStream(part, offset > 0).use { sink ->
                 conn.inputStream.use { source ->
                     val buffer = ByteArray(65536)
                     while (true) {
+                        need(SystemClock.elapsedRealtime() < deadline, "request_timeout")
                         val count = source.read(buffer)
                         if (count < 0) break
                         if (received + count > offer.size) fail("oversized_download")
@@ -332,6 +348,7 @@ internal class NativeUpdater(
             if (e.reason == "oversized_download") discard(part, meta)
             throw e
         } finally {
+            timer.cancel(false)
             conn.disconnect()
         }
         try {

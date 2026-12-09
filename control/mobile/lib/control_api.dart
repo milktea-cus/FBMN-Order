@@ -37,12 +37,12 @@ Uri? safeHttps(String raw, {bool originOnly = false}) {
   final u = Uri.tryParse(raw);
   if (u == null || u.scheme != 'https' || u.userInfo.isNotEmpty ||
       u.hasPort || u.hasQuery || u.hasFragment || u.host.contains('tando') ||
-      u.host.contains('tan-do') || raw.split('/').any((s) => s == '.' || s == '..')) return null;
+      u.host.contains('tan-do') || raw.split('/').any((s) => s == '.' || s == '..')) { return null; }
   final labels = u.host.split('.');
   final label = RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$');
   if (labels.length < 2 || labels.any((s) => !label.hasMatch(s)) ||
       !RegExp(r'^[a-z]').hasMatch(labels.last) ||
-      {'localhost','local','internal','invalid','test'}.contains(labels.last)) return null;
+      {'localhost','local','internal','invalid','test'}.contains(labels.last)) { return null; }
   if (originOnly && raw != u.origin) return null;
   return u;
 }
@@ -51,7 +51,7 @@ String? inviteLink(Json route, String trustedOrigin) {
   if (route['state'] != 'ACTIVE' || c is! String || raw is! String ||
       !RegExp(r'^[A-Z0-9][A-Z0-9_-]{2,47}$').hasMatch(c) ||
       safeHttps(trustedOrigin, originOnly:true)==null ||
-      raw != '$trustedOrigin/npp/$c' || safeHttps(raw)==null) return null;
+      raw != '$trustedOrigin/npp/$c' || safeHttps(raw)==null) { return null; }
   return raw;
 }
 abstract interface class ControlClient {

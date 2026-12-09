@@ -18,7 +18,7 @@ export function controlService(registry:Registry,connector:Connector,admin:Admin
     if(!path.startsWith("/admin/v1/"))throw missing();
     if(path==="/admin/v1/sign-in"){
       if(bearer!==undefined)throw denied();
-      loginLimit.check(req.socket.remoteAddress??"unknown",10);
+      loginLimit.check(req.socket.remoteAddress??"unknown",60);
       return admin.signIn(body);
     }
     if(path==="/admin/v1/sign-out"){exact(object(body),[]);return admin.signOut(bearer);}
@@ -37,7 +37,7 @@ export function controlService(registry:Registry,connector:Connector,admin:Admin
       return registry.attestInitialOwner(instanceId(b.instanceId),{ownerId:b.ownerId,email:b.email,active:b.active,verificationRef:b.verificationRef},actor);
     }
     if(path==="/admin/v1/command"){exact(b,["instanceId","command"]);return registry.enqueue(instanceId(b.instanceId),b.command,actor);}
-    if(path==="/admin/v1/route"){exact(b,["instanceId","action"]);return registry.route(instanceId(b.instanceId),{action:b.action},actor);}
+    if(path==="/admin/v1/route"){exact(b,["instanceId","action","expectedRevision","expectedCode","expectedState"]);return registry.route(instanceId(b.instanceId),{action:b.action,expectedRevision:b.expectedRevision,expectedCode:b.expectedCode,expectedState:b.expectedState},actor);}
     throw missing();
   });
 }

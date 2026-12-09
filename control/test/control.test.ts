@@ -45,7 +45,10 @@ test("Two independent NPPs: target binding, durable one-time enroll, owner ACK/h
   async function ack(n:typeof aa,c:{commandId:string;revision:number},status="APPLIED",errorCode:string|null=null){
     return call(n,"ack",{commandId:c.commandId,revision:c.revision,status,errorCode});
   }
-  const route=(id:string,action:string)=>registry.route(id,{action},actor);
+  const route=async(id:string,action:string)=>{
+    const last=await db.routeCode.findFirstOrThrow({where:{instanceId:id},orderBy:{revision:"desc"}});
+    return registry.route(id,{action,expectedRevision:last.revision,expectedCode:last.code,expectedState:last.state},actor);
+  };
   const resolve=(code:string)=>registry.resolve({code,protocolVersion:1});
   let control:Server|undefined,resolver:Server|undefined;
   try{
@@ -161,7 +164,9 @@ test("Two independent NPPs: target binding, durable one-time enroll, owner ACK/h
     const pause=await registry.enqueue(aa.id,{type:"PAUSE",payload:{expectedAccessRevision:2}},actor);
     await assert.rejects(resolve(a.route.code),expect(404));await ack(aa,pause);
     await hb(aa,3,true,3,own);
+    const beforeRotate=await db.routeCode.findUniqueOrThrow({where:{code:a.route.code}});
     const rotated=await route(aa.id,"ROTATE");assert.ok("code" in rotated&&rotated.code&&rotated.code!==a.route.code);
+    await assert.rejects(registry.route(aa.id,{action:"REVOKE",expectedRevision:beforeRotate.revision,expectedCode:beforeRotate.code,expectedState:beforeRotate.state},actor),expect(409));
     await assert.rejects(resolve(a.route.code),expect(404));
     assert.equal((await registry.detail(bb.id)).actualPaused,true);
   }finally{

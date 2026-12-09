@@ -33,8 +33,9 @@ class _ControlAppState extends State<ControlApp> with WidgetsBindingObserver {
     final ending=session.signOut();invalidated();
     try{await ending;}catch(_){
       final c=navigator.currentContext;
-      if(mounted&&c!=null)ScaffoldMessenger.maybeOf(c)?.showSnackBar(
-        const SnackBar(content:Text('Đã xóa phiên trên thiết bị; chưa xác nhận thu hồi phía máy chủ.')));
+      if(c!=null&&c.mounted){
+        ScaffoldMessenger.maybeOf(c)?.showSnackBar(const SnackBar(content:Text('Đã xóa phiên trên thiết bị; chưa xác nhận thu hồi phía máy chủ.')));
+      }
     }
   }
   @override void dispose(){WidgetsBinding.instance.removeObserver(this);session.clear();widget.client.close();super.dispose();}

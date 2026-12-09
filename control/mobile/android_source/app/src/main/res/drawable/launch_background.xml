@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@android:color/white" />
-    <item android:drawable="@drawable/tando_brand"
+    <item android:drawable="@mipmap/fbmn_control_launcher"
         android:width="120dp" android:height="120dp" android:gravity="center" />
 </layer-list>

@@ -153,10 +153,13 @@ export class Registry {
     });
   }
   async route(id:string,raw:unknown,actor:Actor){
-    const b=object(raw);exact(b,["action"]);const action=string(b.action,16),now=this.clock();
+    const b=object(raw);exact(b,["action","expectedRevision","expectedCode","expectedState"]);const action=string(b.action,16),now=this.clock();
+    const revision=integer(b.expectedRevision),expectedCode=code(b.expectedCode),state=string(b.expectedState,16);
     return this.db.$transaction(async tx=>{
       const n=await getInstance(tx,id);
-      const current=await tx.routeCode.findFirst({where:{instanceId:id,state:{in:["PENDING","ACTIVE"]}},orderBy:{revision:"desc"}});
+      const latest=await tx.routeCode.findFirst({where:{instanceId:id},orderBy:{revision:"desc"}});
+      if(!latest||latest.revision!==revision||latest.code!==expectedCode||latest.state!==state)throw conflict();
+      const current=latest.state==="REVOKED"?null:latest;
       if(action==="ACTIVATE"){
         if(!current||current.state!=="PENDING"||!fresh(n,now)||!n.enrolledAt||!owner(n)?.active||
           n.actualPaused||n.desiredPaused||n.heartbeatCursor!==n.cursor||pendingOwner(n)||!n.observedJson||
