@@ -35,7 +35,7 @@ export function view(n:Instance,now=new Date()){
     contact:n.contact,logoKey:n.logoKey,enrolled:!!n.enrolledAt,credentialId:n.credentialId,generation:n.generation,
     relayGeneration:n.relayGeneration,connection:fresh(n,now)?"ONLINE":n.enrolledAt?"OFFLINE":"UNPAIRED",
     heartbeat:n.lastHeartbeat,buildSha:n.buildSha,actualPaused:n.actualPaused,desiredPaused:n.desiredPaused,
-    accessRevision:n.accessRevision,cursor:n.cursor,owner:owner(n),pendingOwner:pendingOwner(n),console:consoleLinks(inventory)};
+    accessRevision:n.accessRevision,cursor:n.cursor,heartbeatCursor:n.heartbeatCursor,owner:owner(n),pendingOwner:pendingOwner(n),console:consoleLinks(inventory)};
 }
 export class Registry {
   constructor(readonly db:PrismaClient,readonly linkOrigin:string,readonly clock:()=>Date=()=>new Date()){}
@@ -91,7 +91,7 @@ export class Registry {
     const type=string(b.type,32),p=object(b.payload),now=this.clock();
     return this.db.$transaction(async tx=>{
       const n=await getInstance(tx,id);
-      if(!n.enrolledAt||!n.lastHeartbeat||await tx.command.findFirst({where:{instanceId:id,status:"PENDING"}}))throw conflict();
+      if(!n.enrolledAt||!n.lastHeartbeat||n.heartbeatCursor!==n.cursor||await tx.command.findFirst({where:{instanceId:id,status:"PENDING"}}))throw conflict();
       // Acknowledgement is not a heartbeat. Require fresh actual state for
       // commands that grant or restore authority; restrictive commands may queue offline.
       if(!fresh(n,now)&&!["PAUSE","OWNER_LOCK"].includes(type))throw conflict();
@@ -131,7 +131,7 @@ export class Registry {
       const current=await tx.routeCode.findFirst({where:{instanceId:id,state:{in:["PENDING","ACTIVE"]}},orderBy:{revision:"desc"}});
       if(action==="ACTIVATE"){
         if(!current||current.state!=="PENDING"||!fresh(n,now)||!n.enrolledAt||!owner(n)?.active||
-          n.actualPaused||n.desiredPaused||pendingOwner(n)||!n.observedJson||
+          n.actualPaused||n.desiredPaused||n.heartbeatCursor!==n.cursor||pendingOwner(n)||!n.observedJson||
           await tx.command.findFirst({where:{instanceId:id,status:"PENDING"}}))throw conflict();
         const lastResume=await tx.command.findFirst({where:{instanceId:id,type:"RESUME",status:"APPLIED"},orderBy:{revision:"desc"}});
         if(!lastResume||lastResume.revision>n.cursor)throw conflict();

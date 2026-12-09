@@ -74,7 +74,7 @@ export class Connector {
           await audit(tx,id,"connector","OWNER_OBSERVED",{commandId:latest.id,ownerId:actual.id});
         }else if(actual&&previous&&actual.email!==previous.email)throw conflict();
         await tx.instance.update({where:{id},data:{observedJson:JSON.stringify(inventory),lastHeartbeat:now,buildSha:b.buildSha,
-          actualPaused:paused,accessRevision,ownerJson:actual?JSON.stringify(actual):null,pendingOwnerJson:pending?JSON.stringify(pending):null}});
+          actualPaused:paused,accessRevision,heartbeatCursor:n.cursor,ownerJson:actual?JSON.stringify(actual):null,pendingOwnerJson:pending?JSON.stringify(pending):null}});
         return {...header,ok:true};
       }
       if(endpoint==="poll"){

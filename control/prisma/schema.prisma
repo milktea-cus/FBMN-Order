@@ -29,6 +29,7 @@ model Instance {
   desiredPaused Boolean @default(true)
   accessRevision Int @default(1)
   cursor Int @default(0)
+  heartbeatCursor Int @default(0)
   ownerJson String?
   pendingOwnerJson String?
   routes RouteCode[]

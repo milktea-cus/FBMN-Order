@@ -6,7 +6,7 @@ CREATE TABLE "Instance" (
   "relayHash" TEXT, "relayGeneration" INTEGER NOT NULL DEFAULT 0,
   "enrolledAt" DATETIME, "lastHeartbeat" DATETIME, "buildSha" TEXT,
   "actualPaused" BOOLEAN NOT NULL DEFAULT true, "desiredPaused" BOOLEAN NOT NULL DEFAULT true,
-  "accessRevision" INTEGER NOT NULL DEFAULT 1, "cursor" INTEGER NOT NULL DEFAULT 0,
+  "accessRevision" INTEGER NOT NULL DEFAULT 1, "cursor" INTEGER NOT NULL DEFAULT 0, "heartbeatCursor" INTEGER NOT NULL DEFAULT 0,
   "ownerJson" TEXT, "pendingOwnerJson" TEXT, "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE UNIQUE INDEX "Instance_credentialId_key" ON "Instance"("credentialId");
