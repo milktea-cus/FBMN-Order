@@ -69,9 +69,10 @@ for path in Path("android/app/src").rglob("AndroidManifest.xml"):
                     activity.remove(intent_filter)
     tree.write(path, encoding="unicode")
 # The isolated fixture has no native auth, push or NPP bridge; remove their sources.
+# Real flavors retain these files and run their native tests before this step.
 kotlin = Path('android/app/src/main/kotlin/vn/tando/tando')
-(kotlin / 'TandoMessagingService.kt').unlink()
-(kotlin / 'AuthSession.kt').unlink()
+for source in ('TandoMessagingService.kt', 'AuthSession.kt', 'CustomerRelayState.kt', 'CustomerRelayContract.kt'):
+    (kotlin / source).unlink()
 for flavor in ("admin", "customer"):
     (Path("android/app/src") / flavor / "kotlin/vn/tando/tando/CustomerRouteBridge.kt").unlink()
 activity = Path("android/app/src/main/kotlin/vn/tando/tando/MainActivity.kt")
