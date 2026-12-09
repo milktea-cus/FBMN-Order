@@ -27,6 +27,10 @@ function stable(m:Metadata){return JSON.stringify(Object.entries(m).sort(([a],[b
 // enablement, build provenance, provider credentials or the connector wrapping key.
 export function applyPublicProfile(env:NodeJS.ProcessEnv,raw:unknown):NodeJS.ProcessEnv{
   const p=readPublicProfile(raw),m=p.inventory;
+  // The credential recipient must be independently pinned in protected runtime
+  // configuration. A public artifact cannot bootstrap this trust, even on the
+  // first enrollment of a fresh database. Reject before any connector preparation.
+  if(env.FBMN_CONTROL_ORIGIN?.trim()!==p.controlOrigin)throw invalid();
   const values:Record<string,string>={
     DATABASE_URL:String(m.tursoUrl),FBMN_INSTANCE_ID:p.instanceId,NEON_AUTH_BASE_URL:String(m.neonAuthUrl),
     FBMN_AUTH_ORIGIN:String(m.pagesOrigin),FBMN_IMAGE_ORIGIN:String(m.imageOrigin),
