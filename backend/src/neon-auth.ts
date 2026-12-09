@@ -77,9 +77,11 @@ export function stageSessionRenewal(req: IncomingMessage, res: ServerResponse, t
 export function applySessionRenewal(res: ServerResponse, status: number, errorCode?: unknown) {
   const renewal = renewals.get(res);
   renewals.delete(res);
-  // Keep the already validated session on this specific business denial.
+  // Keep the already validated session on explicit business-only denials.
+  // Native Customer push requires the future relay, not a different identity.
   // Authentication/role/origin rejections still must not expose a credential.
-  if (renewal && status !== 401 && (status !== 403 || errorCode === "price_approval_required"))
+  if (renewal && status !== 401 && (status !== 403 || errorCode === "price_approval_required" ||
+      (errorCode === "customer_push_relay_required" && native(renewal.req))))
     setClientSession(renewal.req, res, renewal.token);
 }
 function renewedCookie(response: Response): string | undefined {

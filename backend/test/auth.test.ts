@@ -120,6 +120,12 @@ test("auth endpoints verify live identity, reject role injection and isolate pro
     assert.deepEqual(await pendingCart.json(),{error:"price_approval_required"});
     assert.equal(pendingCart.headers.get("x-tando-session"),"rotated.signed");
     const renewUser = await db.user.findUniqueOrThrow({where:{authSubject:subject("renew")}});
+    const installationId="12345678-1234-4234-8234-123456789abc";
+    const relay=await request("/me/devices/register","renew","POST",{installationId,token:"synthetic-customer-token"});
+    assert.equal(relay.status,403);
+    assert.deepEqual(await relay.json(),{error:"customer_push_relay_required"});
+    assert.equal(relay.headers.get("x-tando-session"),"rotated.signed");
+    assert.equal(await db.deviceToken.findUnique({where:{id:installationId}}),null);
     const pendingWeb = await request("/me/cart",undefined,"GET",undefined,{
       Origin:config.origin,"X-Tando-Client":"web",
       Cookie:"__Host-tando-session=renew.signed","X-Tando-Account":renewUser.id});

@@ -26,3 +26,5 @@ Chỉ chuyển từ SMTP sang webhook khi endpoint backend và Worker production
 4. CI/review/merge/main CI, smoke auth/role/price/push/switch và QA screenshot LOT04 còn thiếu. Không tick LOT05 hoặc production sẵn sàng chỉ vì fixture xanh.
 
 PWA proxy uses `FBMN_API_ORIGIN`, `FBMN_WEB_ORIGIN`, `FBMN_WEB_PUSH_EDGE_KEY`; auth origin is the same verified Pages origin (no duplicate binding). VAPID contact is that NPP's configured origin; old Tân Đô host removed from active sender. Image upload requires explicit OWNER, consistent with catalog writes. Legacy production smoke/gate scripts remain locked, not valid deployment tools.
+
+Review fixes: Node 22.12 baseline test explicitly enables experimental SQLite. JWKS failures allow a maximum of three coalesced refresh attempts per 10s window; success throttles unknown kids. Optional malformed Resend key disables only the webhook, preserving existing SMTP/API startup. Authenticated capability denials for Customer native push and STAFF image upload preserve the validated session renewal without granting access; ordinary auth/role denials still suppress credentials.

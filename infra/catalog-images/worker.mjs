@@ -62,9 +62,12 @@ async function admin(req,transport,api) {
     if(res.status!==200 || res.redirected) {await res.body?.cancel();return {status:503,code:'auth_unavailable'};}
     const data=await res.json();
     if(data?.user?.role!=='ADMIN') return {status:403,code:'wrong_role'};
-    if(data.user.adminRole!=='OWNER') return {status:403,code:'forbidden'};
     const renewed=res.headers.get('x-tando-session');
     if(renewed!==null && !TOKEN.test(renewed)) return {status:503,code:'auth_unavailable'};
+    // The fixed API has already authenticated a STAFF session successfully.
+    // Reject only the write capability, but return its validated renewal.
+    if(data.user.adminRole==='STAFF') return {status:403,code:'catalog_owner_required',renewed:renewed??undefined};
+    if(data.user.adminRole!=='OWNER') return {status:403,code:'forbidden'};
     return {status:200,renewed:renewed??undefined};
   } catch {return {status:503,code:'auth_unavailable'};}
 }
@@ -107,7 +110,7 @@ export function handler(transport=fetch) {
       }
       if(url.pathname==='/v1/images'&&req.method==='POST'){
         const checked=await admin(req,transport,api);
-        if(checked.status!==200) return error(checked.status,checked.code);
+        if(checked.status!==200) return error(checked.status,checked.code,checked.renewed);
         renewed=checked.renewed;
         const type=req.headers.get('content-type')?.trim().toLowerCase();
         if(type!=='image/jpeg'&&type!=='image/png') return uploadError(415,'invalid_image');

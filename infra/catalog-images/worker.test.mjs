@@ -165,8 +165,13 @@ test('public email logo reads exactly one fixed private R2 object',async()=>{
 
 test('STAFF and unclassified ADMIN cannot write to the catalog image bucket',async()=>{
  for(const role of ['STAFF',null]){
-  const {upload,objects}=setup('ADMIN',200,undefined,role);
+  const {upload,objects}=setup('ADMIN',200,'staff-rotated.signed',role);
   const response=await upload();assert.equal(response.status,403);
-  assert.equal((await response.json()).error,'forbidden');assert.equal(objects.size,0);
+  assert.equal((await response.json()).error,role==='STAFF'?'catalog_owner_required':'forbidden');
+  assert.equal(response.headers.get('x-tando-session'),role==='STAFF'?'staff-rotated.signed':null);
+  assert.equal(objects.size,0);
  }
+ const bad=setup('ADMIN',200,'invalid token','STAFF');
+ const denied=await bad.upload();assert.equal(denied.status,503);
+ assert.equal(denied.headers.get('x-tando-session'),null);assert.equal(bad.objects.size,0);
 });

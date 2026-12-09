@@ -22,6 +22,9 @@ export async function startApi(env: NodeJS.ProcessEnv) {
     console.warn("Web Push configuration unavailable; browser deliveries paused");
   }
   const otpWebhook = createOtpWebhook(neonConfig,env.RESEND_API_KEY,imageOrigin);
+  // SMTP remains managed by Neon until the separately verified cutover.
+  // A missing/malformed optional mail configuration must not prevent API startup.
+  if(env.RESEND_API_KEY&&!otpWebhook)console.warn("Branded auth email webhook unavailable");
   const db = createDb(config);
   // Distinct timers, enqueue budgets, leases and provider waits. A slow web
   // endpoint cannot occupy the native FCM loop or its due-row batch.

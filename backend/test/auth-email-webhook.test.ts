@@ -3,7 +3,7 @@ import {test} from "node:test";
 import {once} from "node:events";
 import {generateKeyPairSync,randomUUID,sign} from "node:crypto";
 import {createApi} from "../src/server";
-import {createOtpWebhook,otpWebhookPath} from "../src/auth-email-webhook";
+import {createOtpWebhook,createOtpVerifier,otpWebhookPath} from "../src/auth-email-webhook";
 
 const config={baseUrl:"https://ep-fixture-a.neonauth.c-2.us-east-2.aws.neon.tech/neondb/auth",origin:"https://app.example.invalid"};
 const imageOrigin="https://images.example.invalid";
@@ -46,7 +46,8 @@ test("Neon signed OTP -> branded Resend message; failures, retry identity and te
   };
   assert.equal(createOtpWebhook(config,undefined,imageOrigin,request),undefined);
   assert.equal(createOtpWebhook(config,"re_synthetic_fixture",undefined,request),undefined);
-  assert.throws(()=>createOtpWebhook(config,"re_synthetic_fixture","https://tando.example.invalid",request));
+  assert.equal(createOtpWebhook(config,"re_synthetic_fixture","https://tando.example.invalid",request),undefined);
+  assert.equal(createOtpWebhook(config,"malformed-optional-secret",imageOrigin,request),undefined);
   const webhook=createOtpWebhook(config,"re_synthetic_fixture",imageOrigin,request,()=>now)!;
   const server=createApi(async()=>{},webhook);
   server.listen(0,"127.0.0.1");await once(server,"listening");
@@ -87,4 +88,29 @@ test("Neon signed OTP -> branded Resend message; failures, retry identity and te
     const malformed=event();malformed.event_data.otp_code="<html>";assert.equal((await send(malformed)).status,400);
     assert.equal(sendCalls,before);assert.equal(jwksCalls,1);
   } finally {await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}
+});
+
+test("cold JWKS outage permits immediate bounded retries and coalesces concurrent requests",async()=>{
+  let calls=0,clock=now,healthy=false;
+  const verifyOtp=createOtpVerifier(config.baseUrl,async(url,opts)=>{
+    assert.equal(String(url),config.baseUrl+"/.well-known/jwks.json");
+    assert.equal(opts?.redirect,"error");calls++;
+    return healthy?Response.json({keys:[jwk]}):new Response(null,{status:503});
+  },()=>clock);
+  const a=event(),raw=JSON.stringify(a),bytes=Buffer.from(raw),headers=signed(raw,a.event_id);
+  const denied=(e:unknown)=>e instanceof Error&&"status" in e&&e.status===503;
+  const first=await Promise.allSettled(Array.from({length:6},()=>verifyOtp(bytes,headers)));
+  assert.ok(first.every(r=>r.status==="rejected"&&denied(r.reason)));assert.equal(calls,1);
+  healthy=true;
+  assert.equal((await verifyOtp(bytes,headers)).id,a.event_id);assert.equal(calls,2);
+  const unknown=signed(raw,a.event_id,String(clock),"unknown");
+  await assert.rejects(()=>verifyOtp(bytes,unknown),{status:401});assert.equal(calls,2);
+  const cold=createOtpVerifier(config.baseUrl,async()=>{
+    calls++;return new Response(null,{status:503});
+  },()=>clock);
+  for(let i=0;i<7;i++)await assert.rejects(()=>cold(bytes,headers),{status:503});
+  assert.equal(calls,5); // at most three attempts in the failed window
+  clock+=10001;
+  await assert.rejects(()=>cold(bytes,signed(raw,a.event_id,String(clock))),{status:503});
+  assert.equal(calls,6);
 });

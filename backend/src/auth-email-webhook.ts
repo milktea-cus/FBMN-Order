@@ -52,10 +52,10 @@ export function createOtpVerifier(baseUrl:string, transport:typeof fetch=fetch, 
   // from the webhook header or accept a redirect. Cache and coalesce refreshes.
   const endpoint = new URL(baseUrl).hostname.split(".")[0]!;
   let keys = new Map<string,KeyObject>();
-  let expires = 0, attempted = -Infinity;
+  let expires = 0, windowStart = -Infinity, attempts = 0;
+  let loadedInWindow = false;
   let refresh:Promise<void>|undefined;
   async function load() {
-    attempted=clock();
     try {
       const res=await transport(baseUrl+"/.well-known/jwks.json",{
         headers:{Accept:"application/json"},redirect:"error",cache:"no-store",signal:AbortSignal.timeout(1500),
@@ -73,16 +73,26 @@ export function createOtpVerifier(baseUrl:string, transport:typeof fetch=fetch, 
         next.set(k.kid,createPublicKey({key:{kty:"OKP",crv:"Ed25519",x:k.x},format:"jwk"}));
       }
       if(!next.size)throw unavailable();
-      keys=next;expires=clock()+jwksTtl;
+      keys=next;expires=clock()+jwksTtl;loadedInWindow=true;
     } catch {throw unavailable();}
   }
   async function find(kid:string) {
     if(clock()<expires&&keys.has(kid))return keys.get(kid)!;
-    if(!refresh && clock()-attempted>=minRefresh) {
-      refresh=load().finally(()=>{refresh=undefined;});
+    if(!refresh) {
+      const now=clock();
+      if(now-windowStart>=minRefresh){
+        windowStart=now;attempts=0;loadedInWindow=false;
+      }
+      // Successful loads throttle unknown-kid traffic for the entire window.
+      // Failed loads permit up to three coalesced attempts (Neon's delivery
+      // retry budget), even when the first request failed immediately.
+      if(!loadedInWindow&&attempts<3){
+        attempts++;
+        refresh=load().finally(()=>{refresh=undefined;});
+      }
     }
     if(refresh)await refresh;
-    if(clock()>=expires)throw unavailable();
+    if(clock()>=expires||!loadedInWindow)throw unavailable();
     const found=keys.get(kid);
     if(!found)throw invalid();
     return found;
@@ -126,7 +136,7 @@ export function createOtpWebhook(config:NeonConfig|undefined,resendKey:string|un
   // this route unavailable; they do not change Neon's existing SMTP delivery.
   if(!config||!resendKey||!imageOrigin)return undefined;
   const brandOrigin=parseImageOrigin(imageOrigin);
-  if(!brandOrigin||resendKey.length>512||!/^re_[A-Za-z0-9_-]+$/.test(resendKey))throw Error("Invalid auth email configuration");
+  if(!brandOrigin||resendKey.length>512||!/^re_[A-Za-z0-9_-]+$/.test(resendKey))return undefined;
   const verifyOtp=createOtpVerifier(config.baseUrl,transport,clock);
   // Resend's 24-hour idempotency window exceeds the accepted signed event's
   // lifetime. The issuer + event UUID is stable across retries/replicas/restarts.
