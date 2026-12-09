@@ -1,6 +1,7 @@
 import { createPrivateKey, sign, randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import {webTokenPrefix,webPushLeaseMs,decodeWebToken} from "./web-push";
+import {relayPrefix,decodeRelayReference} from "./relay-reference";
 
 const oauth="https://oauth2.googleapis.com/token";
 const scope="https://www.googleapis.com/auth/firebase.messaging";
@@ -10,7 +11,7 @@ const attemptsLimit=8;
 export type PushMessage={token:string;notificationId:string;recipientId:string;channel:string};
 export type PushResult="accepted"|"unregistered"|"retry";
 export type PushSender=(message:PushMessage)=>Promise<PushResult>;
-export type PushLane="all"|"native"|"web";
+export type PushLane="all"|"native"|"web"|"relay";
 
 // The service credential stays in Prisma's encrypted input, never in CI or APK.
 // Fixed Google hosts/project/scope; only a short-lived OAuth token is cached.
@@ -55,8 +56,6 @@ export function createFcmSender(raw:string|undefined,request:typeof fetch=fetch,
     if(message.channel!=="ADMIN")return "retry";
     try{
       const token=await access();
-      // Only opaque identifiers and a channel. No order/customer/address or price
-      // content is sent to the push provider or displayed on the lock screen.
       const response=await request(endpoint,{method:"POST",redirect:"error",signal:AbortSignal.timeout(12000),
         headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
         body:JSON.stringify({message:{token:message.token,data:{notificationId:message.notificationId,
@@ -74,14 +73,13 @@ export function createFcmSender(raw:string|undefined,request:typeof fetch=fetch,
   };
 }
 
-// The inbox is durable before any push; delivery rows are a separate persistent
-// outbox. Newly registered devices do not receive historical notification spam.
+// Durable inbox/outbox; a new registration never replays historical messages.
 export async function enqueuePush(db:PrismaClient,now=new Date(),webPushEnabled=true,lane:PushLane="all"){
   if((await db.nppAccessState.findUnique({where:{id:"local"},select:{paused:true}}))?.paused!==false)return 0;
   const cutoff=new Date(now.getTime()-7*day).toISOString();
   const browserCutoff=new Date(now.getTime()-webPushLeaseMs).toISOString();
-  // Select eligible pairs using normalized timestamps, but write dates via Prisma.
-  // Raw ISO text can compare differently from the adapter's DateTime representation.
+  const nativeLane=lane==="all"||lane==="native",relayLane=lane==="all"||lane==="relay";
+  const webLane=webPushEnabled&&(lane==="all"||lane==="web");
   const pairs=await db.$queryRaw<{notificationId:string;deviceId:string}[]>`SELECT n."id" AS "notificationId",d."id" AS "deviceId"
     FROM "notifications" n
     JOIN "users" u ON u."id"=n."userId" AND u."active"=1
@@ -90,24 +88,22 @@ export async function enqueuePush(db:PrismaClient,now=new Date(),webPushEnabled=
       AND (u."role"='CUSTOMER' OR EXISTS(SELECT 1 FROM "admin_grants" g WHERE g."userId"=u."id" AND
         (g."role"='OWNER' OR (g."role"='STAFF' AND EXISTS(SELECT 1 FROM "orders" o
           JOIN "customers" c ON c."id"=o."customerId" WHERE o."id"=n."orderId" AND c."assignedStaffId"=u."id")))))
-      AND ((${lane!=="web"?1:0}=1 AND d."active"=1 AND d."token" NOT LIKE 'webpush/%'
+      AND ((${nativeLane?1:0}=1 AND d."active"=1 AND d."token" NOT LIKE 'webpush/%'
           AND d."channel"='ADMIN') OR
-        (${webPushEnabled&&lane!=="native"?1:0}=1 AND d."active"=0 AND d."channel"='CUSTOMER'
+        (${webLane?1:0}=1 AND d."active"=0 AND d."channel"='CUSTOMER'
           AND d."id" LIKE 'webpush/%' AND d."token" LIKE 'webpush/endpoint/%' AND
-          (CASE WHEN typeof(d."updatedAt") IN ('integer','real') THEN julianday(d."updatedAt"/1000.0,'unixepoch') ELSE julianday(d."updatedAt") END)>=julianday(${browserCutoff})))
+          (CASE WHEN typeof(d."updatedAt") IN ('integer','real') THEN julianday(d."updatedAt"/1000.0,'unixepoch') ELSE julianday(d."updatedAt") END)>=julianday(${browserCutoff})) OR
+        (${relayLane?1:0}=1 AND d."active"=1 AND d."channel"='CUSTOMER'
+          AND d."id" LIKE 'relay/%' AND d."token" LIKE 'relay/%'))
       AND (CASE WHEN typeof(n."createdAt") IN ('integer','real') THEN julianday(n."createdAt"/1000.0,'unixepoch') ELSE julianday(n."createdAt") END)>=julianday(${cutoff})
       AND (CASE WHEN typeof(d."updatedAt") IN ('integer','real') THEN julianday(d."updatedAt"/1000.0,'unixepoch') ELSE julianday(d."updatedAt") END)
         <= (CASE WHEN typeof(n."createdAt") IN ('integer','real') THEN julianday(n."createdAt"/1000.0,'unixepoch') ELSE julianday(n."createdAt") END)
       AND NOT EXISTS (SELECT 1 FROM "push_deliveries" p WHERE p."notificationId"=n."id" AND p."deviceId"=d."id")
     ORDER BY n."createdAt",n."id",d."id" LIMIT 100`;
   if (!pairs.length) return 0;
-  // One bounded insert instead of one remote upsert per pair in the common
-  // case. Prisma encodes DateTime consistently with the existing adapter.
   try {
     await db.pushDelivery.createMany({data:pairs.map(pair=>({...pair,nextAttemptAt:now}))});
   } catch (error) {
-    // Another instance can win between SELECT and INSERT. Fall back to
-    // idempotent upserts only on a unique-key conflict, never reset delivery.
     if (!uniqueConflict(error)) throw error;
     for (const pair of pairs) {
       try {
@@ -125,14 +121,13 @@ function uniqueConflict(error:unknown) {
 export async function deliverPushBatch(db:PrismaClient,sender:PushSender,now=new Date(),webPushEnabled=true,lane:PushLane="all"){
   const candidates=await enqueuePush(db,now,webPushEnabled,lane);
   const stats={candidates,examined:0,claimed:0,accepted:0,retry:0,discarded:0};
-  // Each lane owns a separate enqueue and due-row budget. A disabled web
-  // lane must not claim a lease, even when explicitly invoked.
   if(lane==="web"&&!webPushEnabled)return stats;
   if((await db.nppAccessState.findUnique({where:{id:"local"},select:{paused:true}}))?.paused!==false)return stats;
+  const nativeFilter:Prisma.DeviceTokenWhereInput={channel:"ADMIN",NOT:{token:{startsWith:webTokenPrefix}}};
+  const relayFilter:Prisma.DeviceTokenWhereInput={channel:"CUSTOMER",token:{startsWith:relayPrefix}};
   const deviceFilter:Prisma.DeviceTokenWhereInput|undefined=lane==="web"
-    ?{token:{startsWith:webTokenPrefix}}
-    :lane==="native"?{channel:"ADMIN",NOT:{token:{startsWith:webTokenPrefix}}}
-    :!webPushEnabled?{channel:"ADMIN",NOT:{token:{startsWith:webTokenPrefix}}}:undefined;
+    ?{token:{startsWith:webTokenPrefix}}:lane==="native"?nativeFilter:lane==="relay"?relayFilter
+    :!webPushEnabled?{OR:[nativeFilter,relayFilter]}:undefined;
   const due:Prisma.PushDeliveryWhereInput={state:"PENDING",nextAttemptAt:{lte:now},OR:[{leaseUntil:null},{leaseUntil:{lt:now}}],
     ...(deviceFilter?{device:{is:deviceFilter}}:{})};
   const rows=await db.pushDelivery.findMany({where:due,orderBy:[{nextAttemptAt:"asc"},{notificationId:"asc"},{deviceId:"asc"}],take:20,
@@ -152,13 +147,14 @@ export async function deliverPushBatch(db:PrismaClient,sender:PushSender,now=new
     if(!current||current.leaseId!==lease)continue;
     const n=current.notification,d=current.device;
     let result:PushResult|"discard"="discard";
-    const browser=d.token.startsWith(webTokenPrefix);
+    const browser=d.token.startsWith(webTokenPrefix),relayed=d.token.startsWith(relayPrefix);
+    const binding=relayed?decodeRelayReference(d.token):null;
     const eligible=browser
       ?webPushEnabled&&!d.active&&d.channel==="CUSTOMER"&&d.id.startsWith(webTokenPrefix)&&
         !!decodeWebToken(d.token)&&now.getTime()-d.updatedAt.getTime()<=webPushLeaseMs
+      :relayed?d.active&&d.channel==="CUSTOMER"&&!!binding&&d.id===relayPrefix+binding.installationId
       :d.active&&d.channel==="ADMIN";
-    // Recheck current role, assignment and pause immediately before provider send.
-    // An in-flight provider message carries opaque IDs only; opening still requires scoped API access.
+    const matchingLane=lane==="all"||(lane==="web"?browser:lane==="relay"?relayed:!browser&&!relayed);
     const state=await db.nppAccessState.findUnique({where:{id:"local"},select:{paused:true}});
     if(state?.paused!==false){
       await db.pushDelivery.updateMany({where:{...where,leaseId:lease},data:{leaseId:null,leaseUntil:null,attempts:{decrement:1}}});
@@ -168,15 +164,14 @@ export async function deliverPushBatch(db:PrismaClient,sender:PushSender,now=new
     const visible=recipient?.active===true&&(recipient.role==="CUSTOMER"||
       recipient.adminGrant?.role==="OWNER"||(recipient.adminGrant?.role==="STAFF"&&n.orderId!==null&&
       !!await db.order.findFirst({where:{id:n.orderId,customer:{assignedStaffId:n.userId}},select:{id:true}})));
-    if(visible&&(lane==="all"||browser===(lane==="web")) && current.attempts<=attemptsLimit && n.readAt===null && n.user.active && eligible &&
-        d.userId===n.userId && d.channel===n.user.role && d.updatedAt<=n.createdAt &&
+    if(visible&&matchingLane&&current.attempts<=attemptsLimit&&n.readAt===null&&n.user.active&&eligible&&
+        d.userId===n.userId&&d.channel===n.user.role&&d.updatedAt<=n.createdAt&&
         now.getTime()-n.createdAt.getTime()<=7*day){
       try{result=await sender({token:d.token,notificationId:n.id,recipientId:n.userId,channel:d.channel});}
       catch{result="retry";}
     }
     if(result==="unregistered"){
-      // A delayed provider error cannot deactivate a token that was rebound
-      // or refreshed after the send started.
+      // A late provider rejection cannot deactivate a replacement binding.
       await db.deviceToken.updateMany({where:{id:d.id,token:d.token,userId:d.userId,updatedAt:d.updatedAt},data:browser?{active:false,token:webTokenPrefix+"invalid/"+d.id}:{active:false}});
     }
     const final=result==="accepted"?"SENT":result!=="retry"||current.attempts>=attemptsLimit?"DISCARDED":"PENDING";
@@ -201,9 +196,7 @@ const scheduleTimer:Schedule=(delay,callback)=>{
 };
 const activeDelay=15000, maxIdleDelay=60000, wakeDelay=250;
 
-// The wake is only a hint after commit. A bounded fallback always discovers
-// work committed by another instance or before a crash/restart. No overlap,
-// no timer per notification, and no spin if the database is unavailable.
+// A bounded fallback discovers work after a crash/restart; no overlapping polls.
 export function startPushLoop(run:()=>Promise<boolean>,schedule:Schedule=scheduleTimer,
   onError:()=>void=()=>{}){
   let running=false,stopped=false,woken=false;
@@ -247,7 +240,6 @@ export function startPushLoop(run:()=>Promise<boolean>,schedule:Schedule=schedul
   };
 }
 export function startPushWorker(db:PrismaClient,sender:PushSender,webPushEnabled=true,lane:PushLane="all"){
-  // Aggregates only, no account/order/token/body or raw SQL/error details.
   let since=Date.now(),polls=0,errors=0,candidates=0,claimed=0,accepted=0,retry=0,discarded=0;
   function logIfDue(){
     if(Date.now()-since<15*60*1000)return;
@@ -263,7 +255,6 @@ export function startPushWorker(db:PrismaClient,sender:PushSender,webPushEnabled
     return stats.candidates>0||stats.examined>0;
   },scheduleTimer,()=>{
     errors++;
-    // Existing periodic warning stays redacted; emit counts at most every 15 min.
     if(errors===1)console.warn("Push outbox temporarily unavailable");
     logIfDue();
   });
