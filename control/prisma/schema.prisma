@@ -31,6 +31,7 @@ model Instance {
   cursor Int @default(0)
   heartbeatCursor Int @default(0)
   ownerJson String?
+  initialOwnerJson String?
   pendingOwnerJson String?
   routes RouteCode[]
   commands Command[]

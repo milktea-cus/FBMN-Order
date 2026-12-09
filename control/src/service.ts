@@ -24,6 +24,10 @@ export function controlService(registry:Registry,connector:Connector,admin:Admin
     if(path==="/admin/v1/detail"){exact(b,["instanceId"]);return registry.detail(instanceId(b.instanceId));}
     if(path==="/admin/v1/create")return registry.create(b,actor);
     if(path==="/admin/v1/pair"){exact(b,["instanceId"]);return registry.pairing(instanceId(b.instanceId),actor);}
+    if(path==="/admin/v1/attest-initial-owner"){
+      exact(b,["instanceId","ownerId","email","active","verificationRef"]);
+      return registry.attestInitialOwner(instanceId(b.instanceId),{ownerId:b.ownerId,email:b.email,active:b.active,verificationRef:b.verificationRef},actor);
+    }
     if(path==="/admin/v1/command"){exact(b,["instanceId","command"]);return registry.enqueue(instanceId(b.instanceId),b.command,actor);}
     if(path==="/admin/v1/route"){exact(b,["instanceId","action"]);return registry.route(instanceId(b.instanceId),{action:b.action},actor);}
     throw missing();

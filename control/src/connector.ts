@@ -1,6 +1,6 @@
 import type {PrismaClient,Instance} from "@prisma/client";
 import {object,exact,string,identifier,instanceId,integer,email,boolean,instant,secret,digest,matches,inventoryFor,sameTargets,invalid,conflict,denied} from "./validation";
-import {audit,commandView,expected,owner,pendingOwner,type Owner,type PendingOwner} from "./registry";
+import {audit,commandView,expected,owner,initialOwner,pendingOwner,type Owner,type PendingOwner} from "./registry";
 
 const baseKeys=["protocolVersion","instanceId","requestId","credentialId","generation"];
 const fields:Record<string,string[]>={confirm:[],enroll:["credential","schemaVersion","inventory"],rotate:["nextCredentialId","nextCredential","nextGeneration"],
@@ -65,7 +65,16 @@ export class Connector {
             JSON.parse(cmd.payloadJson).claimUntil!==pending.expiresAt)throw conflict();
         }
         const previous=owner(n);
-        if(actual?.id!==previous?.id){
+        const first=!n.lastHeartbeat&&n.cursor===0;
+        const attested=initialOwner(n);
+        if(first){
+          if(!paused||pending)throw conflict();
+          if(attested){
+            if(Date.parse(attested.expiresAt)<=now.getTime()||!actual||actual.id!==attested.id||
+              actual.email!==attested.email||actual.active!==attested.active)throw conflict();
+            await audit(tx,id,"connector","INITIAL_OWNER_OBSERVED",{ownerId:actual.id,active:actual.active});
+          }else if(actual)throw conflict();
+        }else if(actual?.id!==previous?.id){
           // An actual new Owner must correspond to a previously acknowledged,
           // exact-email invitation, never a free-form assertion from another NPP.
           if(!actual)throw conflict();
@@ -74,7 +83,8 @@ export class Connector {
           await audit(tx,id,"connector","OWNER_OBSERVED",{commandId:latest.id,ownerId:actual.id});
         }else if(actual&&previous&&actual.email!==previous.email)throw conflict();
         await tx.instance.update({where:{id},data:{observedJson:JSON.stringify(inventory),lastHeartbeat:now,buildSha:b.buildSha,
-          actualPaused:paused,accessRevision,heartbeatCursor:n.cursor,ownerJson:actual?JSON.stringify(actual):null,pendingOwnerJson:pending?JSON.stringify(pending):null}});
+          actualPaused:paused,accessRevision,heartbeatCursor:n.cursor,ownerJson:actual?JSON.stringify(actual):null,pendingOwnerJson:pending?JSON.stringify(pending):null,
+          ...(first?{initialOwnerJson:null}:{})}});
         return {...header,ok:true};
       }
       if(endpoint==="poll"){

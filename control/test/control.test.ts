@@ -66,7 +66,28 @@ test("Two independent NPPs: target binding, durable one-time enroll, owner ACK/h
     await assert.rejects(call(bb,"confirm",{},aa.secret),expect(401));
     const saved=await db.instance.findUniqueOrThrow({where:{id:aa.id}});
     assert.notEqual(saved.credentialHash,aa.secret);assert.equal(saved.pairHash,null);
-    await hb(aa,0,true,1);await hb(bb,0,true,1);
+    await hb(aa,0,true,1);
+    // B was already provisioned before pairing, but still paused. An
+    // unverified first heartbeat cannot populate Owner or bypass activation.
+    const existing={id:"owner-b",email:"owner-b@example.com",active:true};
+    await assert.rejects(hb(bb,0,true,1,existing),expect(409));
+    const proof={ownerId:existing.id,email:existing.email,active:existing.active,verificationRef:"verified-existing-owner-b"};
+    await registry.attestInitialOwner(bb.id,proof,actor);
+    now+=600001;
+    await assert.rejects(hb(bb,0,true,1,existing),expect(409));
+    await registry.attestInitialOwner(bb.id,proof,actor);
+    await assert.rejects(hb(bb,0,false,1,existing),expect(409));
+    await assert.rejects(hb(bb,0,true,1,null),expect(409));
+    await assert.rejects(hb(bb,0,true,1,{...existing,id:"wrong-owner"}),expect(409));
+    await assert.rejects(hb(bb,0,true,1,{...existing,active:false}),expect(409));
+    await hb(bb,0,true,1,existing);
+    assert.deepEqual((await registry.detail(bb.id)).owner,existing);
+    assert.equal((await registry.detail(bb.id)).initialOwnerAttestation,null);
+    await assert.rejects(registry.attestInitialOwner(bb.id,proof,actor),expect(409));
+    await assert.rejects(route(bb.id,"ACTIVATE"),expect(409));
+    const lockB=await registry.enqueue(bb.id,{type:"OWNER_LOCK",payload:{expectedOwnerId:existing.id}},actor);
+    await ack(bb,lockB);await hb(bb,1,true,1,{...existing,active:false});
+    await hb(aa,0,true,1);
     const createOwner=await registry.enqueue(aa.id,{type:"OWNER_INVITE",payload:{expectedOwnerId:null,email:"owner-a@example.com",subject:"neon-a-owner",verificationRef:"neon-proof-a"}},actor);
     const poll=await call(aa,"poll",{cursor:0}) as {command:{commandId:string;revision:number;payload:{claimUntil:string}}};
     assert.equal(poll.command.commandId,createOwner.commandId);
@@ -106,6 +127,9 @@ test("Two independent NPPs: target binding, durable one-time enroll, owner ACK/h
     const response=await post(publicOrigin,"/api/v1/resolve",{code:a.route.code,protocolVersion:1});assert.equal(response.status,200);
     assert.equal((await response.json()).route.instanceId,aa.id);
     assert.equal((await post(publicOrigin,"/admin/v1/list",{query:"",offset:0})).status,404);
+    const adopt={instanceId:bb.id,ownerId:existing.id,email:existing.email,active:false,verificationRef:"late-attestation"};
+    assert.equal((await post(internal,"/admin/v1/attest-initial-owner",adopt,"stale.signed")).status,403);
+    assert.equal((await post(internal,"/admin/v1/attest-initial-owner",adopt,"fresh.signed")).status,409);
     assert.equal((await post(internal,"/internal/v1/resolve",{code:a.route.code,protocolVersion:1},aa.secret)).status,401);
     const detail=await registry.detail(aa.id);const json=JSON.stringify(detail);
     for(const secret of [aa.secret,pa.enrollmentSecret,saved.credentialHash])assert.ok(secret&&!json.includes(secret));

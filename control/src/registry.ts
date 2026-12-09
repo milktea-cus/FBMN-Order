@@ -6,9 +6,11 @@ export type Tx=Prisma.TransactionClient;
 export type Actor={subject:string;email:string};
 export type Owner={id:string;email:string;active:boolean};
 export type PendingOwner={commandId:string;expiresAt:string};
+export type InitialOwner=Owner&{expiresAt:string};
 export const fresh=(n:Instance,now:Date)=>!!n.lastHeartbeat&&now.getTime()-n.lastHeartbeat.getTime()<=90000;
 export function owner(n:Instance):Owner|null{return n.ownerJson?JSON.parse(n.ownerJson):null;}
 export function pendingOwner(n:Instance):PendingOwner|null{return n.pendingOwnerJson?JSON.parse(n.pendingOwnerJson):null;}
+export function initialOwner(n:Instance):InitialOwner|null{return n.initialOwnerJson?JSON.parse(n.initialOwnerJson):null;}
 export function expected(n:Instance):Metadata{return inventoryFor(JSON.parse(n.expectedJson));}
 export async function getInstance(tx:Tx,id:string){
   const n=await tx.instance.findUnique({where:{id}});if(!n)throw missing();return n;
@@ -35,7 +37,7 @@ export function view(n:Instance,now=new Date()){
     contact:n.contact,logoKey:n.logoKey,enrolled:!!n.enrolledAt,credentialId:n.credentialId,generation:n.generation,
     relayGeneration:n.relayGeneration,connection:fresh(n,now)?"ONLINE":n.enrolledAt?"OFFLINE":"UNPAIRED",
     heartbeat:n.lastHeartbeat,buildSha:n.buildSha,actualPaused:n.actualPaused,desiredPaused:n.desiredPaused,
-    accessRevision:n.accessRevision,cursor:n.cursor,heartbeatCursor:n.heartbeatCursor,owner:owner(n),pendingOwner:pendingOwner(n),console:consoleLinks(inventory)};
+    accessRevision:n.accessRevision,cursor:n.cursor,heartbeatCursor:n.heartbeatCursor,owner:owner(n),pendingOwner:pendingOwner(n),initialOwnerAttestation:initialOwner(n),console:consoleLinks(inventory)};
 }
 export class Registry {
   constructor(readonly db:PrismaClient,readonly linkOrigin:string,readonly clock:()=>Date=()=>new Date()){}
@@ -86,6 +88,22 @@ export class Registry {
     });
     // Shown only on creation. No retrieval, logging or export of the secret.
     return {enrollmentSecret:value,expiresAt:until.toISOString()};
+  }
+  async attestInitialOwner(id:string,raw:unknown,actor:Actor){
+    const b=object(raw);exact(b,["ownerId","email","active","verificationRef"]);
+    const ref=identifier(b.verificationRef),now=this.clock();
+    const attestation:InitialOwner={id:identifier(b.ownerId),email:email(b.email),active:boolean(b.active),
+      expiresAt:new Date(now.getTime()+600000).toISOString()};
+    return this.db.$transaction(async tx=>{
+      const n=await getInstance(tx,id);
+      // Only onboarding an already paused, never-observed NPP. Not an Owner
+      // provisioning/transfer command or a way to rewrite actual Owner state.
+      if(n.lastHeartbeat||n.cursor!==0||n.ownerJson||await tx.command.findFirst({where:{instanceId:id}}))throw conflict();
+      await tx.instance.update({where:{id},data:{initialOwnerJson:JSON.stringify(attestation)}});
+      await audit(tx,id,actor.subject,"INITIAL_OWNER_ATTESTED",{verificationRef:ref,ownerId:attestation.id,
+        active:attestation.active,expiresAt:attestation.expiresAt});
+      return {initialOwnerAttestation:attestation};
+    });
   }
   async enqueue(id:string,raw:unknown,actor:Actor){
     const b=object(raw);exact(b,["type","payload"]);
