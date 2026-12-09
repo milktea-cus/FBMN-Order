@@ -62,6 +62,7 @@ async function admin(req,transport,api) {
     if(res.status!==200 || res.redirected) {await res.body?.cancel();return {status:503,code:'auth_unavailable'};}
     const data=await res.json();
     if(data?.user?.role!=='ADMIN') return {status:403,code:'wrong_role'};
+    if(data.user.adminRole!=='OWNER') return {status:403,code:'forbidden'};
     const renewed=res.headers.get('x-tando-session');
     if(renewed!==null && !TOKEN.test(renewed)) return {status:503,code:'auth_unavailable'};
     return {status:200,renewed:renewed??undefined};

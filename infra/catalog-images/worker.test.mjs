@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {handler} from './worker.mjs';
 const jpeg=Uint8Array.from([255,216,255,224,0,2,255,217]);
-function setup(role='ADMIN',status=200,renewed){
+function setup(role='ADMIN',status=200,renewed,adminRole='OWNER'){
  const objects=new Map();
  const bucket={
    async put(key,bytes,opts){
@@ -21,7 +21,7 @@ function setup(role='ADMIN',status=200,renewed){
    assert.equal(url,'https://api.example.invalid/api/v1/admin/session');
    assert.equal(init.redirect,'manual');
    assert.equal(init.headers.Authorization,'Bearer admin.signed');
-   return Response.json({user:{role}},{status,headers:renewed===undefined?{}:{'x-tando-session':renewed}});
+   return Response.json({user:{role,adminRole}},{status,headers:renewed===undefined?{}:{'x-tando-session':renewed}});
  });
  const call=(path,method='GET',body,headers={})=>app(new Request('https://images.invalid'+path,{method,headers,body}),{IMAGES:bucket,FBMN_API_ORIGIN:'https://api.example.invalid',FBMN_WEB_ORIGIN:'https://app.example.invalid'});
  const upload=(bytes=jpeg,overrides={})=>call('/v1/images','POST',bytes,{
@@ -161,4 +161,12 @@ test('public email logo reads exactly one fixed private R2 object',async()=>{
  assert.equal(calls.length,0);
  objects.get(path.slice(1)).httpMetadata.contentType='text/html';
  assert.equal((await call(path)).status,404);
+});
+
+test('STAFF and unclassified ADMIN cannot write to the catalog image bucket',async()=>{
+ for(const role of ['STAFF',null]){
+  const {upload,objects}=setup('ADMIN',200,undefined,role);
+  const response=await upload();assert.equal(response.status,403);
+  assert.equal((await response.json()).error,'forbidden');assert.equal(objects.size,0);
+ }
 });

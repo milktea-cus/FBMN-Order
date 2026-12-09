@@ -16,7 +16,7 @@ export async function startApi(env: NodeJS.ProcessEnv) {
   // Legacy aliases are local fixtures only, never a production fallback.
   const edgeKey=env.FBMN_WEB_PUSH_EDGE_KEY??(env.NODE_ENV==="production"?undefined:env.TANDO_WEB_PUSH_EDGE_KEY);
   const vapid=env.FBMN_WEB_PUSH_VAPID_JWK??(env.NODE_ENV==="production"?undefined:env.TANDO_WEB_PUSH_VAPID_JWK);
-  const webPush=validPushEdgeKey(edgeKey)?createWebPushSender(vapid):null;
+  const webPush=validPushEdgeKey(edgeKey)?createWebPushSender(vapid,fetch,neonConfig?.origin):null;
   if(env.NODE_ENV==="production"&&!webPush)throw Error("Instance Web Push credentials required");
   if(!webPush&&(edgeKey||vapid)){
     console.warn("Web Push configuration unavailable; browser deliveries paused");

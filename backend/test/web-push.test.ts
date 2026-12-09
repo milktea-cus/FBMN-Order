@@ -19,6 +19,7 @@ test("Web Push allows only browser capability endpoints and authenticates an emp
     endpoint+"?x=1",endpoint+"#fragment","https://127.0.0.1/"+"a".repeat(40)])
     assert.equal(pushEndpoint(invalid),null);
   const {privateKey,publicKey}=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+  const origin="https://app.example.invalid";
   let status=201,calls=0,last="";
   const config=createWebPushSender(JSON.stringify(privateKey.export({format:"jwk"})),async(url,opts)=>{
     calls++;
@@ -33,11 +34,11 @@ test("Web Push allows only browser capability endpoints and authenticates an emp
     assert.ok(head&&payload&&sig);
     const data=JSON.parse(Buffer.from(payload!,"base64url").toString());
     assert.equal(data.aud,"https://web.push.apple.com");
-    assert.equal(data.sub,"https://tando-web-4kk.pages.dev");
+    assert.equal(data.sub,origin);
     assert.ok(verify("sha256",Buffer.from(head+"."+payload),{key:publicKey,dsaEncoding:"ieee-p1363"},Buffer.from(sig!,"base64url")));
     if(last)assert.equal(header,last);last=header;
     return new Response(null,{status});
-  });
+  },origin);
   assert.ok(config);
   const message={token,notificationId:"private-order",recipientId:"private-account",channel:"CUSTOMER"};
   assert.equal(await config.sender(message),"accepted");
@@ -45,8 +46,10 @@ test("Web Push allows only browser capability endpoints and authenticates an emp
   assert.equal(await config.sender({...message,channel:"ADMIN"}),"unregistered");
   assert.equal(calls,2);
   assert.equal(createWebPushSender(undefined),null);
+  assert.equal(createWebPushSender(JSON.stringify(privateKey.export({format:"jwk"}))),null);
+  assert.equal(createWebPushSender(JSON.stringify(privateKey.export({format:"jwk"})),fetch,"https://tando-web-4kk.pages.dev"),null);
   for(const bad of ["broken JSON","{}",JSON.stringify({kty:"EC",crv:"P-256",d:"bad"})]){
-    assert.equal(createWebPushSender(bad),null);
+    assert.equal(createWebPushSender(bad,fetch,origin),null);
   }
 });
 

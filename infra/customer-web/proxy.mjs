@@ -98,9 +98,12 @@ export async function handleRequest(request, env, fetcher = fetch, site = httpsO
     return fail(404,"not_found");
   if (!methods.has(method) || (isSession || isReleaseCheck ? method !== "GET" : isAuth && method !== "POST"))
     return fail(405,"method_not_allowed");
-  const api = httpsOrigin(env.TANDO_API_ORIGIN), authOrigin = httpsOrigin(env.TANDO_AUTH_ORIGIN);
-  if (!api || !authOrigin || api === site) return fail(503,"not_configured");
-  const pushEdge=typeof env.TANDO_WEB_PUSH_EDGE_KEY==="string"&&/^[a-f0-9]{64}$/.test(env.TANDO_WEB_PUSH_EDGE_KEY)?env.TANDO_WEB_PUSH_EDGE_KEY:null;
+  const api = httpsOrigin(env.FBMN_API_ORIGIN);
+  // The same verified production Pages origin is the Neon/backend issuer.
+  // No separate auth-origin binding that can drift or retain an old host.
+  const authOrigin=site;
+  if (!api || api === site) return fail(503,"not_configured");
+  const pushEdge=typeof env.FBMN_WEB_PUSH_EDGE_KEY==="string"&&/^[a-f0-9]{64}$/.test(env.FBMN_WEB_PUSH_EDGE_KEY)?env.FBMN_WEB_PUSH_EDGE_KEY:null;
   if(isReleaseCheck){
     if(!pushEdge)return fail(503,"not_configured");
     try{

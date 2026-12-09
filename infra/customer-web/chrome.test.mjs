@@ -8,7 +8,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {handleRequest} from "./proxy.mjs";
 
-const env={TANDO_API_ORIGIN:"https://api.example.invalid",TANDO_AUTH_ORIGIN:"https://auth.example.invalid"};
+const env={FBMN_API_ORIGIN:"https://api.example.invalid"};
 const user={id:"customer1",email:"fixture@example.invalid",role:"CUSTOMER"};
 const name="__Host-tando-session";
 const flags="; Path=/; Secure; HttpOnly; SameSite=Strict";
@@ -65,7 +65,7 @@ test("real Chrome: host-only HttpOnly cookie, renewal serialization, expiry and 
       const path=new URL(url).pathname;
       const cookie=init.headers.get("cookie");
       assert.equal(init.headers.get("authorization"),null);
-      assert.equal(init.headers.get("origin"),env.TANDO_AUTH_ORIGIN);
+      assert.equal(init.headers.get("origin"),origin);
       if(path.endsWith("/auth/login")) {
         assert.equal(cookie,null);
         return Response.json({user},{headers:{"Set-Cookie":name+"=first.signed"+flags}});
