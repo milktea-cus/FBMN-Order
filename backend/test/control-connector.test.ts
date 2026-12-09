@@ -3,7 +3,11 @@ import {test} from "node:test";
 import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {randomBytes} from "node:crypto";
+import {randomBytes,randomUUID} from "node:crypto";
+import {once} from "node:events";
+import {createApi} from "../src/server";
+import {createAuthRoutes} from "../src/auth-routes";
+import {NeonAuth} from "../src/neon-auth";
 import {spawnSync} from "node:child_process";
 import {createDb} from "../src/db";
 import {readConnectorConfig,prepareConnector,runConnectorOnce,type ConnectorConfig} from "../src/control-connector";
@@ -118,18 +122,63 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
     assert.equal((await applyControlCommand(a,ca.instanceId,resume)).status,"APPLIED");
     await assert.rejects(applyControlCommand(a,ca.instanceId,{...resume,type:"PAUSE"}));
     assert.equal((await b.nppAccessState.findUniqueOrThrow({where:{id:"local"}})).paused,true);
-    await send(cmd(ca.instanceId,3,"OWNER_LOCK",{expectedOwnerId:owner}));
+    // A live replacement reserves the exact incoming Owner email even against
+    // the current Owner's customer activation / staff invitation writes.
+    const incomingEmail="next-owner@example.com";
+    await send(cmd(ca.instanceId,3,"OWNER_REPLACE",{expectedOwnerId:owner,email:incomingEmail,
+      subject:"neon-owner-next",claimUntil:new Date(Date.now()+3600000).toISOString()}));
+    const customer=await a.customer.create({data:{name:"Manual customer"}});
+    const neon=new NeonAuth({baseUrl:"https://npp-a.neon.tech/neondb/auth",origin:"https://npp-a.pages.dev"},async(input,init)=>{
+      if(new URL(String(input)).pathname.endsWith("/sign-in/email")){
+        const email=JSON.parse(String(init?.body)).email;
+        if(email!==incomingEmail)return Response.json({code:"INVALID_PASSWORD"},{status:401});
+        return Response.json({}, {headers:{"Set-Cookie":"__Secure-neon-auth.session_token=next-owner.signed; Secure; HttpOnly"}});
+      }
+      if(new URL(String(input)).pathname.endsWith("/sign-out"))return Response.json({ok:true});
+      const cookie=new Headers(init?.headers).get("cookie")??"";
+      const next=cookie.includes("next-owner.signed");
+      const subject=next?"neon-owner-next":"neon-owner-a";
+      return Response.json({user:{id:subject,email:next?incomingEmail:"owner@example.com",name:"Fixture",emailVerified:true},
+        session:{userId:subject,createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString()}});
+    });
+    const server=createApi(async()=>{},createAuthRoutes(a,neon));
+    server.listen(0,"127.0.0.1");await once(server,"listening");
+    const addr=server.address();assert.ok(addr&&typeof addr!=="string");
+    const call=async(path:string,session:string,body?:object)=>{
+      const response=await fetch("http://127.0.0.1:"+addr.port+"/api/v1/"+path,{method:body?"POST":"GET",
+        headers:{"X-Tando-Client":"android",Authorization:"Bearer "+session,...(body?{"Content-Type":"application/json"}:{})},
+        ...(body?{body:JSON.stringify(body)}:{})});
+      return {status:response.status,data:await response.json()};
+    };
+    let replacementId:string;
+    try{
+      const activation=await call("admin/customers/"+customer.id+"/activation","old-owner.signed",{operationId:randomUUID(),email:incomingEmail});
+      assert.equal(activation.status,409);assert.equal(activation.data.error,"email_in_use");
+      assert.equal(await a.customerActivation.count({where:{email:incomingEmail}}),0);
+      assert.equal((await call("admin/staff/invite","old-owner.signed",{email:incomingEmail})).status,409);
+      assert.equal((await call("me","next-owner.signed")).status,403);
+      const first=await call("auth/admin-login","next-owner.signed",{email:incomingEmail,password:"fixture-password"});
+      assert.equal(first.status,409);assert.equal(first.data.error,"owner_relogin_required");
+      assert.equal(await a.controlOwnerInvite.count(),0);
+      assert.equal(await a.adminGrant.count(),1);
+      replacementId=(await a.adminGrant.findUniqueOrThrow({where:{ownerSlot:"OWNER"}})).userId;
+      assert.notEqual(replacementId,owner);
+      assert.equal((await a.user.findUniqueOrThrow({where:{id:owner}})).active,false);
+      await new Promise(resolve=>setTimeout(resolve,5));
+      assert.equal((await call("auth/admin-login","next-owner.signed",{email:incomingEmail,password:"fixture-password"})).status,200);
+    }finally{server.close();await once(server,"close");}
+    await send(cmd(ca.instanceId,4,"OWNER_LOCK",{expectedOwnerId:replacementId}));
     assert.equal((await a.user.findUniqueOrThrow({where:{id:owner}})).active,false);
-    await send(cmd(ca.instanceId,4,"PAUSE",{expectedAccessRevision:2}));
-    await send(cmd(ca.instanceId,5,"RESUME",{expectedAccessRevision:3},true));
-    assert.equal((await a.controlCommandReceipt.findUniqueOrThrow({where:{revision:5}})).errorCode,"expired");
+    await send(cmd(ca.instanceId,5,"PAUSE",{expectedAccessRevision:2}));
+    await send(cmd(ca.instanceId,6,"RESUME",{expectedAccessRevision:3},true));
+    assert.equal((await a.controlCommandReceipt.findUniqueOrThrow({where:{revision:6}})).errorCode,"expired");
     const restarted=createDb({port:8080,url:"file:"+join(dir,"a.db")});
     try{
       await prepareConnector(restarted,{...ca,enrollmentSecret:undefined});
       outage=true;
       await assert.rejects(runConnectorOnce(restarted,ca,transport));
       assert.equal((await restarted.nppAccessState.findUniqueOrThrow({where:{id:"local"}})).paused,true);
-      assert.equal((await restarted.user.findUniqueOrThrow({where:{id:owner}})).active,false);
+      assert.equal((await restarted.user.findUniqueOrThrow({where:{id:replacementId}})).active,false);
       outage=false;
       await restarted.controlConnectorState.update({where:{id:"local"},data:{rotatedAt:new Date(0)}});
       const previous=credentials.get(ca.instanceId)!;
@@ -139,7 +188,7 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
       const rotated=await restarted.controlConnectorState.findUniqueOrThrow({where:{id:"local"}});
       assert.equal(rotated.generation,2);assert.equal(rotated.nextCredentialId,null);
       assert.equal(credentials.get(cb.instanceId)!.generation,1);
-      assert.equal(await restarted.controlCommandReceipt.count(),5);
+      assert.equal(await restarted.controlCommandReceipt.count(),6);
       assert.equal(await b.controlCommandReceipt.count(),0);
     }finally{await restarted.$disconnect();}
   }finally{await a.$disconnect();await b.$disconnect();rmSync(dir,{recursive:true,force:true});}

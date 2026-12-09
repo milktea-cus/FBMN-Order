@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient, User } from "@prisma/client";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ApiError, type Identity, type NeonAuth, native, stageSessionRenewal } from "./neon-auth";
-import { assertNppRunning, enrollStaffIdentity } from "./admin-access";
+import { assertNppRunning, enrollStaffIdentity, ownerEmailReserved } from "./admin-access";
 import { type AuthStep, withoutAuthTrace } from "./auth-diagnostics";
 
 export async function directSalesReady(db: Prisma.TransactionClient) {
@@ -20,8 +20,7 @@ export async function accountFor(db: PrismaClient, identity: Identity, allowAdmi
         if(previous)return previous;
         await assertNppRunning(tx);
         // Reserve an invited Owner's provider email from ordinary Customer/Staff enrollment.
-        const ownerInvite=await tx.controlOwnerInvite.findUnique({where:{id:"local"}});
-        if(ownerInvite && ownerInvite.email===identity.email && ownerInvite.expiresAt.getTime()>Date.now())
+        if(await ownerEmailReserved(tx,identity.email))
           throw new ApiError(403,"account_unavailable");
         if(await tx.user.findUnique({where:{email:identity.email}}))throw new ApiError(409,"account_conflict");
         const invite=await tx.staffInvitation.findUnique({where:{email:identity.email}});

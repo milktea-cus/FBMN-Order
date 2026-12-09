@@ -12,7 +12,7 @@ import { manualCustomerRoutes } from "./manual-customer-routes";
 import { zaloField, zaloNumbers, saveZalo } from "./customer-contacts";
 import { json, keys, field, optionalField } from "./request-fields";
 import { accountFor, authenticatedAccount, publicAccount } from "./accounts";
-import { assertNppRunning, requireOwner } from "./admin-access";
+import { assertNppRunning, requireOwner, ownerEmailReserved } from "./admin-access";
 import { claimControlOwner } from "./control-commands";
 import { staffRoutes } from "./staff-routes";
 import { publicSessionAccount } from "./price-access";
@@ -110,6 +110,7 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
           keys(body, ["email", "password", "name"]);
           if(!native(req))throw new ApiError(403,"forbidden");
           const address=email(body);
+          if(await ownerEmailReserved(db,address))throw new ApiError(403,"account_unavailable");
           const invite=await db.staffInvitation.findUnique({where:{email:address}});
           if(!invite||invite.revoked||invite.expiresAt.getTime()<=Date.now())throw new ApiError(403,"account_unavailable");
           await requireOwner(db,invite.invitedBy);

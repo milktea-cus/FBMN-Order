@@ -87,6 +87,12 @@ async function changeLock(tx: Tx, userId: string, locked: boolean, actorId: stri
   await audit(tx,role+(locked?"_LOCK":"_UNLOCK"),actorId,userId);
 }
 
+// The same transaction that reserves/enrolls a Customer or Staff must respect the
+// live Control reservation. No dependency on the outbound transport.
+export async function ownerEmailReserved(tx: Tx, email: string, now=new Date()) {
+  return !!await tx.controlOwnerInvite.findFirst({where:{email,expiresAt:{gt:now}},select:{id:true}});
+}
+
 export async function inviteStaff(db: PrismaClient, ownerId: string, email: string, expiresAt: Date, actor?:AdminActor) {
   const normalized = email.trim().toLowerCase();
   if (normalized.length>254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) ||
@@ -97,7 +103,8 @@ export async function inviteStaff(db: PrismaClient, ownerId: string, email: stri
     await requireOwner(tx,ownerId);
     if(actor){if(actor.id!==ownerId)throw unavailable();await assertCurrentAdmin(tx,actor);}
     if (await tx.user.findUnique({where:{email:normalized}}) ||
-        await tx.customerActivation.findUnique({where:{email:normalized}})) throw conflict();
+        await tx.customerActivation.findUnique({where:{email:normalized}}) ||
+        await ownerEmailReserved(tx,normalized)) throw conflict();
     const revision=randomUUID();
     await tx.staffInvitation.upsert({where:{email:normalized},create:{email:normalized,expiresAt,invitedBy:ownerId,revision},
       update:{expiresAt,invitedBy:ownerId,revoked:false,revision}});
@@ -133,6 +140,7 @@ export async function acceptStaffInvite(db: PrismaClient, neon: NeonAuth, sessio
 // Internal only: identity must be the result of NeonAuth.identity.
 export async function enrollStaffIdentity(tx: Tx, identity: Identity) {
   await assertNppRunning(tx);
+  if(await ownerEmailReserved(tx,identity.email))throw unavailable();
   const pending = await tx.staffInvitation.findUnique({where:{email:identity.email}});
   if(!pending) return null;
   if(pending.revoked||pending.expiresAt.getTime()<=Date.now()) throw unavailable();
