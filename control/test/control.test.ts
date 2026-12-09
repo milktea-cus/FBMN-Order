@@ -103,7 +103,6 @@ test("Two independent NPPs: target binding, durable one-time enroll, owner ACK/h
     const publicOrigin=await listen(resolver);
     const post=(origin:string,path:string,data:object,token?:string)=>fetch(origin+path,{method:"POST",headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},body:JSON.stringify(data)});
     // Return a fresh route using the real resolver contract and never expose admin endpoints.
-    now=Date.now();
     const response=await post(publicOrigin,"/api/v1/resolve",{code:a.route.code,protocolVersion:1});assert.equal(response.status,200);
     assert.equal((await response.json()).route.instanceId,aa.id);
     assert.equal((await post(publicOrigin,"/admin/v1/list",{query:"",offset:0})).status,404);
