@@ -18,3 +18,5 @@ CREATE TABLE IF NOT EXISTS relay_delivery (
   PRIMARY KEY(instance_id,delivery_id)
 );
 CREATE INDEX IF NOT EXISTS relay_delivery_due ON relay_delivery(state,lease_until,expires_at);
+
+CREATE TABLE IF NOT EXISTS relay_token_claim (token_hash TEXT PRIMARY KEY NOT NULL, installation_id TEXT NOT NULL);

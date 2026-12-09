@@ -47,7 +47,7 @@ export class Registry {
     // an attestation, NOT an automatic provider API ownership verification.
     const now=this.clock(),route=newCode();
     return this.db.$transaction(async tx=>{
-      if(await tx.instance.findUnique({where:{id}}))throw conflict();
+      if(await tx.instance.count()>=1000||await tx.instance.findUnique({where:{id}}))throw conflict();
       const keys=resources(m);
       if(new Set(keys).size!==keys.length||await tx.resource.findFirst({where:{key:{in:keys}}}))throw conflict();
       const n=await tx.instance.create({data:{id,expectedJson:JSON.stringify(m),verifiedAt:now,verifiedBy:actor.subject,evidence:ref,logoKey,contact}});
@@ -60,7 +60,8 @@ export class Registry {
   async list(query:string="",offset=0){
     const q=query.trim().toLowerCase();
     // Cap the registry page, no unbounded public search or enumeration.
-    const rows=await this.db.instance.findMany({orderBy:{id:"asc"},take:1000});
+    const rows=await this.db.instance.findMany({orderBy:{id:"asc"},take:1001});
+    if(rows.length>1000)throw conflict(); // MVP registry capacity, never silently truncate.
     const matches=rows.filter(n=>!q||n.id.includes(q)||String(expected(n).displayName).toLowerCase().includes(q));
     return {instances:matches.slice(offset,offset+50).map(n=>view(n,this.clock())),total:matches.length};
   }

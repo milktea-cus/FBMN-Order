@@ -57,6 +57,8 @@ export function validOrigin(v:string):boolean{
     const u=new URL(v);
     return v===u.origin&&u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&
       /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(u.hostname)&&!isIP(u.hostname)&&
+      u.hostname.split(".").every(l=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l))&&
+      /^[a-z]/.test(u.hostname.split(".").at(-1)!)&&
       !/\.(localhost|local|internal|invalid|test)$/.test(u.hostname)&&
       !/tando|tan-do|ik5uf7pptx22qo81b0vzfr2e/i.test(v);
   }catch{return false;}

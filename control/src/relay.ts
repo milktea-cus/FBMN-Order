@@ -60,27 +60,32 @@ export class Relay{
   async call(endpoint:string,raw:unknown,bearer:string){
     const b=object(raw);
     const common=["instanceId","requestId","issuedAt","userId","installationId"];
-    if(endpoint==="register"||endpoint==="revoke")
+    if(["register","revoke","status"].includes(endpoint))
       exact(b,[...common,"publicKey","expectedRevision","signature",...(endpoint==="register"?["token"]:[])]);
     else if(endpoint==="enqueue")exact(b,[...common,"bindingRevision","deliveryId"]);
     else throw missing();
     const id=instanceId(b.instanceId),requestId=identifier(b.requestId),now=this.clock(),issued=instant(b.issuedAt).getTime();
     if(Math.abs(now-issued)>minute||!matches(secret(bearer),this.scopes.get(id)))throw denied();
     this.limits.check(id,180,now);
-    if(endpoint==="register"||endpoint==="revoke"){
+    if(["register","revoke","status"].includes(endpoint)){
       const p=this.proof(b,endpoint,id,requestId);
       return this.tx(async tx=>{
         await this.receipt(tx,id,requestId,now);
         const row=(await tx.execute({sql:"SELECT * FROM relay_registration WHERE installation_id=?",args:[p.install]})).rows[0];
-        if((row?Number(row.revision):0)!==p.revision||row&&row.public_key!==p.publicKey)throw conflict();
+        if(row&&row.public_key!==p.publicKey)throw conflict();
+        // A fresh signed status request recovers a lost registration response
+        // without revealing the previous NPP, user or raw token.
+        if(endpoint==="status")return {bindingRevision:row?Number(row.revision):0,active:!!row&&row.instance_id===id&&row.user_hash===p.userHash&&Number(row.active)===1};
+        if((row?Number(row.revision):0)!==p.revision)throw conflict();
         const revision=integer(p.revision+1);
         if(endpoint==="revoke"){
           if(!row||row.instance_id!==id||row.user_hash!==p.userHash||Number(row.active)!==1)throw conflict();
           await tx.execute({sql:"UPDATE relay_registration SET active=0,token_box=NULL,revision=?,updated_at=? WHERE installation_id=?",args:[revision,now,p.install]});
         }else{
           const token=p.token!,tokenHash=digest(token);
-          const bound=(await tx.execute({sql:"SELECT installation_id FROM relay_registration WHERE token_hash=?",args:[tokenHash]})).rows[0];
+          const bound=(await tx.execute({sql:"SELECT installation_id FROM relay_token_claim WHERE token_hash=?",args:[tokenHash]})).rows[0];
           if(bound&&bound.installation_id!==p.install)throw conflict();
+          await tx.execute({sql:"INSERT OR IGNORE INTO relay_token_claim(token_hash,installation_id) VALUES(?,?)",args:[tokenHash,p.install]});
           // Signed compare-and-swap supports explicit NPP switch and token
           // rotation. Old epoch deliveries no longer match the registration.
           await tx.execute({sql:"INSERT INTO relay_registration(installation_id,public_key,instance_id,user_hash,token_hash,token_box,revision,active,updated_at) VALUES (?,?,?,?,?,?,?,1,?) ON CONFLICT(installation_id) DO UPDATE SET instance_id=excluded.instance_id,user_hash=excluded.user_hash,token_hash=excluded.token_hash,token_box=excluded.token_box,revision=excluded.revision,active=1,updated_at=excluded.updated_at",
