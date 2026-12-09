@@ -129,7 +129,11 @@ export function customerRelayRoutes(db:PrismaClient,neon:NeonAuth,relay:Customer
       // never disable a newer registration of the same user and installation.
       if(proof.revision>0)await db.deviceToken.updateMany({where:{id,userId:account.id,channel:"CUSTOMER",
         token:relayReference(proof.installationId,proof.revision)},data:{active:false}});
-    }else await assertNppRunning(db);
+    }else if(action==="challenge"||action==="register")await assertNppRunning(db);
+    // Signed status is read-only, scoped to this authenticated Customer and
+    // installation. Like revoke, it must remain available during PAUSE so
+    // logout can reconcile a registration committed just before PAUSE.
+    // Challenge, registration (including its transaction) and delivery remain gated.
     const result=await relay.call(action,b);
     if(action==="register"){
       if(result.active!==true||result.bindingRevision!==proof.revision+1)throw unavailable();
