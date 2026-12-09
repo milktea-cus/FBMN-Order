@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {createClient} from "@libsql/client";
 import {mkdtempSync,rmSync,readFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -9,6 +8,7 @@ import {Relay} from "../src/relay";
 import {Fault,newSecret,digest} from "../src/validation";
 
 test("Relay: signed installation switch, replay, revocation, cross-NPP and outage isolation",async()=>{
+  const {createClient}=await import("@libsql/client");
   const dir=mkdtempSync(join(tmpdir(),"fbmn-relay-")),db=createClient({url:"file:"+join(dir,"relay.db")});
   await db.executeMultiple(readFileSync("relay/schema.sql","utf8"));
   const a=newSecret(),b=newSecret(),wrap=randomBytes(32),scopes=[{instanceId:"npp-a",credentialHash:digest(a)},{instanceId:"npp-b",credentialHash:digest(b)}];

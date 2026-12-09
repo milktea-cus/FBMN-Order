@@ -1,5 +1,4 @@
 import {createDb} from "./db";
-import {createClient} from "@libsql/client";
 import {Relay,relayService} from "./relay";
 import {readFileSync} from "node:fs";
 import {Registry} from "./registry";
@@ -13,6 +12,7 @@ async function main(env:NodeJS.ProcessEnv){
   if(!Number.isInteger(port)||port<1||port>65535)throw Error("Invalid port");
   if(role==="relay"){
     if(!env.FBMN_RELAY_DB_URL?.startsWith("file:")||env.FBMN_RELAY_DB_URL===env.DATABASE_URL)throw Error("Separate local relay database required");
+    const {createClient}=await import("@libsql/client");
     const db=createClient({url:env.FBMN_RELAY_DB_URL});
     const control=await db.execute("SELECT name FROM sqlite_master WHERE name='Instance'");
     if(control.rows.length)throw Error("Registry cannot store push tokens");

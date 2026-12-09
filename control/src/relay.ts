@@ -1,5 +1,5 @@
 import {createHash,createHmac,createCipheriv,createDecipheriv,createPublicKey,randomBytes,verify} from "node:crypto";
-import type {Client,Transaction,Row} from "@libsql/client";
+import type {Client,Transaction} from "@libsql/client" with {"resolution-mode":"import"};
 import {server,Limiter} from "./http";
 import {Fault,object,exact,instanceId,identifier,integer,string,instant,subject,secret,digest,matches,invalid,denied,conflict,missing} from "./validation";
 type Sender=(message:{token:string;instanceId:string;bindingRevision:number})=>Promise<"accepted"|"unregistered"|"retry">;
