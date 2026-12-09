@@ -215,6 +215,8 @@ class _NotificationBellState extends State<NotificationBell> with WidgetsBinding
         widget.sessionError(e);
       }else if(mounted&&!recovery&&(force||pushed)&&
           !(e is AuthFailure&&e.code=='session_changed')){
+        // The self-invalidation was already consumed. Preserve one recovery
+        // attempt on failure, without repeating the invalidation or polling.
         retry=true;
       }
     }
@@ -250,6 +252,7 @@ class _NotificationBellState extends State<NotificationBell> with WidgetsBinding
   }
   Future<String> enablePush()async{
     if(_browserAuth){
+      // The direct tap must invoke subscribe before waiting on any network.
       if(_webPushState!='ready'){
         await _prepareWebPush();
         return switch(_webPushState){
@@ -333,12 +336,15 @@ class _InboxDialogState extends State<_InboxDialog> with RetainedReads<_InboxDia
   Future<void> load({bool more=false,bool retain=false})async{
     if(busy||(more&&next==null))return;
     retainedReadStarted();
+    // Loading additional pages alone does not publish an unread count.
     final serial=more?null:widget.beginCountRequest();
     setState((){busy=true;error=null;});
     try{
       final reply=await retainedPages((offset)async{
         final page=await (offset==0?call('notifications'):
           call('notifications/search',method:'POST',body:{'offset':offset}));
+        // The global unread count is already present on page one. Publish it
+        // independently of the retained list, whose later pages may fail.
         if(mounted&&offset==0&&serial!=null){
           retainedReadCheck();
           final count=page.data['unread'];
@@ -358,7 +364,7 @@ class _InboxDialogState extends State<_InboxDialog> with RetainedReads<_InboxDia
   Future<void> read(Map<String,dynamic>? item)async{
     if(busy)return;
     final serial=widget.beginCountRequest();
-    setState(()=>busy=true);
+    setState((){busy=true;error=null;});
     try{
       final reply=await call(item==null?'notifications/read-all':'notifications/read',method:'POST',
         body:item==null?{}:{'id':itemId(item)});
