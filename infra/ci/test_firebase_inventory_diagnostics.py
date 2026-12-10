@@ -6,6 +6,7 @@ from unittest.mock import Mock
 from contextlib import redirect_stdout
 from io import StringIO, BytesIO
 from urllib.error import HTTPError, URLError
+from http.client import RemoteDisconnected
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("fbmn_inventory_diagnostics", ROOT / "infra/instance/firebase_inventory.py")
@@ -28,6 +29,11 @@ class InventoryDiagnosticsTest(unittest.TestCase):
         with self.assertRaises(module.InventoryError) as caught:
             module.read_config("fbmn-instance-production", "private-read-token", opener)
         self.assertEqual(module.diagnostic(caught.exception), {"code": "github_network_error"})
+        for error in (ConnectionResetError("PRIVATE-CANARY"), RemoteDisconnected("PRIVATE-CANARY")):
+            opener.open.side_effect = error
+            with self.assertRaises(module.InventoryError) as caught:
+                module.read_config("fbmn-instance-production", "private-read-token", opener)
+            self.assertEqual(module.diagnostic(caught.exception), {"code": "github_network_error"})
         self.assertEqual(module.diagnostic(ValueError("PRIVATE-CANARY")), {"code": "internal_error"})
         self.assertEqual(module.diagnostic(module.InventoryError("PRIVATE-CANARY", "PRIVATE-CANARY")), {"code": "internal_error"})
 

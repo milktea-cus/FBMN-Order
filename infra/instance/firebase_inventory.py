@@ -120,7 +120,7 @@ def read_config(environment, token, opener=None):
         status = error.code
         error.close()
         raise InventoryError("github_http_error", status) from None
-    except (URLError, TimeoutError):
+    except (URLError, TimeoutError, ConnectionError):
         raise InventoryError("github_network_error") from None
     except InventoryError:
         raise
