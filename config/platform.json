@@ -12,8 +12,8 @@
     "distribution": "google-play",
     "playReleaseEnabled": false,
     "signerSha256": null,
-    "firebaseProjectId": null,
-    "firebaseAppId": null,
+    "firebaseProjectId": "fbmn-order",
+    "firebaseAppId": "1:986157743107:android:f95ffcfb0515280c53e236",
     "resolverOrigin": null,
     "relayOrigin": null,
     "uploadSignerSha256": null
