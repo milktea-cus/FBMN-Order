@@ -12,7 +12,7 @@
     "releaseActorId": 301684921
   },
   "backend": {
-    "prismaProjectId": "www1zvqhcflbnjgrtfvr7yrz",
+    "prismaProjectId": "ljz0slruw02mndemnp92loz2",
     "prismaServiceId": null,
     "apiOrigin": null,
     "tursoUrl": "libsql://fbmn-order-milktea.aws-ap-southeast-1.turso.io",
@@ -32,8 +32,8 @@
   "admin": {
     "applicationId": "vn.fbmn.sales",
     "signerSha256": null,
-    "firebaseProjectId": null,
-    "firebaseAppId": null
+    "firebaseProjectId": "fbmn-sales",
+    "firebaseAppId": "1:608086822197:android:ac7c19e6dd93bbe0dfd07c"
   },
   "connector": {
     "protocolVersion": 1,
