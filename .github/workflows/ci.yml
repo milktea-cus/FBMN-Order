@@ -79,16 +79,26 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: milktea-cus/FBMN-Control
-          ref: c8abdd845d585d8bcb06d798f693fe82369566e6
+          ref: 1287b4e24e33e834bf1331307987d6d7e20f0b8e
           path: shared-first-schema
           persist-credentials: false
       - name: Test shared first-schema runtime with the reviewed Order baseline (local only)
         working-directory: .
         run: |
           node --experimental-sqlite --test backend/scripts/first-schema.integration.mjs
-          node --experimental-sqlite --input-type=module -e 'import{orderPlan}from"./backend/scripts/first-schema-plan.mjs";import{writeFileSync}from"node:fs";writeFileSync(process.env.RUNNER_TEMP+"/fbmn-first-schema-plan.json",JSON.stringify(orderPlan("a".repeat(40))))'
+          node --experimental-sqlite --input-type=module -e 'import{orderPlan}from"./backend/scripts/first-schema-plan.mjs";import{writeFileSync}from"node:fs";writeFileSync(process.env.RUNNER_TEMP+"/fbmn-first-schema-plan.json",JSON.stringify(orderPlan(process.env.GITHUB_SHA)))'
           bash shared-first-schema/scripts/build-first-schema.sh "$PWD/backend" "$RUNNER_TEMP/fbmn-first-schema-plan.json"
           bash shared-first-schema/scripts/setup-first-schema-sdk.sh
+          bash shared-first-schema/scripts/pack-first-schema.sh
+      - name: Retain exactly the tested first-schema SDK and bundle for production
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fbmn-first-schema-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fbmn-first-schema.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
       - name: Verify Compute deployment build and issue command gates (local only)
         working-directory: infra/compute
         run: |
