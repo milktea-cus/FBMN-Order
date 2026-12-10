@@ -14,17 +14,28 @@ CHANNELS = {
 }
 
 
-def context(env):
+def context(env, event=None):
     channel = env.get("FBMN_INVENTORY_CHANNEL")
     if (channel not in CHANNELS or env.get("GITHUB_REPOSITORY") != "milktea-cus/FBMN-Order"
             or env.get("GITHUB_REPOSITORY_ID") != "1487165614"
             or env.get("GITHUB_REPOSITORY_OWNER_ID") != "301684921"
             or env.get("GITHUB_ACTOR_ID") != "301684921"
-            or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+            or env.get("GITHUB_EVENT_NAME") not in {"workflow_dispatch", "issue_comment"}
             or env.get("GITHUB_REF") != "refs/heads/main" or env.get("GITHUB_HEAD_REF")
             or not re.fullmatch(r"[a-f0-9]{40}", env.get("GITHUB_SHA", ""))
             or env.get("FBMN_INVENTORY_ENVIRONMENT") != CHANNELS[channel][1]):
         raise ValueError("Untrusted Firebase inventory context")
+    if env.get("GITHUB_EVENT_NAME") == "issue_comment":
+        if event is None:
+            event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf8"))
+        comment = event.get("comment") or {}
+        repository = event.get("repository") or {}
+        if (event.get("action") != "created" or comment.get("body") != "/inspect fbmn firebase " + env["GITHUB_SHA"]
+                or repository.get("id") != 1487165614 or repository.get("full_name") != env["GITHUB_REPOSITORY"]
+                or repository.get("default_branch") != "main"
+                or any((user or {}).get("id") != 301684921 or (user or {}).get("type") != "User"
+                       for user in (event.get("sender"), comment.get("user")))):
+            raise ValueError("Untrusted Firebase inventory context")
     return channel
 
 

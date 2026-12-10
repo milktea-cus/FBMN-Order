@@ -1,6 +1,8 @@
 name: FBMN Firebase client inventory (read only)
 on:
   workflow_dispatch:
+  issue_comment:
+    types: [created]
 permissions:
   contents: read
 concurrency:
@@ -8,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   inspect:
-    if: github.ref == 'refs/heads/main' && github.repository_id == '1487165614' && github.repository_owner_id == '301684921' && github.actor_id == '301684921'
+    if: github.ref == 'refs/heads/main' && github.repository_id == '1487165614' && github.repository_owner_id == '301684921' && github.actor_id == '301684921' && (github.event_name == 'workflow_dispatch' || github.event.comment.body == format('/inspect fbmn firebase {0}', github.sha))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
