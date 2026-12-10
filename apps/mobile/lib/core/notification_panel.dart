@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'platform/native_channel.dart';
 import 'platform/web_capabilities.dart';
 import 'auth_api.dart';
+import 'customer_push.dart';
 import 'retained_tabs.dart';
 import 'ui_feedback.dart';
 import 'catalog_panel.dart';
@@ -46,6 +47,7 @@ class PushDevice {
   /// Cleanup is intentionally outside the closed login scope. Keep a renewal
   /// in memory for the subsequent provider sign-out; never persist it again.
   static Future<String> revoke(AuthApi api,String session) async {
+    if(customerPushTarget(api)!=null){return revokeCustomerPush(api,session);}
     String latest(String? value) => value != null && validSessionToken(value) ? value : session;
     try {
       final id=await _native.invokeMethod<String>('installationId').timeout(const Duration(seconds:5));
@@ -157,6 +159,9 @@ class _NotificationBellState extends State<NotificationBell> with WidgetsBinding
     if(registering||!supportsNativeAuth(widget.api))return false;
     registering=true;
     try{
+      if(customerPushTarget(widget.api)!=null){
+        return await registerCustomerPush(widget.api,widget.token,widget.account.id,current:()=>mounted);
+      }
       final value=await PushDevice.registration();
       if(!mounted||value==null)return false;
       final id=value['installationId'],token=value['token'],generation=value['generation'];
