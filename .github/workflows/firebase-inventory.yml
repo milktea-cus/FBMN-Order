@@ -1,0 +1,24 @@
+name: FBMN Firebase client inventory (read only)
+on:
+  workflow_dispatch:
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+concurrency:
+  group: fbmn-firebase-inventory
+  cancel-in-progress: false
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main' && github.repository_id == '1487165614' && github.repository_owner_id == '301684921' && github.actor_id == '301684921' && (github.event_name == 'workflow_dispatch' || github.event.comment.body == format('/inspect fbmn firebase {0}', github.sha))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Inspect existing environment client configuration without emitting raw values
+        env:
+          FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}
+        run: python3 infra/instance/firebase_inventory.py
