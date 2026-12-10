@@ -55,7 +55,14 @@ export function baselinePlan(){
 }
 export async function inspectBaseline(client,plan=baselinePlan()){
  const rows=canonical((await client.execute(query)).rows);
- if(!rows.length)return {state:"EMPTY",sha256:plan.sha256};
+ if(!rows.length){
+  // The plan comparison intentionally omits generated SQLite internals;
+  // the first-write gate must not mistake a database containing only
+  // internal objects (for example sqlite_sequence) for an empty database.
+  const count=(await client.execute("SELECT count(*) AS n FROM sqlite_schema")).rows;
+  if(count.length!==1||count[0].n==null||Number(count[0].n)!==0)throw fail();
+  return {state:"EMPTY",sha256:plan.sha256};
+ }
  if(!equal(rows,plan.schema))throw fail();
  const found=(await client.execute('SELECT migration,sha256 FROM "fbmn_schema_receipts" ORDER BY migration')).rows.map(({migration,sha256})=>({migration,sha256}));
  if(!equal(found,plan.receipts))throw fail();

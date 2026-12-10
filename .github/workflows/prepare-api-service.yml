@@ -24,7 +24,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: milktea-cus/FBMN-Control
-          ref: cf98cde7338ca29b6f68a8f7c1dd8a4afb7c0c2c
+          ref: 84ea083db54472f5c5df08e0e927e641f37958bb
           path: inspector
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -38,7 +38,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/fbmn-prisma-cli"
           npm install --prefix "$RUNNER_TEMP/fbmn-prisma-cli" --ignore-scripts --no-audit --no-fund --save-exact prisma@8.0.0-rc.40
           test -f "$RUNNER_TEMP/fbmn-prisma-cli/node_modules/prisma/dist/prisma.js"
-      - name: Register and read back only the canonical API service
+      - name: Verify the exact existing API service (read only)
         env:
           GH_TOKEN: ${{ github.token }}
         run: node inspector/scripts/prisma-service-prepare.mjs

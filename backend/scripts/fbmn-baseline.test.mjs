@@ -32,3 +32,17 @@ test("reviewed full FBMN baseline includes access and catalog constraints; atomi
   await assert.rejects(()=>initializeEmptyBaseline(db,plan),/baseline mismatch/);
  }finally{db.close();bad.close();rmSync(tmp,{recursive:true,force:true});}
 });
+
+test("internal-only SQLite schema is not a fresh empty production database",async()=>{
+ const tmp=mkdtempSync(join(tmpdir(),"fbmn-internal-schema-"));
+ const db=createClient({url:"file:"+join(tmp,"old.db")});
+ try{
+  await db.execute('CREATE TABLE retired (id INTEGER PRIMARY KEY AUTOINCREMENT)');
+  await db.execute('INSERT INTO retired DEFAULT VALUES');
+  await db.execute('DROP TABLE retired');
+  assert.ok((await db.execute("SELECT name FROM sqlite_schema")).rows.some(x=>x.name==="sqlite_sequence"));
+  await assert.rejects(()=>inspectBaseline(db),/baseline mismatch/);
+  await assert.rejects(()=>initializeEmptyBaseline(db),/baseline mismatch/);
+  assert.deepEqual((await db.execute("SELECT name FROM sqlite_schema ORDER BY name")).rows.map(x=>x.name),["sqlite_sequence"]);
+ }finally{db.close();rmSync(tmp,{recursive:true,force:true});}
+});
