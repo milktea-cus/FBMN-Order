@@ -21,15 +21,31 @@ class FirstSchemaWorkflowTests(unittest.TestCase):
         self.assertEqual(text.count("id-token: write"), 1)
         authorize, bootstrap = text.split("  bootstrap:\n")
         self.assertNotIn("id-token: write", authorize)
+        self.assertNotIn("concurrency:", authorize)
+        self.assertIn("concurrency:\n      group: fbmn-first-schema", bootstrap)
         self.assertIn("first-schema-policy.py", authorize)
         self.assertLess(bootstrap.index("first-schema-policy.py"), bootstrap.index("fetch-first-schema-ci.mjs"))
         self.assertLess(bootstrap.index("fetch-first-schema-ci.mjs"), bootstrap.index("prisma-first-schema.ts"))
         self.assertNotIn("npm ", text)
+        self.assertIn("run: node shared-first-schema/scripts/prisma-first-schema-reconcile.mjs", bootstrap)
+        self.assertIn("Stop only the exact owned unpromoted version (independent of CI archive)", bootstrap)
         self.assertIn("startsWith(github.event.comment.body, format('/turso reconcile {0} ', github.sha))", text)
         self.assertNotIn("prisma deploy", text)
         self.assertIn("ref: ${{ github.sha }}", text)
-        self.assertIn("ref: 1287b4e24e33e834bf1331307987d6d7e20f0b8e", text)
+        self.assertIn("ref: abbb5c8c4e57a8a79e4b887cf5fa6d0ba37b1321", text)
         self.assertIn('run: bun "$RUNNER_TEMP/fbmn-prisma-cli/prisma-first-schema.ts"', text)
+
+    def test_every_main_revision_has_an_artifact_producer(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        scope, backend = ci.split("  backend:\n", 1)
+        fallback = "github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.scope.outputs.backend == 'false'"
+        self.assertEqual(scope.count(fallback), 5)
+        self.assertIn("Build and test first-schema artifact when backend is skipped", scope)
+        for part in (scope, backend):
+            self.assertIn("Retain exactly the tested first-schema SDK and bundle for production", part)
+            self.assertIn("fbmn-first-schema-${{ github.sha }}-${{ github.run_attempt }}", part)
+            self.assertIn("pack-first-schema.sh", part)
+        self.assertIn("if: needs.scope.outputs.backend == 'true'", backend)
 
 if __name__ == "__main__":
     unittest.main()

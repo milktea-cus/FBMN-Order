@@ -8,9 +8,6 @@ permissions:
   pull-requests: read
   issues: read
   checks: read
-concurrency:
-  group: fbmn-first-schema
-  cancel-in-progress: false
 jobs:
   authorize:
     if: github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.repository_id == '1487165614' && github.repository_owner_id == '301684921' && github.actor_id == '301684921' && github.event.issue.number == 2 && github.event.issue.state == 'open' && github.event.issue.pull_request == null && (github.event.comment.body == format('/turso bootstrap {0}', github.sha) || startsWith(github.event.comment.body, format('/turso reconcile {0} ', github.sha)))
@@ -25,7 +22,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: milktea-cus/FBMN-Control
-          ref: 1287b4e24e33e834bf1331307987d6d7e20f0b8e
+          ref: abbb5c8c4e57a8a79e4b887cf5fa6d0ba37b1321
           path: shared-first-schema
           persist-credentials: false
       - name: Verify independent protected policy and exact owner command
@@ -35,6 +32,9 @@ jobs:
         run: python3 shared-first-schema/scripts/first-schema-policy.py
   bootstrap:
     needs: authorize
+    concurrency:
+      group: fbmn-first-schema
+      cancel-in-progress: false
     environment: fbmn-instance-production
     permissions:
       contents: read
@@ -54,7 +54,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: milktea-cus/FBMN-Control
-          ref: 1287b4e24e33e834bf1331307987d6d7e20f0b8e
+          ref: abbb5c8c4e57a8a79e4b887cf5fa6d0ba37b1321
           path: shared-first-schema
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -69,10 +69,17 @@ jobs:
           FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}
         run: python3 shared-first-schema/scripts/first-schema-policy.py
       - name: Retrieve exact tested main CI archive and verify digest
+        if: github.event.comment.body == format('/turso bootstrap {0}', github.sha)
         env:
           GH_TOKEN: ${{ github.token }}
         run: node shared-first-schema/scripts/fetch-first-schema-ci.mjs
       - name: Initialize empty Turso using production runtime variables, verify and stop version
+        if: github.event.comment.body == format('/turso bootstrap {0}', github.sha)
         env:
           GH_TOKEN: ${{ github.token }}
         run: bun "$RUNNER_TEMP/fbmn-prisma-cli/prisma-first-schema.ts"
+      - name: Stop only the exact owned unpromoted version (independent of CI archive)
+        if: startsWith(github.event.comment.body, format('/turso reconcile {0} ', github.sha))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node shared-first-schema/scripts/prisma-first-schema-reconcile.mjs
