@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: milktea-cus/FBMN-Control
-          ref: abbb5c8c4e57a8a79e4b887cf5fa6d0ba37b1321
+          ref: e36ddd1648f3647c172ad7801495147dc4b7fc8c
           path: shared-first-schema
           persist-credentials: false
       - name: Verify independent protected policy and exact owner command
@@ -54,7 +54,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: milktea-cus/FBMN-Control
-          ref: abbb5c8c4e57a8a79e4b887cf5fa6d0ba37b1321
+          ref: e36ddd1648f3647c172ad7801495147dc4b7fc8c
           path: shared-first-schema
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
