@@ -1,0 +1,51 @@
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+class FirstSchemaWorkflowTests(unittest.TestCase):
+    def test_first_schema_is_exact_owner_main_only_and_legacy_preflight_unchanged(self):
+        text = (ROOT / ".github/workflows/turso-first-schema.yml").read_text()
+        self.assertIn("github.ref == 'refs/heads/main' && github.run_attempt == '1'", text)
+        self.assertIn("github.repository_id == '1487165614' && github.repository_owner_id == '301684921' && github.actor_id == '301684921'", text)
+        self.assertIn("github.event.issue.number == 2 && github.event.issue.state == 'open' && github.event.issue.pull_request == null", text)
+        self.assertIn("github.event.comment.body == format('/turso bootstrap {0}', github.sha)", text)
+        self.assertIn("types: [created]", text)
+        self.assertIn("id-token: write", text)
+        self.assertNotIn("workflow_dispatch:", text)
+        self.assertNotIn("pull_request_target:", text)
+        self.assertEqual(text.count("secrets.FBMN_POLICY_READ_TOKEN"), 2)
+        self.assertEqual(text.count("secrets."), 2)
+        self.assertIn("needs: authorize", text)
+        self.assertIn("environment: fbmn-instance-production", text)
+        self.assertEqual(text.count("id-token: write"), 1)
+        authorize, bootstrap = text.split("  bootstrap:\n")
+        self.assertNotIn("id-token: write", authorize)
+        self.assertNotIn("concurrency:", authorize)
+        self.assertIn("concurrency:\n      group: fbmn-first-schema", bootstrap)
+        self.assertIn("first-schema-policy.py", authorize)
+        self.assertLess(bootstrap.index("first-schema-policy.py"), bootstrap.index("fetch-first-schema-ci.mjs"))
+        self.assertLess(bootstrap.index("fetch-first-schema-ci.mjs"), bootstrap.index("prisma-first-schema.ts"))
+        self.assertNotIn("npm ", text)
+        self.assertIn("run: node shared-first-schema/scripts/prisma-first-schema-reconcile.mjs", bootstrap)
+        self.assertIn("Stop only the exact owned unpromoted version (independent of CI archive)", bootstrap)
+        self.assertIn("startsWith(github.event.comment.body, format('/turso reconcile {0} ', github.sha))", text)
+        self.assertNotIn("prisma deploy", text)
+        self.assertIn("ref: ${{ github.sha }}", text)
+        self.assertIn("ref: e36ddd1648f3647c172ad7801495147dc4b7fc8c", text)
+        self.assertIn('run: bun "$RUNNER_TEMP/fbmn-prisma-cli/prisma-first-schema.ts"', text)
+
+    def test_every_main_revision_has_an_artifact_producer(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        scope, backend = ci.split("  backend:\n", 1)
+        fallback = "github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.scope.outputs.backend == 'false'"
+        self.assertEqual(scope.count(fallback), 5)
+        self.assertIn("Build and test first-schema artifact when backend is skipped", scope)
+        for part in (scope, backend):
+            self.assertIn("Retain exactly the tested first-schema SDK and bundle for production", part)
+            self.assertIn("fbmn-first-schema-${{ github.sha }}-${{ github.run_attempt }}", part)
+            self.assertIn("pack-first-schema.sh", part)
+        self.assertIn("if: needs.scope.outputs.backend == 'true'", backend)
+
+if __name__ == "__main__":
+    unittest.main()
