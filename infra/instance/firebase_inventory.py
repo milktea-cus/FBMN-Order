@@ -6,12 +6,29 @@ import os
 from pathlib import Path
 import re
 from urllib.request import Request, HTTPRedirectHandler, build_opener
+from urllib.error import HTTPError, URLError
 
 ROOT = Path(__file__).resolve().parents[2]
 CHANNELS = {
     "customer": ("vn.fbmn.order", "fbmn-customer-play-production"),
     "admin": ("vn.fbmn.sales", "fbmn-instance-production"),
 }
+CODES = frozenset({"untrusted_context", "invalid_client_config", "read_token_missing", "invalid_environment",
+                   "github_http_error", "github_network_error", "invalid_variable_response", "same_project",
+                   "inspection_incomplete"})
+
+
+class InventoryError(ValueError):
+    def __init__(self, code, status=None):
+        self.code = code if code in CODES else "internal_error"
+        self.status = status if type(status) is int and 100 <= status <= 599 else None
+        super().__init__(self.code)
+
+
+def diagnostic(error):
+    if not isinstance(error, InventoryError):
+        return {"code": "internal_error"}
+    return {"code": error.code, **({"httpStatus": error.status} if error.status else {})}
 
 
 def context(env, event=None):
@@ -24,7 +41,7 @@ def context(env, event=None):
             or env.get("GITHUB_REF") != "refs/heads/main" or env.get("GITHUB_HEAD_REF")
             or not re.fullmatch(r"[a-f0-9]{40}", env.get("GITHUB_SHA", ""))
             or env.get("FBMN_INVENTORY_ENVIRONMENT") != CHANNELS[channel][1]):
-        raise ValueError("Untrusted Firebase inventory context")
+        raise InventoryError("untrusted_context")
     if env.get("GITHUB_EVENT_NAME") == "issue_comment":
         if event is None:
             event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf8"))
@@ -35,7 +52,7 @@ def context(env, event=None):
                 or repository.get("default_branch") != "main"
                 or any((user or {}).get("id") != 301684921 or (user or {}).get("type") != "User"
                        for user in (event.get("sender"), comment.get("user")))):
-            raise ValueError("Untrusted Firebase inventory context")
+            raise InventoryError("untrusted_context")
     return channel
 
 
@@ -62,8 +79,7 @@ def inspect_config(raw, channel):
         spec = importlib.util.spec_from_file_location("fbmn_firebase_resources", ROOT / "apps/mobile/scripts/configure_firebase.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        # These expected project/app IDs come from configured client data. This
-        # verifies shape/package consistency, NOT independent provider authority.
+        # These IDs validate configured shape, not independent provider authority.
         module.resources(raw, channel, expected_project=project, expected_package=package, expected_app_id=app_id)
         return {"schemaVersion": 1, "source": "github_environment_client_config", "environment": environment,
                 "androidPackage": package, "firebaseProjectId": project, "firebaseAppId": app_id,
@@ -71,7 +87,7 @@ def inspect_config(raw, channel):
                 "configSha256": hashlib.sha256(raw.encode("utf8")).hexdigest(),
                 "providerVerified": False, "productionAuthorized": False}
     except Exception:
-        raise ValueError("Invalid Firebase client configuration; values omitted") from None
+        raise InventoryError("invalid_client_config") from None
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -80,8 +96,10 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def read_config(environment, token, opener=None):
-    if environment not in {value[1] for value in CHANNELS.values()} or not token:
-        raise ValueError("Environment read credential or scope missing")
+    if environment not in {value[1] for value in CHANNELS.values()}:
+        raise InventoryError("invalid_environment")
+    if not token:
+        raise InventoryError("read_token_missing")
     url = ("https://api.github.com/repos/milktea-cus/FBMN-Order/environments/" + environment
            + "/variables/FBMN_FIREBASE_ANDROID_CONFIG")
     request = Request(url, method="GET", headers={"Authorization": "Bearer " + token,
@@ -90,38 +108,54 @@ def read_config(environment, token, opener=None):
     try:
         with client.open(request, timeout=20) as response:
             raw = response.read(131073)
-            if response.status != 200 or len(raw) > 131072:
-                raise ValueError()
+            if response.status != 200:
+                raise InventoryError("github_http_error", response.status)
+            if len(raw) > 131072:
+                raise InventoryError("invalid_variable_response")
         value = json.loads(raw)
         if value.get("name") != "FBMN_FIREBASE_ANDROID_CONFIG" or not isinstance(value.get("value"), str):
             raise ValueError()
         return value["value"]
+    except HTTPError as error:
+        status = error.code
+        error.close()
+        raise InventoryError("github_http_error", status) from None
+    except (URLError, TimeoutError):
+        raise InventoryError("github_network_error") from None
+    except InventoryError:
+        raise
     except Exception:
-        raise ValueError("Environment client configuration read failed; values omitted") from None
+        raise InventoryError("invalid_variable_response") from None
 
 
 def main(env, read=read_config):
-    # Read the exact environment variable through its API instead of injecting
-    # vars.* into a step: the runner would print a non-secret env value verbatim.
+    # Never inject raw vars.* JSON into a step environment (runner logs it).
     reports = []
     for channel, (_, environment) in CHANNELS.items():
         context({**env, "FBMN_INVENTORY_CHANNEL": channel, "FBMN_INVENTORY_ENVIRONMENT": environment})
-        raw = read(environment, env.get("FBMN_POLICY_READ_TOKEN", ""))
-        report = inspect_config(raw, channel)
-        report["sourceSha"] = env["GITHUB_SHA"]
+        try:
+            raw = read(environment, env.get("FBMN_POLICY_READ_TOKEN", ""))
+            report = {**inspect_config(raw, channel), "ok": True, "sourceSha": env["GITHUB_SHA"]}
+        except Exception as error:
+            report = {"environment": environment, "ok": False, "error": diagnostic(error),
+                      "providerVerified": False, "productionAuthorized": False}
         reports.append(report)
-    if reports[0]["firebaseProjectId"] == reports[1]["firebaseProjectId"]:
-        raise ValueError("Admin and Customer Firebase projects must be independent")
-    output = json.dumps({"clients": reports, "productionAuthorized": False}, ensure_ascii=True, indent=2)
+    complete = all(item["ok"] for item in reports)
+    collision = complete and reports[0]["firebaseProjectId"] == reports[1]["firebaseProjectId"]
+    output = json.dumps({"clients": reports, "productionAuthorized": False,
+                         "complete": complete and not collision,
+                         **({"error": {"code": "same_project"}} if collision else {})}, ensure_ascii=True, indent=2)
     print(output)
     if env.get("GITHUB_STEP_SUMMARY"):
         with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf8") as handle:
             handle.write("# FBMN Firebase client inventory\n\nConfigured public identity only. No FCM call, build, deployment or release.\n\n```json\n" + output + "\n```\n")
+    if not complete or collision:
+        raise InventoryError("inspection_incomplete")
 
 
 if __name__ == "__main__":
     try:
         main(os.environ)
-    except Exception:
-        print("Firebase client inspection failed. Check environment-read access and the two client configurations; no configuration values were logged.")
+    except Exception as error:
+        print("Firebase client inspection failed: " + json.dumps(diagnostic(error)))
         raise SystemExit(1) from None
