@@ -232,7 +232,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
       // A previously confirmed routing code may be restored only after the
       // trusted resolver has revalidated it. New codes still require consent.
       if(savedCode==code&&pendingLink==null){
-        activate(route);
+        _openRoute(route);
       }else{
         setState(()=>candidate=route);
       }
@@ -266,10 +266,10 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
       await widget.memory.write(route.code);
       if(!mounted){return;}
       savedCode=route.code;
-      activate(route);
+      _openRoute(route);
     }catch(e){if(mounted)setState((){busy=false;error=authMessage(e);});}
   }
-  void activate(NppRoute route){
+  void _openRoute(NppRoute route){
     final next=NppBoundApi(route,widget.apiFactory?.call(route),resolver:widget.resolver);
     final nextStore=widget.storeFactory?.call(route)??AndroidSessionStore(namespace:route.namespace);
     setState((){routes[route.id]=route;api=next;store=nextStore;active=route;candidate=null;busy=false;});
