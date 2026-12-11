@@ -8,9 +8,8 @@ from manifest import load_json,validate_instance
 REPO="milktea-cus/FBMN-Order"
 HASH=re.compile(r"[a-f0-9]{64}")
 SHA=re.compile(r"[a-f0-9]{40}")
-MAX_APK=100*1024*1024
 CHANNEL=ORIGIN=ALIAS=LABEL=""
-TARGETS={"admin": ["https: //fbmn-order-admin-release.milktea-cus.workers.dev","fbmn-admin","FBMN Sales"],"customer-upload": ["https: //fbmn-customer-upload-signing.milktea-cus.workers.dev","fbmn-customer-upload","FBMN Customer Upload"]}
+TARGETS={"admin": ["https://fbmn-order-admin-release.milktea-cus.workers.dev","fbmn-admin","FBMN Sales"],"customer-upload": ["https://fbmn-customer-upload-signing.milktea-cus.workers.dev","fbmn-customer-upload","FBMN Customer Upload"]}
 def need(ok, code):
     if not ok:
         raise ValueError(code)
@@ -56,51 +55,32 @@ def oidc(mode):
     need(isinstance(value,str) and len(value)<=11900 and re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",value),"oidc_token")
     return value
 
-def request(method,path,mode=None,body=None,file=None,download=None,expected=(200,),headers=None):
-    need(path.startswith("/") and not path.startswith("//") and "?" not in path,"invalid_path")
-    h={"Accept":"application/json","Accept-Encoding":"identity"}
-    h.update(headers or {})
-    if mode:
-        h["Authorization"]="Bearer "+oidc(mode)
+def request(method,path,mode,body=None,expected=(200,)):
+    need(CHANNEL in TARGETS and ORIGIN==TARGETS[CHANNEL][0] and path in
+         ("/internal/v1/verify","/internal/v1/"+CHANNEL+"/signing") and mode=="bootstrap","invalid_path")
+    h={"Accept":"application/json","Accept-Encoding":"identity","Authorization":"Bearer "+oidc(mode)}
     if body is not None:
         body=json.dumps(body,separators=(",",":")).encode()
         h.update({"Content-Type":"application/json","Content-Length":str(len(body))})
-    if file:
-        h.update({"Content-Type":"application/vnd.android.package-archive","Content-Length":str(file.stat().st_size)})
-    conn=http.client.HTTPSConnection(urllib.parse.urlsplit(ORIGIN).hostname,timeout=180)
+    conn=http.client.HTTPSConnection(urllib.parse.urlsplit(ORIGIN).hostname,timeout=60)
     try:
-        if file:
-            with file.open("rb") as stream:
-                conn.request(method,path,body=stream,headers=h)
-        else:
-            conn.request(method,path,body=body,headers=h)
+        conn.request(method,path,body=body,headers=h)
         response=conn.getresponse()
         if response.status not in expected:
-            # A bounded, allowlisted diagnostic helps debug OIDC without printing responses.
             stage=""
             if response.status==401:
                 try:
-                    raw=json.loads(response.read(4096))
-                    s=raw.get("stage")
+                    s=json.loads(response.read(4096)).get("stage")
                     if isinstance(s,str) and re.fullmatch(r"(claim_[a-z_]+|jwks_[a-z_]+|signature|token_format|header|policy|key_import)",s):
                         stage=":"+s
                 except Exception:
                     pass
             raise ValueError("worker_http_"+str(response.status)+stage)
-        if download:
-            count=0
-            with download.open("xb") as dst:
-                while chunk:=response.read(1024*1024):
-                    count+=len(chunk)
-                    need(count<=MAX_APK,"download_size")
-                    dst.write(chunk)
-            return response.status,count,dict(response.getheaders())
         raw=response.read(100001)
         need(len(raw)<=100000,"response_size")
         return response.status,json.loads(raw) if raw else None
     finally:
         conn.close()
-
 
 def readiness(mode):
     _,r=request("GET","/internal/v1/verify",mode)

@@ -45,7 +45,7 @@ async function copySigner(bucket,ch,text,policy){
 async function loadSigning(bucket,env,ch,policy,repair=false){
  const backup=env.SIGNING_BACKUP;
  let [a,b]=await Promise.all([readSigningRecord(bucket,ch,policy),readSigningRecord(backup,ch,policy)]);
- if(!a&&!b)return null;
+ if(!a&&!b){if(await bucket.head(ch+'/latest.json'))throw Error('existing release without signer');return null;}
  if(a&&b&&a.text!==b.text)throw Error('signing copies disagree');
  const {text,record}=a??b;
  const key=await wrappingKey(env,policy);
@@ -111,7 +111,7 @@ export function handler(config,auth=authorize){
    signingInitialized:!!await bucket.head(signingKey(ch)),backupInitialized:!!await backup.head(signingKey(ch))});
   }
   if(req.method==='GET'){const s=await loadSigning(bucket,env,ch,policy,true);return s?json(s):error(404,'signing_missing');}
-  if(req.method==='PUT')return initSigning(req,bucket,env,ch,policy);
+  if(req.method==='PUT')return await initSigning(req,bucket,env,ch,policy);
   return error(405,'method_not_allowed');
  }catch{return error(500,'signing_operation_failed');}
  };
