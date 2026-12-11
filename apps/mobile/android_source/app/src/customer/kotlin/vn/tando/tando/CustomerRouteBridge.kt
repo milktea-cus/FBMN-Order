@@ -8,11 +8,32 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileNotFoundException
+import org.json.JSONArray
 
-/** Only a public route code is saved; never a token, API address or user data. */
+/** Saves only public confirmed-route comparison metadata; never tokens or user data. */
 internal class CustomerRouteBridge(private val activity: MainActivity, private val channel: MethodChannel) {
     private val file = AtomicFile(File(activity.noBackupFilesDir, "fbmn-npp-code-v1"))
     private val valid = Regex("^[A-Z0-9][A-Z0-9_-]{2,47}$")
+    private fun readSelection(): String? {
+        val bytes = try { file.readFully() } catch (_: FileNotFoundException) { return null }
+        if (bytes.size !in 1..4096) return null
+        val value = bytes.toString(Charsets.UTF_8)
+        return value.takeIf { valid.matches(it) || validSelection(it) }
+    }
+    private fun validSelection(value: String): Boolean {
+        if (value.toByteArray(Charsets.UTF_8).size !in 1..4096) return false
+        return try {
+            val row = JSONArray(value)
+            row.length() == 9 && (0..6).all { row.opt(it) is String && row.getString(it).isNotEmpty() } &&
+                valid.matches(row.getString(0)) && (row.isNull(7) || row.opt(7) is String) &&
+                (row.opt(8) is Int || row.opt(8) is Long) && row.getLong(8) > 0
+        } catch (_: Exception) { false }
+    }
+    private fun persist(value: String) {
+        val out = file.startWrite()
+        try { out.write(value.toByteArray(Charsets.UTF_8)); file.finishWrite(out) }
+        catch (e: Exception) { file.failWrite(out); throw e }
+    }
     private var pending = link(activity.intent)
     private var scanResult: MethodChannel.Result? = null
     private var ready = false
@@ -32,19 +53,19 @@ internal class CustomerRouteBridge(private val activity: MainActivity, private v
                         pending = null
                         result.success(value)
                     }
-                    "readCode" -> {
-                        val code = try { file.readFully().toString(Charsets.UTF_8) } catch (_: FileNotFoundException) { null }
-                        result.success(code?.takeIf { valid.matches(it) })
-                    }
-                    "writeCode" -> {
-                        val code = call.arguments as? String ?: error("Invalid code")
-                        require(valid.matches(code))
-                        val out = file.startWrite()
-                        try { out.write(code.toByteArray(Charsets.UTF_8)); file.finishWrite(out) }
-                        catch (e: Exception) { file.failWrite(out); throw e }
+                    "readSelection" -> result.success(readSelection())
+                    "writeSelection" -> {
+                        val selection = call.arguments as? String ?: error("Invalid selection")
+                        require(validSelection(selection))
+                        persist(selection)
                         result.success(null)
                     }
-                    "clearCode" -> { file.delete(); check(!file.baseFile.exists()); result.success(null) }
+                    "clearCode" -> {
+                        // Write an explicit unselected sentinel atomically; a
+                        // failed write is reported before the app clears credentials.
+                        persist("")
+                        result.success(null)
+                    }
                     "scan" -> {
                         check(scanResult == null)
                         val scanner = GmsBarcodeScanning.getClient(activity,

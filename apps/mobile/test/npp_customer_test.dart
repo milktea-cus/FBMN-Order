@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tando/core/auth_api.dart';
@@ -24,19 +25,26 @@ class Api implements AuthApi{
   }
 }
 class Memory extends NppRouteMemory{
-  String? code,link;
-  @override Future<String?> read()async=>code;
-  @override Future<void> write(String value)async{code=value;}
-  @override Future<void> clear()async{code=null;}
+  String? selection,link;
+  bool failClear=false;
+  String? get code=>selection==null?null:(selection!.startsWith('[')
+    ?(jsonDecode(selection!) as List).first as String:selection);
+  @override Future<String?> read()async=>selection;
+  @override Future<void> write(String value)async{selection=value;}
+  @override Future<void> clear()async{
+    if(failClear)throw StateError('selection storage unavailable');
+    selection=null;
+  }
   @override Future<String?> initialLink()async=>link;
   @override Future<String?> scan()async=>'NPP-B';
 }
 class Store implements SessionStore{
   String? token;
   int clears=0;
+  VoidCallback? beforeClear;
   @override Future<String?> read()async=>token;
   @override Future<void> write(String value)async{token=value;}
-  @override Future<void> clear()async{token=null;clears++;}
+  @override Future<void> clear()async{beforeClear?.call();token=null;clears++;}
 }
 void main(){
   test('only a code or the exact trusted link is accepted',(){
@@ -92,7 +100,7 @@ void main(){
     expect(transport.calls,['a']);
   });
   testWidgets('cold start restores previously confirmed NPP without asking again',(tester)async{
-    final memory=Memory()..code='NPP-A';
+    final memory=Memory()..selection=fixture('a',DateTime.now()).confirmedSelection;
     final stores=<String,Store>{};
     var offline=true;
     await tester.pumpWidget(NppCustomerApp(memory:memory,
@@ -115,7 +123,7 @@ void main(){
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('a new invitation cannot auto-confirm a different NPP',(tester)async{
-    final memory=Memory()..code='NPP-A'..link='NPP-B';
+    final memory=Memory()..selection=fixture('a',DateTime.now()).confirmedSelection..link='NPP-B';
     final stores=<String,Store>{};
     await tester.pumpWidget(NppCustomerApp(memory:memory,
       resolver:(code)async=>fixture('b',DateTime.now()),
@@ -125,6 +133,43 @@ void main(){
     expect(find.text('Xác nhận nhà phân phối'),findsOneWidget);
     expect(memory.code,'NPP-A');
     expect(stores,isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('legacy code or changed identity/branding requires confirmation',(tester)async{
+    final now=DateTime.now();
+    final previous=fixture('a',now).confirmedSelection;
+    for(final entry in <(String,Map<String,dynamic>)>[
+      ('NPP-A',config('a',now)),
+      (previous,{...config('b',now),'code':'NPP-A'}),
+      (previous,{...config('a',now),'name':'Renamed NPP'}),
+      (previous,{...config('a',now),'apiOrigin':'https://api-new.example.com'}),
+      (previous,{...config('a',now),'imageOrigin':'https://images-new.example.com'}),
+      (NppRoute.parse({...config('a',now),'revision':2},'NPP-A',clock:now).confirmedSelection,config('a',now)),
+    ]){
+      final memory=Memory()..selection=entry.$1;
+      final stores=<String,Store>{};
+      await tester.pumpWidget(NppCustomerApp(key:UniqueKey(),memory:memory,
+        resolver:(_)async=>NppRoute.parse(entry.$2,'NPP-A',clock:now),
+        storeFactory:(route)=>stores.putIfAbsent(route.id,Store.new),
+        apiFactory:(route)=>Api(route.id)));
+      await tester.pumpAndSettle();
+      expect(find.text('Xác nhận nhà phân phối'),findsOneWidget);
+      expect(stores,isEmpty);
+      expect(memory.selection,entry.$1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+  testWidgets('failed switch marker keeps the current route and does not clear the session',(tester)async{
+    final memory=Memory()..selection=fixture('a',DateTime.now()).confirmedSelection..failClear=true;
+    final store=Store();
+    await tester.pumpWidget(NppCustomerApp(memory:memory,
+      resolver:(_)async=>fixture('a',DateTime.now()),storeFactory:(_)=>store,apiFactory:(_)=>Api('a')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Đổi NPP'));await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton,'Đổi NPP'));await tester.pumpAndSettle();
+    expect(memory.code,'NPP-A');
+    expect(store.clears,0);
+    expect(find.byTooltip('Đổi NPP'),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('switch from confirmed A to QR B creates a separate session store',(tester)async{
@@ -140,6 +185,7 @@ void main(){
     await tester.tap(find.text('Xác nhận nhà phân phối'));await tester.pumpAndSettle();
     expect(memory.code,'NPP-A');
     expect(stores.keys,['npp-a']);
+    stores['npp-a']!.beforeClear=()=>expect(memory.selection,isNull);
     await tester.tap(find.byTooltip('Đổi NPP'));await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton,'Đổi NPP'));await tester.pumpAndSettle();
     expect(stores['npp-a']!.clears,1);

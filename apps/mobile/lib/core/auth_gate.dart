@@ -17,7 +17,7 @@ enum _Mode { login, signup, verify, forgot, reset }
 
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key, required this.admin, required this.api,
-    required this.store, required this.builder, this.checkUpdate,this.nppName,this.nppLogoKey,this.onChangeNpp,
+    required this.store, required this.builder, this.checkUpdate,this.nppName,this.nppLogoKey,this.onChangeNpp,this.beforeChangeNpp,
     this.viewportWatch = watchAuthViewport});
 
   final bool admin;
@@ -27,6 +27,7 @@ class AuthGate extends StatefulWidget {
   final VoidCallback? checkUpdate;
   final String? nppName,nppLogoKey;
   final VoidCallback? onChangeNpp;
+  final Future<void> Function()? beforeChangeNpp;
   final VoidCallback Function(void Function(double, double)) viewportWatch;
 
   @override
@@ -528,12 +529,20 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     if(!mounted||yes!=true||_busy)return;
     if(_scope?.checkoutAttempt.pending!=null||_scope?.checkoutAttempt.sending==true)return;
     _closeDialogs();
-    setState((){_busy=true;_locked=true;_account=null;});
+    setState(()=>_busy=true);
+    var prepared=false;
     try{
+      await widget.beforeChangeNpp?.call();
+      if(!mounted)return;
+      prepared=true;
+      setState((){_locked=true;_account=null;});
       await _wipe();
       if(mounted)widget.onChangeNpp!();
     }catch(error){
-      if(mounted)setState(()=>_message=authMessage(error));
+      if(mounted){
+        setState(()=>_message=authMessage(error));
+        if(!prepared)tandoToast(context,'Chưa thể lưu trạng thái đổi NPP. Hãy thử lại.',error:true);
+      }
     }finally{if(mounted)setState(()=>_busy=false);}
   }
 

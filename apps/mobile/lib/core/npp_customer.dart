@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'auth_api.dart';
 import 'app.dart';
@@ -30,6 +31,9 @@ class NppRoute{
   final DateTime expiresAt;
   final String? logoKey;
   String get namespace=>'$id|$apiOrigin|$authIssuer';
+  // Public comparison metadata only. Never use saved origins as transport targets.
+  List<Object?> get _confirmationFields=>[code,id,name,apiOrigin,authOrigin,authIssuer,imageOrigin,logoKey];
+  String get confirmedSelection=>jsonEncode([..._confirmationFields,revision]);
   bool usable(DateTime now)=>now.toUtc().isBefore(expiresAt);
   static NppRoute parse(Map<String,dynamic> data,String requested,{DateTime? clock}){
     final now=(clock??DateTime.now()).toUtc();
@@ -129,11 +133,34 @@ class NppBoundApi extends TandoAuthApi implements CustomerPushTarget{
   }
 }
 
+class _SavedSelection{
+  const _SavedSelection(this.code,this.binding,this.revision);
+  final String code;
+  final String? binding;
+  final int? revision;
+  static _SavedSelection? parse(String? raw){
+    if(raw==null||raw.length>4096)return null;
+    // Old APKs stored only the code. Restore the input, not consent.
+    if(_codePattern.hasMatch(raw))return _SavedSelection(raw,null,null);
+    try{
+      final value=jsonDecode(raw);
+      if(value is! List||value.length!=9||
+        value.take(7).any((v)=>v is! String||v.isEmpty)||
+        !_codePattern.hasMatch(value[0] as String)||
+        (value[7]!=null&&value[7] is! String)||value[8] is! int||
+        (value[8] as int)<1)return null;
+      return _SavedSelection(value[0] as String,jsonEncode(value.take(8).toList()),value[8] as int);
+    }catch(_){return null;}
+  }
+  bool matches(NppRoute route)=>binding==jsonEncode(route._confirmationFields)&&
+    revision!=null&&route.revision>=revision!;
+}
+
 class NppRouteMemory{
   const NppRouteMemory();
   static const channel=NativeChannel('vn.fbmn/npp');
-  Future<String?> read()=>channel.invokeMethod<String>('readCode');
-  Future<void> write(String code)=>channel.invokeMethod<void>('writeCode',code);
+  Future<String?> read()=>channel.invokeMethod<String>('readSelection');
+  Future<void> write(String selection)=>channel.invokeMethod<void>('writeSelection',selection);
   Future<void> clear()=>channel.invokeMethod<void>('clearCode');
   Future<String?> initialLink()=>channel.invokeMethod<String>('takeLink');
   Future<String?> scan()=>channel.invokeMethod<String>('scan');
@@ -170,7 +197,8 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
   NppBoundApi? api;
   SessionStore? store;
   bool busy=false;
-  String? error,pendingLink,savedCode;
+  String? error,pendingLink;
+  _SavedSelection? savedSelection;
   int serial=0;
   final routes=<String,NppRoute>{};
   @override
@@ -200,8 +228,8 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     try{stored=await widget.memory.read();}catch(_){}
     try{raw=await widget.memory.initialLink();}catch(_){}
     if(!mounted||start!=serial||input.text.isNotEmpty){return;}
-    savedCode=stored==null?null:nppCode(stored,linkOrigin:widget.linkOrigin);
-    final selected=raw??savedCode;
+    savedSelection=_SavedSelection.parse(stored);
+    final selected=raw??savedSelection?.code;
     if(selected==null){return;}
     input.text=selected;
     await lookup();
@@ -229,9 +257,9 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
         (routes[route.id]?.revision??0)>route.revision){
         throw const AuthFailure('invalid_npp_route');
       }
-      // A previously confirmed routing code may be restored only after the
-      // trusted resolver has revalidated it. New codes still require consent.
-      if(savedCode==code&&pendingLink==null){
+      // Reuse consent only for the identical confirmed identity and branding.
+      // The resolver must still supply a fresh valid route on every cold start.
+      if(savedSelection?.matches(route)==true&&pendingLink==null){
         _openRoute(route);
       }else{
         setState(()=>candidate=route);
@@ -263,9 +291,9 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     if(!route.usable(DateTime.now())){setState((){candidate=null;error='Mã đã hết hạn. Tra cứu lại.';});return;}
     setState(()=>busy=true);
     try{
-      await widget.memory.write(route.code);
+      await widget.memory.write(route.confirmedSelection);
       if(!mounted){return;}
-      savedCode=route.code;
+      savedSelection=_SavedSelection.parse(route.confirmedSelection);
       _openRoute(route);
     }catch(e){if(mounted)setState((){busy=false;error=authMessage(e);});}
   }
@@ -274,20 +302,21 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     final nextStore=widget.storeFactory?.call(route)??AndroidSessionStore(namespace:route.namespace);
     setState((){routes[route.id]=route;api=next;store=nextStore;active=route;candidate=null;busy=false;});
   }
+  Future<void> prepareChange() async {
+    // Persist the unselected state before any credential wipe. A crash or a
+    // failed secure wipe cannot silently reopen the old distributor.
+    await widget.memory.clear();
+    savedSelection=null;
+  }
   Future<void> change() async {
     serial++;
     api?.close();
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
     setState((){
-      api=null;store=null;active=null;candidate=null;savedCode=null;busy=true;error=null;
+      api=null;store=null;active=null;candidate=null;savedSelection=null;busy=false;error=null;
       input.text=pendingLink??'';pendingLink=null;
     });
-    try { await widget.memory.clear(); } catch (_) {
-      if(mounted)setState(()=>error="Không xóa được mã đã lưu. Hãy chọn lại nhà phân phối.");
-    }
-    if(!mounted){return;}
-    setState(()=>busy=false);
     if(input.text.isNotEmpty)await lookup();
   }
   @override
@@ -295,7 +324,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     final route=active;
     if(route!=null){return TandoApp(key:ValueKey(route.namespace),channel:AppChannel.customer,
       authApi:api,sessionStore:store,updatesEnabled:false,nppName:route.name,nppImageOrigin:route.imageOrigin,
-      nppLogoKey:route.logoKey,navigatorKey:navigator,onChangeNpp:change);}
+      nppLogoKey:route.logoKey,navigatorKey:navigator,beforeChangeNpp:prepareChange,onChangeNpp:change);}
     return MaterialApp(debugShowCheckedModeBanner:false,title:'FBMN Order',
       theme:ThemeData(useMaterial3:true,colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xFF7041B2))),
       home:Scaffold(appBar:AppBar(title:const Text('Chọn nhà phân phối')),
