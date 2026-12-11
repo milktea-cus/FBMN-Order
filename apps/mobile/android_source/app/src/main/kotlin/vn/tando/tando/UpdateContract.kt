@@ -42,7 +42,7 @@ internal object UpdateContract {
         app == channel && manifestChannel == channel && manifestPackage == packageName &&
             version in 1..MAX_VERSION && minimum in 1..version && size in 1..MAX_APK &&
             isHash(sha) && isHash(signer) && signer == installedSigner &&
-            objectKey == "$channel/releases/$version/tando-$channel.apk" &&
+            objectKey == "$channel/releases/$version/fbmn-$channel.apk" &&
             download == path(channel, version)
 }
 

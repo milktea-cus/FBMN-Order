@@ -42,10 +42,13 @@ class UpdateContractTest {
         val signer = "b".repeat(64)
         fun valid(pkg: String = BuildConfig.FBMN_ADMIN_APPLICATION_ID, cert: String = signer,
                   url: String = "/v1/apps/admin/download/2.apk",
-                  min: Long = 1, size: Long = 100): Boolean =
+                  min: Long = 1, size: Long = 100,
+                  key: String = "admin/releases/2/fbmn-admin.apk"): Boolean =
             UpdateContract.validManifest("admin", BuildConfig.FBMN_ADMIN_APPLICATION_ID, "admin", "admin",
-                pkg, 2, min, size, sha, cert, signer, "admin/releases/2/tando-admin.apk", url)
+                pkg, 2, min, size, sha, cert, signer, key, url)
         assertTrue(valid())
+        assertFalse(valid(key = "admin/releases/2/tando-admin.apk"))
+        assertFalse(valid(key = "admin/releases/3/fbmn-admin.apk"))
         assertFalse(valid(pkg = "vn.fbmn.order"))
         assertFalse(valid(cert = sha))
         assertFalse(valid(url = "https://other.example/test.apk"))

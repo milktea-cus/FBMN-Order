@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import {handler} from './signing/worker.mjs';
-import {marker,validPolicy,audience,INSTANCE_MARKER} from './signing/instance-policy.mjs';
+import {marker,validPolicy,audience,INSTANCE_MARKER,signerFingerprints} from './signing/instance-policy.mjs';
 import {claimsAllowed} from './signing/oidc.mjs';
 const c=JSON.parse(readFileSync(new URL('./signing-contract.json',import.meta.url),'utf8')),sha='a'.repeat(40);
 const policy=channel=>({schemaVersion:1,channel,accountId:c.accountId,repository:c.repository,environment:c.environment,...c.targets[channel],mode:'bootstrap',sourceSha:sha});
@@ -11,7 +11,7 @@ class Bucket{
  rows=new Map();
  async head(k){return this.rows.get(k)??null;}
  async get(k){return this.head(k);}
- async put(k,v,o={}){if(o.onlyIf?.etagDoesNotMatch==='*'&&this.rows.has(k))return null;const b={size:new TextEncoder().encode(v).length,text:async()=>v,json:async()=>JSON.parse(v)};this.rows.set(k,b);return b;}
+ async put(k,v,o={}){if(o.onlyIf?.etagDoesNotMatch==='*'&&this.rows.has(k))return null;const bytes=typeof v==='string'?new TextEncoder().encode(v):new Uint8Array(await new Response(v).arrayBuffer());const b={size:bytes.length,etag:String(this.rows.size+1),checksums:{sha256:await crypto.subtle.digest('SHA-256',bytes)},customMetadata:o.customMetadata??{},text:async()=>new TextDecoder().decode(bytes),json:async()=>JSON.parse(new TextDecoder().decode(bytes))};this.rows.set(k,b);return b;}
 }
 async function env(p){const e={RELEASES:new Bucket(),SIGNING_BACKUP:new Bucket(),SIGNER_WRAP_KEY:{get:async()=>p.channel==='admin'?'d'.repeat(64):'e'.repeat(64)}};await e.RELEASES.put(INSTANCE_MARKER,JSON.stringify(marker(p,'release')));await e.SIGNING_BACKUP.put(INSTANCE_MARKER,JSON.stringify(marker(p,'backup')));return e;}
 const req=(p,path,method='GET',value)=>{const body=value===undefined?undefined:JSON.stringify(value);return new Request(p.origin+path,{method,body,headers:body?{'content-length':String(new TextEncoder().encode(body).length)}:{}});};
@@ -41,4 +41,39 @@ for(const ch of ['admin','customer-upload'])test(ch+' creates two encrypted immu
  assert.equal((await h(req(p,'/internal/v1/'+(ch==='admin'?'customer-upload':'admin')+'/signing'),e)).status,404);
  const other=await env(p);other.RELEASES.rows.set(key,e.RELEASES.rows.get(key));other.SIGNING_BACKUP.rows.set(key,{...e.SIGNING_BACKUP.rows.get(key),text:async()=>backup+' '});
  assert.equal((await h(req(p,path),other)).status,500);
+});
+
+test('prepared keys remain immutable and operation audiences cannot cross',async()=>{
+ for(const ch of ['admin','customer-upload']){
+  const boot=policy(ch),prep={...boot,mode:'prepare'},e=await env(boot),path='/internal/v1/'+ch+'/signing',fixture={p12:'ZmFrZQ==',password:'c'.repeat(48),signerSha256:signerFingerprints[ch]};
+  assert.notEqual(audience(boot,'issue_comment'),audience(prep,'issue_comment'));
+  assert.equal(claimsAllowed(claims(boot),prep),false);
+  assert.equal((await handler(boot,async()=>claims(boot))(req(boot,path,'PUT',fixture),e)).status,201);
+  const h=handler(prep,async()=>claims(prep));
+  assert.deepEqual(await (await h(req(prep,path),e)).json(),fixture);
+  assert.equal((await h(req(prep,path,'PUT',fixture),e)).status,403);
+  assert.equal((await h(req(prep,'/v1/apps/admin/install.apk'),e)).status,404);
+  if(ch==='admin'){
+   const p={...boot,mode:'publish'},pub=handler(p,async()=>claims(p));
+   const prefix='/internal/v1/admin/releases/24';
+   const hash='a'.repeat(64),bytes=new TextEncoder().encode('signed fixture'),digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+   const headers={'content-length':String(bytes.length),'x-apk-sha256':digest,'x-candidate-sha256':hash};
+   assert.equal((await pub(new Request(p.origin+prefix+'/apk',{method:'PUT',headers,body:bytes}),e)).status,201);
+   const manifest={schema:1,app:'admin',channel:'admin',packageName:p.applicationId,versionCode:24,versionName:'0.1.18',minSupportedVersionCode:1,size:bytes.length,sha256:digest,signerSha256:signerFingerprints.admin,objectKey:'admin/releases/24/fbmn-admin.apk',notes:'FBMN Sales',releasedAt:'2026-12-11T00:00:00.000Z'};
+   assert.equal((await pub(req(p,'/v1/apps/admin/latest'),e)).status,404);
+   const raw=JSON.stringify(manifest);
+   assert.equal((await pub(new Request(p.origin+prefix+'/promote',{method:'POST',headers:{'content-length':String(new TextEncoder().encode(raw).length),'x-candidate-sha256':hash},body:raw}),e)).status,200);
+   const serve={...p,mode:'serve'},publicOnly=handler(serve,async()=>null);
+   assert.equal((await publicOnly(req(serve,'/v1/apps/admin/latest'),e)).status,200);
+   assert.equal((await publicOnly(req(serve,path),e)).status,403);
+   assert.equal((await publicOnly(req(serve,'/v1/apps/customer/latest'),e)).status,403);
+  }else{
+   assert.equal(validPolicy({...prep,mode:'publish'}),false);
+   const prefix='/internal/v1/customer-upload/bundles/25';
+   const bytes=new TextEncoder().encode('signed bundle'),hash='b'.repeat(64),digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+   assert.equal((await h(new Request(prep.origin+prefix+'/aab',{method:'PUT',headers:{'content-length':String(bytes.length),'x-apk-sha256':digest,'x-candidate-sha256':hash},body:bytes}),e)).status,201);
+   assert.ok(e.RELEASES.rows.has('_private/play/25/fbmn-order.aab'));
+   assert.equal((await h(req(prep,'/_private/play/25/fbmn-order.aab'),e)).status,404);
+  }
+ }
 });
