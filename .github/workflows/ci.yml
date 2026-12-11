@@ -12,7 +12,7 @@ concurrency:
 jobs:
   scope:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
@@ -35,14 +35,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.token || '' }}
         run: python3 infra/ci/scope.py
-      # A docs-only main revision still needs its own tested bootstrap bundle.
+      # A docs-only main revision still needs its own tested production API bundle.
       # No unrelated backend/API/Android suites or provider access are added.
-      - name: Checkout shared bootstrap for main when backend is skipped
+      - name: Checkout shared API deployment for main when backend is skipped
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.scope.outputs.backend == 'false'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: milktea-cus/FBMN-Control
-          ref: 4ca4e538104e97726b63311887c9c6c32cc22830
+          ref: 89d862cc688a370c2b8729552c424b7c0f74a5cb
           path: shared-first-schema
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -53,21 +53,21 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.scope.outputs.backend == 'false'
         with:
           bun-version: '1.3.13'
-      - name: Build and test first-schema artifact when backend is skipped
+      - name: Build and test production API artifact when backend is skipped
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.scope.outputs.backend == 'false'
         run: |
           npm --prefix backend ci
           node --experimental-sqlite --test backend/scripts/first-schema.integration.mjs
           node --experimental-sqlite --input-type=module -e 'import{orderPlan}from"./backend/scripts/first-schema-plan.mjs";import{writeFileSync}from"node:fs";writeFileSync(process.env.RUNNER_TEMP+"/fbmn-first-schema-plan.json",JSON.stringify(orderPlan(process.env.GITHUB_SHA)))'
-          bash shared-first-schema/scripts/build-first-schema.sh "$PWD/backend" "$RUNNER_TEMP/fbmn-first-schema-plan.json"
+          bash shared-first-schema/scripts/build-production-api.sh "$PWD/backend" "$RUNNER_TEMP/fbmn-first-schema-plan.json"
           bash shared-first-schema/scripts/setup-first-schema-sdk.sh
           bash shared-first-schema/scripts/pack-first-schema.sh
-      - name: Retain exactly the tested first-schema SDK and bundle for production
+      - name: Retain exactly the tested production API and deployment SDK
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.scope.outputs.backend == 'false'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: fbmn-first-schema-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/fbmn-first-schema.tar.gz
+          name: fbmn-production-api-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fbmn-production-api.tar.gz
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
@@ -115,23 +115,23 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: milktea-cus/FBMN-Control
-          ref: 4ca4e538104e97726b63311887c9c6c32cc22830
+          ref: 89d862cc688a370c2b8729552c424b7c0f74a5cb
           path: shared-first-schema
           persist-credentials: false
-      - name: Test shared first-schema runtime with the reviewed Order baseline (local only)
+      - name: Test reviewed Order schema and actual production API artifact (local only)
         working-directory: .
         run: |
           node --experimental-sqlite --test backend/scripts/first-schema.integration.mjs
           node --experimental-sqlite --input-type=module -e 'import{orderPlan}from"./backend/scripts/first-schema-plan.mjs";import{writeFileSync}from"node:fs";writeFileSync(process.env.RUNNER_TEMP+"/fbmn-first-schema-plan.json",JSON.stringify(orderPlan(process.env.GITHUB_SHA)))'
-          bash shared-first-schema/scripts/build-first-schema.sh "$PWD/backend" "$RUNNER_TEMP/fbmn-first-schema-plan.json"
+          bash shared-first-schema/scripts/build-production-api.sh "$PWD/backend" "$RUNNER_TEMP/fbmn-first-schema-plan.json"
           bash shared-first-schema/scripts/setup-first-schema-sdk.sh
           bash shared-first-schema/scripts/pack-first-schema.sh
-      - name: Retain exactly the tested first-schema SDK and bundle for production
+      - name: Retain exactly the tested production API and deployment SDK
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: fbmn-first-schema-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/fbmn-first-schema.tar.gz
+          name: fbmn-production-api-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fbmn-production-api.tar.gz
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
