@@ -81,14 +81,21 @@ class _CookieSessionStore implements BrowserSessionStore {
   }
 
   @override
-  Future<void> finishLogout() async {
-    final completed=pendingLogout;
+  Future<void> finishLogout({bool allowUnavailable = false}) async {
+    // beginLogout pins the target in memory before server confirmation. Only
+    // that exact generation can be removed; never scan for another target
+    // after an explicit clear has already been verified by the edge.
+    final completed=allowUnavailable?_pending:pendingLogout;
     if(completed!=null&&completed!=browserRestoreHandle){
       try{
         final key='$_logoutPrefix$completed';
         if(_localStorage.getItem(key)==completed)_localStorage.removeItem(key);
         if(_localStorage.getItem(key)!=null)throw const AuthFailure('storage');
-      }catch(_){throw const AuthFailure('storage');}
+      }catch(_){
+        if(!allowUnavailable)throw const AuthFailure('storage');
+        // A stale exact-generation intent is harmless after verified logout;
+        // if storage returns later it cannot revoke a replacement cookie.
+      }
     }
     try{
       if(_sessionStorage.getItem(_logoutKey)==completed)_sessionStorage.removeItem(_logoutKey);

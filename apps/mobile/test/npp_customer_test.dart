@@ -262,7 +262,7 @@ void main(){
     expect(memory.selection,isNull);
     expect(find.text('Xác nhận nhà phân phối'),findsOneWidget);
     await tester.tap(find.text('Xác nhận nhà phân phối'));await tester.pumpAndSettle();
-    expect(find.text('Đăng nhập'),findsOneWidget);
+    expect(find.widgetWithText(FilledButton,'Đăng nhập'),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('switch from confirmed A to QR B creates a separate session store',(tester)async{

@@ -359,7 +359,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     return target;
   }
 
-  Future<void> _browserLogout(BrowserSessionStore store, String handle) async {
+  Future<void> _browserLogout(BrowserSessionStore store, String handle,
+      {bool explicitBrowserClear = false}) async {
     _mustClear = true;
     await store.beginLogout(handle);
     await store.clear();
@@ -372,7 +373,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         !const {'expired', 'absent', 'superseded'}.contains(reply.data['outcome'])) {
       throw const AuthFailure('session_check');
     }
-    await store.finishLogout();
+    await store.finishLogout(allowUnavailable: explicitBrowserClear);
     _browserSuperseded = reply.data['outcome']=='superseded';
     _mustClear = false;
   }
@@ -408,8 +409,19 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     }
     await scope?.close(forSignOut: true);
     if (store is BrowserSessionStore) {
-      var handle = stored!=null&&browserAccountId(stored)!=null?stored:
-        store.pendingLogout ?? stored ?? browserRestoreHandle;
+      String handle;
+      if (stored != null && browserAccountId(stored) != null) {
+        handle = stored;
+      } else {
+        try {
+          handle = store.pendingLogout ?? stored ?? browserRestoreHandle;
+        } on AuthFailure catch (error) {
+          // Only an explicit device clear may select the current cookie if
+          // the durable intent store cannot be read. Never auto-restore it.
+          if (!explicitBrowserClear || error.code != 'storage') rethrow;
+          handle = browserRestoreHandle;
+        }
+      }
       if (handle == browserRestoreHandle) {
         // No automatic retry may acquire a NEW logout target. Only an explicit
         // device-clear action can select the currently presented cookie.
@@ -421,7 +433,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         final target = await _browserTarget(requireCleanup:true);
         if (target == null) {
           await store.clear();
-          await store.finishLogout();
+          await store.finishLogout(allowUnavailable: true);
           _mustClear = false;
           return;
         }
@@ -431,7 +443,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       await store.clear();
       // No late authenticated response may restore a cookie after sign-out.
       await scope?.drainSignOutTokens();
-      await _browserLogout(store, handle);
+      await _browserLogout(store, handle, explicitBrowserClear: explicitBrowserClear);
       return;
     }
     try {

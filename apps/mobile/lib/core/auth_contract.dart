@@ -159,5 +159,7 @@ String? browserAccountId(String handle) {
 abstract interface class BrowserSessionStore implements SessionStore {
   String? get pendingLogout;
   Future<void> beginLogout(String handle);
-  Future<void> finishLogout();
+  // A verified explicit clear may leave an inaccessible old-generation marker.
+  // Automatic recovery still requires readable and removable durable intents.
+  Future<void> finishLogout({bool allowUnavailable = false});
 }
