@@ -402,26 +402,18 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     _mustClear = true;
     _browserSuperseded = false;
     final store = widget.store;
-    // Record a known generation before waiting for outstanding requests.
-    // Explicit logout of a live scope targets that scope, never another tab.
-    if(store is BrowserSessionStore&&stored!=null&&browserAccountId(stored)!=null){
+    // An explicit device clear from the locked screen can select the cookie
+    // currently presented by the edge. Ordinary live-scope logout and
+    // automatic recovery remain bound to the original generation.
+    final selectCurrent = explicitBrowserClear && scope == null;
+    if(store is BrowserSessionStore&&!selectCurrent&&stored!=null&&browserAccountId(stored)!=null){
       await store.beginLogout(stored);
     }
     await scope?.close(forSignOut: true);
     if (store is BrowserSessionStore) {
-      String handle;
-      if (stored != null && browserAccountId(stored) != null) {
-        handle = stored;
-      } else {
-        try {
-          handle = store.pendingLogout ?? stored ?? browserRestoreHandle;
-        } on AuthFailure catch (error) {
-          // Only an explicit device clear may select the current cookie if
-          // the durable intent store cannot be read. Never auto-restore it.
-          if (!explicitBrowserClear || error.code != 'storage') rethrow;
-          handle = browserRestoreHandle;
-        }
-      }
+      var handle = selectCurrent ? browserRestoreHandle :
+          stored!=null&&browserAccountId(stored)!=null ? stored :
+          store.pendingLogout ?? stored ?? browserRestoreHandle;
       if (handle == browserRestoreHandle) {
         // No automatic retry may acquire a NEW logout target. Only an explicit
         // device-clear action can select the currently presented cookie.
@@ -444,6 +436,13 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       // No late authenticated response may restore a cookie after sign-out.
       await scope?.drainSignOutTokens();
       await _browserLogout(store, handle, explicitBrowserClear: explicitBrowserClear);
+      if(explicitBrowserClear&&_browserSuperseded){
+        // Another tab replaced the selected cookie. Do not claim the device
+        // is clear or silently target that replacement. Ask for a new action.
+        _mustClear=true;
+        await store.beginLogout(browserRestoreHandle);
+        throw const AuthFailure('session_check');
+      }
       return;
     }
     try {

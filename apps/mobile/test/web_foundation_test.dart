@@ -106,7 +106,9 @@ class _BlockedLogoutStore implements BrowserSessionStore {
 
 class _BlockedRecoveryApi implements AuthApi {
   bool reachable = false, absent = false, cleanupConfirmed = false;
+  String current = _handle;
   final paths = <String>[];
+  final logoutTargets = <String?>[];
   static const replacement = 'web.customer1.87654321-4321-4321-8321-cba987654321';
   static const user = {'id':'customer1','email':'customer@example.com','role':'CUSTOMER'};
   @override
@@ -115,10 +117,12 @@ class _BlockedRecoveryApi implements AuthApi {
     paths.add(path);
     if (!reachable) throw const AuthFailure('unavailable');
     if (path == '/api/v1/auth/session') {
-      return AuthReply({'session':absent?null:_handle,'offlineCleanupConfirmed':cleanupConfirmed});
+      return AuthReply({'session':absent?null:current,'offlineCleanupConfirmed':cleanupConfirmed});
     }
     if (path == '/api/v1/auth/logout') {
-      expect(token,_handle);
+      logoutTargets.add(token);
+      if(token!=current)return const AuthReply({'ok':true,'outcome':'superseded'});
+      absent=true;
       return const AuthReply({'ok':true,'outcome':'expired'});
     }
     if (path == '/api/v1/auth/login') {
@@ -358,7 +362,7 @@ void main() {
   testWidgets('blocked logout storage prevents auto restore but explicit verified clear permits fresh login', (tester) async {
     final store = _BlockedLogoutStore(), api = _BlockedRecoveryApi();
     await tester.pumpWidget(MaterialApp(home:AuthGate(admin:false,api:api,store:store,
-      builder:(_,account,token,api,logout,onError)=>Text(account.id))));
+      builder:(account,token,api,logout,onError)=>Text(account.id))));
     await tester.pumpAndSettle();
     expect(find.byType(TextFormField),findsNothing);
     expect(api.paths,isEmpty);
@@ -377,9 +381,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.pending,isNull);
     expect(find.widgetWithText(FilledButton,'Đăng nhập'),findsOneWidget);
-    await tester.enterText(find.widgetWithText(TextFormField,'Email'),'customer@example.com');
-    await tester.enterText(find.widgetWithText(TextFormField,'Mật khẩu'),'fixture-password');
-    await tester.tap(find.widgetWithText(FilledButton,'Đăng nhập'));
+    await tester.enterText(find.byType(TextFormField).first,'customer@example.com');
+    await tester.enterText(find.byType(TextFormField).last,'fixture-password');
+    final submit=find.widgetWithText(FilledButton,'Đăng nhập');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
     await tester.pumpAndSettle();
     expect(find.text('customer1'),findsOneWidget);
     expect(store.handle,_BlockedRecoveryApi.replacement);
@@ -392,7 +398,7 @@ void main() {
     final store = _BlockedLogoutStore();
     final api = _BlockedRecoveryApi()..reachable=true..absent=true;
     await tester.pumpWidget(MaterialApp(home:AuthGate(admin:false,api:api,store:store,
-      builder:(_,account,token,api,logout,onError)=>Text(account.id))));
+      builder:(account,token,api,logout,onError)=>Text(account.id))));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Xóa phiên trên thiết bị'));
     await tester.pumpAndSettle();
@@ -404,6 +410,23 @@ void main() {
     expect(store.pending,isNull);
     expect(find.widgetWithText(FilledButton,'Đăng nhập'),findsOneWidget);
     expect(api.paths,['/api/v1/auth/session','/api/v1/auth/session']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('explicit device clear selects current cookie instead of unremovable old intent', (tester) async {
+    final store = _BlockedLogoutStore()..pending=_handle;
+    final api = _BlockedRecoveryApi()..reachable=true..current=_BlockedRecoveryApi.replacement;
+    await tester.pumpWidget(MaterialApp(home:AuthGate(admin:false,api:api,store:store,
+      builder:(account,token,api,logout,onError)=>Text(account.id))));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextFormField),findsNothing);
+    expect(api.logoutTargets,[_handle]);
+    await tester.tap(find.text('Xóa phiên trên thiết bị'));
+    await tester.pumpAndSettle();
+    expect(api.logoutTargets,[_handle,_BlockedRecoveryApi.replacement]);
+    expect(api.paths,['/api/v1/auth/logout','/api/v1/auth/session','/api/v1/auth/logout']);
+    expect(api.absent,isTrue);
+    expect(find.widgetWithText(FilledButton,'Đăng nhập'),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

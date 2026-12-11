@@ -21,7 +21,7 @@ class _BrowserStore extends _Store implements BrowserSessionStore {
   @override
   Future<void> beginLogout(String handle) async { _pending = handle; }
   @override
-  Future<void> finishLogout() async { _pending = null; }
+  Future<void> finishLogout({bool allowUnavailable = false}) async { _pending = null; }
 }
 
 class _Api implements AuthApi {
