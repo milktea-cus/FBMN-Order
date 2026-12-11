@@ -32,7 +32,7 @@ class FirstSchemaWorkflowTests(unittest.TestCase):
         self.assertIn("startsWith(github.event.comment.body, format('/turso reconcile {0} ', github.sha))", text)
         self.assertNotIn("prisma deploy", text)
         self.assertIn("ref: ${{ github.sha }}", text)
-        self.assertIn("ref: e36ddd1648f3647c172ad7801495147dc4b7fc8c", text)
+        self.assertIn("ref: 4ca4e538104e97726b63311887c9c6c32cc22830", text)
         self.assertIn('run: bun "$RUNNER_TEMP/fbmn-prisma-cli/prisma-first-schema.ts"', text)
 
     def test_every_main_revision_has_an_artifact_producer(self):
