@@ -120,6 +120,24 @@ void main() {
     expect(reloaded.pendingLogout, isNull);
   });
 
+  test('durable logout intents are independent per login generation',()async{
+    const replacement='web.customer1.87654321-4321-4321-8321-cba987654321';
+    final first=defaultSessionStore() as BrowserSessionStore;
+    final next=defaultSessionStore() as BrowserSessionStore;
+    await first.beginLogout(_handle);
+    await next.beginLogout(replacement);
+    try{
+      final recovered=defaultSessionStore() as BrowserSessionStore;
+      expect(recovered.pendingLogout,_handle);
+      await recovered.finishLogout();
+      expect(recovered.pendingLogout,replacement);
+      await recovered.finishLogout();
+      expect(recovered.pendingLogout,isNull);
+    }finally{
+      await first.finishLogout();
+      await next.finishLogout();
+    }
+  });
   testWidgets('Admin is not available on Web even with injected fixtures',
       (tester) async {
     final api = _FixtureApi();

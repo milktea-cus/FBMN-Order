@@ -52,6 +52,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   bool _mustClear = false;
   bool _revalidating = false;
   bool _resumeRejected = false;
+  bool _nppSwitchPending = false, _browserSuperseded = false;
   OverlayEntry? _resumeOverlay;
   (double, double)? _visibleViewport;
   late final VoidCallback _stopViewportWatch;
@@ -372,6 +373,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       throw const AuthFailure('session_check');
     }
     await store.finishLogout();
+    _browserSuperseded = reply.data['outcome']=='superseded';
     _mustClear = false;
   }
 
@@ -397,10 +399,17 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     _account = null;
     _token = null;
     _mustClear = true;
-    await scope?.close(forSignOut: true);
+    _browserSuperseded = false;
     final store = widget.store;
+    // Record a known generation before waiting for outstanding requests.
+    // Explicit logout of a live scope targets that scope, never another tab.
+    if(store is BrowserSessionStore&&stored!=null&&browserAccountId(stored)!=null){
+      await store.beginLogout(stored);
+    }
+    await scope?.close(forSignOut: true);
     if (store is BrowserSessionStore) {
-      var handle = store.pendingLogout ?? stored ?? browserRestoreHandle;
+      var handle = stored!=null&&browserAccountId(stored)!=null?stored:
+        store.pendingLogout ?? stored ?? browserRestoreHandle;
       if (handle == browserRestoreHandle) {
         // No automatic retry may acquire a NEW logout target. Only an explicit
         // device-clear action can select the currently presented cookie.
@@ -455,7 +464,25 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     });
     try {
       final store = widget.store;
+      if(_nppSwitchPending){
+        await _wipe();
+        if(mounted)widget.onChangeNpp?.call();
+        return;
+      }
       if (_mustClear || (store is BrowserSessionStore && store.pendingLogout != null)) await _wipe();
+      // Clean other exact-generation intents before allowing a fresh restore.
+      // A superseded logout must never delete a replacement cookie.
+      if(store is BrowserSessionStore){
+        var superseded=_browserSuperseded;
+        while(store.pendingLogout!=null){
+          await _wipe();
+          superseded=_browserSuperseded;
+        }
+        if(superseded){
+          final replacement=await _browserTarget();
+          if(replacement!=null)await store.write(replacement);
+        }
+      }
       var token = await widget.store.read();
       if (token != null) {
         _token = token;
@@ -506,6 +533,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     _removeResumeOverlay();
     try {
       await _wipe(explicitBrowserClear: message == null);
+      if(_nppSwitchPending){if(mounted)widget.onChangeNpp?.call();return;}
       _locked = false;
     } catch (error) {
       _message = authMessage(error);
@@ -516,6 +544,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
 
   Future<void> _changeNpp() async {
     if(!mounted||_busy||widget.onChangeNpp==null)return;
+    if(_nppSwitchPending){await _restore();return;}
     final checkout=_scope?.checkoutAttempt;
     if(checkout?.pending!=null||checkout?.sending==true){
       tandoToast(context,'Hãy kiểm tra kết quả đơn đang gửi trước khi đổi NPP.',error:true);
@@ -546,6 +575,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       await widget.beforeChangeNpp?.call();
       if(!mounted)return;
       prepared=true;
+      _nppSwitchPending=true;
       // The admission fence prevents a new pending order throughout preparation.
       setState((){_locked=true;_account=null;_revalidating=false;});
       _removeResumeOverlay();

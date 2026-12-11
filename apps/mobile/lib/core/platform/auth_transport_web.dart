@@ -7,14 +7,19 @@ external JSPromise<JSString> _request(String path, String method, String? body, 
 
 @JS('sessionStorage')
 external _Storage get _sessionStorage;
+@JS('localStorage')
+external _Storage get _localStorage;
 
 extension type _Storage(JSObject _) implements JSObject {
+  external int get length;
+  external String? key(int index);
   external String? getItem(String key);
   external void setItem(String key, String value);
   external void removeItem(String key);
 }
 
 const _logoutKey = 'tando.pending-browser-logout.v2';
+const _logoutPrefix = 'tando.pending-browser-logout.v3:';
 
 class _CookieSessionStore implements BrowserSessionStore {
   String? _handle = browserRestoreHandle;
@@ -22,28 +27,73 @@ class _CookieSessionStore implements BrowserSessionStore {
 
   @override
   String? get pendingLogout {
-    String? value = _pending;
-    try { value ??= _sessionStorage.getItem(_logoutKey); } catch (_) {}
-    return value == browserRestoreHandle || (value != null && browserAccountId(value) != null)
-        ? value : null;
+    if(_pending!=null)return _pending;
+    // Old per-tab records remain recoverable. Unknown-cookie intent is
+    // deliberately tab-local; only an explicit action may select a target.
+    String? legacy;
+    try{legacy=_sessionStorage.getItem(_logoutKey);}catch(_){}
+    if(legacy==browserRestoreHandle||(legacy!=null&&browserAccountId(legacy)!=null)){
+      return _pending=legacy;
+    }
+    try{
+      final keys=<String>[];
+      for(var i=0;i<_localStorage.length;i++){
+        final key=_localStorage.key(i);
+        if(key!=null&&key.startsWith(_logoutPrefix))keys.add(key);
+      }
+      keys.sort();
+      for(final key in keys){
+        final handle=key.substring(_logoutPrefix.length);
+        if(browserAccountId(handle)!=null&&_localStorage.getItem(key)==handle){
+          return _pending=handle;
+        }
+      }
+    }catch(_){
+      // Cannot safely determine whether an exact logout is still pending.
+      throw const AuthFailure('storage');
+    }
+    return null;
   }
 
   @override
   Future<void> beginLogout(String handle) async {
-    // The restore sentinel is a blocked intent, never sent to logout.
-    if (handle != browserRestoreHandle && browserAccountId(handle) == null) {
+    if(handle!=browserRestoreHandle&&browserAccountId(handle)==null){
       throw const AuthFailure('storage');
     }
-    _pending = handle;
-    // A per-tab noncredential intent survives reload while logout is offline.
-    // No cookie, bearer or provider token is ever read or stored here.
-    try { _sessionStorage.setItem(_logoutKey, handle); } catch (_) {}
+    _pending=handle;
+    if(handle!=browserRestoreHandle){
+      // Noncredential generation only, shared across windows and restarts.
+      // Separate keys ensure concurrent logouts cannot overwrite one another.
+      try{
+        _localStorage.setItem('$_logoutPrefix$handle',handle);
+        if(_localStorage.getItem('$_logoutPrefix$handle')!=handle)throw StateError('storage');
+        if(_sessionStorage.getItem(_logoutKey)==browserRestoreHandle||
+           _sessionStorage.getItem(_logoutKey)==handle){
+          _sessionStorage.removeItem(_logoutKey);
+        }
+        return;
+      }catch(_){
+        // Still try server logout when storage is unavailable; keep the
+        // existing tab-local fallback and do not report offline success.
+      }
+    }
+    try{_sessionStorage.setItem(_logoutKey,handle);}catch(_){}
   }
 
   @override
   Future<void> finishLogout() async {
-    try { _sessionStorage.removeItem(_logoutKey); } catch (_) {}
-    _pending = null;
+    final completed=pendingLogout;
+    if(completed!=null&&completed!=browserRestoreHandle){
+      try{
+        final key='$_logoutPrefix$completed';
+        if(_localStorage.getItem(key)==completed)_localStorage.removeItem(key);
+        if(_localStorage.getItem(key)!=null)throw const AuthFailure('storage');
+      }catch(_){throw const AuthFailure('storage');}
+    }
+    try{
+      if(_sessionStorage.getItem(_logoutKey)==completed)_sessionStorage.removeItem(_logoutKey);
+    }catch(_){}
+    _pending=null;
   }
 
   @override

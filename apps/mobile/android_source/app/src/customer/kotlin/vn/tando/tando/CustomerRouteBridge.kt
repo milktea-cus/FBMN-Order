@@ -16,9 +16,21 @@ internal class CustomerRouteBridge(private val activity: MainActivity, private v
     private val valid = Regex("^[A-Z0-9][A-Z0-9_-]{2,47}$")
     private fun readSelection(): String? {
         val bytes = try { file.readFully() } catch (_: FileNotFoundException) { return null }
-        if (bytes.size !in 1..4096) return null
+        if (bytes.isEmpty()) return null
+        require(bytes.size <= 4096)
         val value = bytes.toString(Charsets.UTF_8)
-        return value.takeIf { valid.matches(it) || validSelection(it) }
+        // Invalid nonempty persisted records fail closed, rather than allowing
+        // a new selection to overwrite a possibly outstanding cleanup intent.
+        require(valid.matches(value) || validSelection(value) || validCleanup(value))
+        return value
+    }
+    private fun validCleanup(value: String): Boolean {
+        if (!value.startsWith("cleanup:")) return false
+        val scope = value.removePrefix("cleanup:")
+        val parts = scope.split('|')
+        return scope.length <= 640 && parts.size == 3 &&
+            Regex("^[a-z][a-z0-9-]{1,62}$").matches(parts[0]) &&
+            parts.drop(1).all { Regex("^https://[a-z0-9.-]+(/[A-Za-z0-9_-]+)*$").matches(it) }
     }
     private fun validSelection(value: String): Boolean {
         if (value.toByteArray(Charsets.UTF_8).size !in 1..4096) return false
@@ -66,13 +78,13 @@ internal class CustomerRouteBridge(private val activity: MainActivity, private v
                     "readSelection" -> result.success(readSelection())
                     "writeSelection" -> {
                         val selection = call.arguments as? String ?: error("Invalid selection")
-                        require(validSelection(selection))
+                        require(validSelection(selection) || validCleanup(selection))
                         persist(selection)
                         result.success(null)
                     }
                     "clearCode" -> {
-                        // Write an explicit unselected sentinel atomically; a
-                        // failed write is reported before the app clears credentials.
+                        // Only after the scoped credential wipe succeeds.
+                        // Keep the same sync/readback guarantee for this sentinel.
                         persist("")
                         result.success(null)
                     }

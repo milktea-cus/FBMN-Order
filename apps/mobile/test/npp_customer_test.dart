@@ -38,10 +38,13 @@ class GateApi implements AuthApi{
 class Memory extends NppRouteMemory{
   String? selection,link;
   bool failClear=false;
-  String? get code=>selection==null?null:(selection!.startsWith('[')
+  String? get code=>selection==null||selection!.startsWith('cleanup:')?null:(selection!.startsWith('[')
     ?(jsonDecode(selection!) as List).first as String:selection);
   @override Future<String?> read()async=>selection;
-  @override Future<void> write(String value)async{selection=value;}
+  @override Future<void> write(String value)async{
+    if(value.startsWith('cleanup:')&&failClear)throw StateError('selection storage unavailable');
+    selection=value;
+  }
   @override Future<void> clear()async{
     if(failClear)throw StateError('selection storage unavailable');
     selection=null;
@@ -52,10 +55,11 @@ class Memory extends NppRouteMemory{
 class Store implements SessionStore{
   String? token;
   int clears=0;
+  bool failClear=false;
   VoidCallback? beforeClear;
   @override Future<String?> read()async=>token;
   @override Future<void> write(String value)async{token=value;}
-  @override Future<void> clear()async{beforeClear?.call();token=null;clears++;}
+  @override Future<void> clear()async{beforeClear?.call();if(failClear)throw StateError('secure cleanup unavailable');token=null;clears++;}
 }
 void main(){
   test('only a code or the exact trusted link is accepted',(){
@@ -234,6 +238,33 @@ void main(){
     expect(find.byTooltip('Đổi NPP'),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets('interrupted switch clears only the old scope before permitting route choice',(tester)async{
+    final old=fixture('a',DateTime.now()),other=fixture('b',DateTime.now());
+    final memory=Memory()..selection='cleanup:${old.namespace}'..link='NPP-A';
+    final a=Store()..token='old.signed'..failClear=true;
+    final b=Store()..token='other.signed';
+    final scopes=<String>[];
+    await tester.pumpWidget(NppCustomerApp(memory:memory,
+      resolver:(_)async=>old,
+      cleanupStoreFactory:(scope){scopes.add(scope);return scope==old.namespace?a:b;},
+      storeFactory:(_)=>a,apiFactory:(_)=>GateApi()));
+    await tester.pumpAndSettle();
+    expect(memory.selection,'cleanup:${old.namespace}');
+    expect(find.text('Thử lại'),findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton,'Tra cứu NPP')).onPressed,isNull);
+    expect(a.token,'old.signed');
+    a.failClear=false;
+    await tester.tap(find.text('Thử lại'));await tester.pumpAndSettle();
+    expect(scopes,[old.namespace,old.namespace]);
+    expect(a.token,isNull);
+    expect(b.token,'other.signed');
+    expect(other.namespace,isNot(old.namespace));
+    expect(memory.selection,isNull);
+    expect(find.text('Xác nhận nhà phân phối'),findsOneWidget);
+    await tester.tap(find.text('Xác nhận nhà phân phối'));await tester.pumpAndSettle();
+    expect(find.text('Đăng nhập'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('switch from confirmed A to QR B creates a separate session store',(tester)async{
     final memory=Memory(),stores=<String,Store>{},api=<String,Api>{};
     await tester.pumpWidget(NppCustomerApp(memory:memory,
@@ -247,7 +278,7 @@ void main(){
     await tester.tap(find.text('Xác nhận nhà phân phối'));await tester.pumpAndSettle();
     expect(memory.code,'NPP-A');
     expect(stores.keys,['npp-a']);
-    stores['npp-a']!.beforeClear=()=>expect(memory.selection,isNull);
+    stores['npp-a']!.beforeClear=()=>expect(memory.selection,'cleanup:${fixture('a',DateTime.now()).namespace}');
     await tester.tap(find.byTooltip('Đổi NPP'));await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton,'Đổi NPP'));await tester.pumpAndSettle();
     expect(stores['npp-a']!.clears,1);
