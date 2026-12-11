@@ -170,7 +170,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
   NppBoundApi? api;
   SessionStore? store;
   bool busy=false;
-  String? error,pendingLink;
+  String? error,pendingLink,savedCode;
   int serial=0;
   final routes=<String,NppRoute>{};
   @override
@@ -196,10 +196,14 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
   }
   Future<void> restore()async{
     final start=serial;
-    String? raw;
-    try{raw=await widget.memory.initialLink()??await widget.memory.read();}catch(_){}
-    if(!mounted||start!=serial||raw==null||input.text.isNotEmpty){return;}
-    input.text=raw;
+    String? raw,stored;
+    try{stored=await widget.memory.read();}catch(_){}
+    try{raw=await widget.memory.initialLink();}catch(_){}
+    if(!mounted||start!=serial||input.text.isNotEmpty){return;}
+    savedCode=stored==null?null:nppCode(stored,linkOrigin:widget.linkOrigin);
+    final selected=raw??savedCode;
+    if(selected==null){return;}
+    input.text=selected;
     await lookup();
   }
   @override
@@ -225,7 +229,13 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
         (routes[route.id]?.revision??0)>route.revision){
         throw const AuthFailure('invalid_npp_route');
       }
-      setState(()=>candidate=route);
+      // A previously confirmed routing code may be restored only after the
+      // trusted resolver has revalidated it. New codes still require consent.
+      if(savedCode==code&&pendingLink==null){
+        activate(route);
+      }else{
+        setState(()=>candidate=route);
+      }
     }catch(e){
       if(mounted&&request==serial)setState(()=>error=authMessage(e));
     }finally{
@@ -255,10 +265,14 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     try{
       await widget.memory.write(route.code);
       if(!mounted){return;}
-      final next=NppBoundApi(route,widget.apiFactory?.call(route),resolver:widget.resolver);
-      final nextStore=widget.storeFactory?.call(route)??AndroidSessionStore(namespace:route.namespace);
-      setState((){routes[route.id]=route;api=next;store=nextStore;active=route;candidate=null;busy=false;});
+      savedCode=route.code;
+      activate(route);
     }catch(e){if(mounted)setState((){busy=false;error=authMessage(e);});}
+  }
+  void activate(NppRoute route){
+    final next=NppBoundApi(route,widget.apiFactory?.call(route),resolver:widget.resolver);
+    final nextStore=widget.storeFactory?.call(route)??AndroidSessionStore(namespace:route.namespace);
+    setState((){routes[route.id]=route;api=next;store=nextStore;active=route;candidate=null;busy=false;});
   }
   Future<void> change() async {
     serial++;
@@ -266,7 +280,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
     setState((){
-      api=null;store=null;active=null;candidate=null;busy=true;error=null;
+      api=null;store=null;active=null;candidate=null;savedCode=null;busy=true;error=null;
       input.text=pendingLink??'';pendingLink=null;
     });
     try { await widget.memory.clear(); } catch (_) {

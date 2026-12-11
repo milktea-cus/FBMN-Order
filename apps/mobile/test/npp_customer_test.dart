@@ -24,11 +24,11 @@ class Api implements AuthApi{
   }
 }
 class Memory extends NppRouteMemory{
-  String? code;
+  String? code,link;
   @override Future<String?> read()async=>code;
   @override Future<void> write(String value)async{code=value;}
   @override Future<void> clear()async{code=null;}
-  @override Future<String?> initialLink()async=>null;
+  @override Future<String?> initialLink()async=>link;
   @override Future<String?> scan()async=>'NPP-B';
 }
 class Store implements SessionStore{
@@ -90,6 +90,42 @@ void main(){
     final replaced=NppBoundApi(a,transport,clock:()=>now,resolver:(_)=>Future.value(fixture('b',now)));
     await expectLater(replaced.call('/api/v1/me/cart',token:'a'),throwsA(isA<AuthFailure>()));
     expect(transport.calls,['a']);
+  });
+  testWidgets('cold start restores previously confirmed NPP without asking again',(tester)async{
+    final memory=Memory()..code='NPP-A';
+    final stores=<String,Store>{};
+    var offline=true;
+    await tester.pumpWidget(NppCustomerApp(memory:memory,
+      resolver:(code)async{
+        if(offline){throw const AuthFailure('unavailable');}
+        return fixture('a',DateTime.now());
+      },
+      storeFactory:(route)=>stores.putIfAbsent(route.id,Store.new),
+      apiFactory:(route)=>Api(route.id)));
+    await tester.pumpAndSettle();
+    expect(memory.code,'NPP-A');
+    expect(stores,isEmpty);
+    offline=false;
+    await tester.tap(find.text('Tra cứu NPP'));
+    await tester.pumpAndSettle();
+    expect(find.text('Xác nhận nhà phân phối'),findsNothing);
+    expect(stores.keys,['npp-a']);
+    expect(stores['npp-a']!.clears,0);
+    expect(memory.code,'NPP-A');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('a new invitation cannot auto-confirm a different NPP',(tester)async{
+    final memory=Memory()..code='NPP-A'..link='NPP-B';
+    final stores=<String,Store>{};
+    await tester.pumpWidget(NppCustomerApp(memory:memory,
+      resolver:(code)async=>fixture('b',DateTime.now()),
+      storeFactory:(route)=>stores.putIfAbsent(route.id,Store.new),
+      apiFactory:(route)=>Api(route.id)));
+    await tester.pumpAndSettle();
+    expect(find.text('Xác nhận nhà phân phối'),findsOneWidget);
+    expect(memory.code,'NPP-A');
+    expect(stores,isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('switch from confirmed A to QR B creates a separate session store',(tester)async{
     final memory=Memory(),stores=<String,Store>{},api=<String,Api>{};

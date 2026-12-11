@@ -2,6 +2,9 @@
 const COOKIE = "__Host-tando-session";
 const FLAGS = "; Path=/; Secure; HttpOnly; SameSite=Strict";
 const EXPIRED = COOKIE + "=" + FLAGS + "; Max-Age=0";
+// Browser storage retention only; Neon and the backend still authorize every
+// request and enforce provider expiry/revocation. Do not store tokens in JS.
+const PERSISTENT = FLAGS + "; Max-Age=34560000";
 const idPattern = /^[A-Za-z0-9_-]{1,100}$/;
 const generationPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const tokenPattern = /^[A-Za-z0-9._~%+=/-]{1,2048}$/;
@@ -38,7 +41,7 @@ function session(header) {
     generationPattern.test(generation) && tokenPattern.test(token) ? {id, generation, token} : null;
 }
 function handle(s) { return "web." + s.id + "." + s.generation; }
-function issueCookie(id, generation, token) { return COOKIE + "=" + id + ":" + generation + ":" + token + FLAGS; }
+function issueCookie(id, generation, token) { return COOKIE + "=" + id + ":" + generation + ":" + token + PERSISTENT; }
 function upstreamCookie(headers) {
   const value = headers.get("set-cookie");
   if (value === null) return null;
@@ -222,6 +225,9 @@ export async function handleRequest(request, env, fetcher = fetch, site = httpsO
       const user = publicCustomer(data);
       if (!user || user.id !== current?.id) return fail(401,"unauthorized");
       result = {user,session:handle(current)};
+      // Reissue only after the exact account was verified live. This also
+      // upgrades existing session-only cookies even if Neon didn't rotate.
+      cookie = issueCookie(current.id, current.generation, renewed ?? current.token);
     }
     if (isCustomer && current && renewed && upstream.status !== 401 &&
         (upstream.status !== 403 || data.error === "price_approval_required"))

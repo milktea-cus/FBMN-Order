@@ -5,6 +5,7 @@ const WEB_ORIGIN = "https://app.example.invalid";
 const env = {FBMN_WEB_ORIGIN:WEB_ORIGIN,FBMN_API_ORIGIN:"https://api.example.invalid"};
 const cookie = "__Host-tando-session";
 const flags = "; Path=/; Secure; HttpOnly; SameSite=Strict";
+const persistent = flags + "; Max-Age=34560000";
 const customer = {id:"customer1",role:"CUSTOMER",email:"a@example.invalid"};
 const header = (token) => ({"Set-Cookie":cookie+"="+token+flags});
 function request(path, opts={}) {
@@ -54,16 +55,19 @@ test("login, account binding, renewal, error and logout do not expose credential
   assert.match(generation,/^[0-9a-f-]{36}$/);
   assert.equal(logged.headers.get("x-tando-session"),null);
   const first=cookie+"=customer1:"+generation+":first.signed";
-  assert.equal(logged.headers.get("set-cookie"),first+flags);
+  assert.equal(logged.headers.get("set-cookie"),first+persistent);
   assert.match(logged.headers.get("cache-control"),/no-store/);
   const snapshot=await handleRequest(request("/api/v1/auth/session",{headers:{Cookie:first}}),env,()=>{throw Error("must not dispatch")});
   assert.deepEqual(await snapshot.json(),{session:loginData.session});
   const restored=await handleRequest(request("/api/v1/me",{headers:{Cookie:first,...bound}}),env,provider);
   assert.equal(restored.status,200);
   assert.deepEqual(await restored.json(),loginData);
-  assert.equal(restored.headers.get("set-cookie"),cookie+"=customer1:"+generation+":renewed.signed"+flags);
+  assert.equal(restored.headers.get("set-cookie"),cookie+"=customer1:"+generation+":renewed.signed"+persistent);
   assert.equal(calls.at(-1).headers.get("cookie"),cookie+"=first.signed");
   assert.equal(calls.at(-1).headers.get("x-tando-account"),"customer1");
+  const retained=await handleRequest(request("/api/v1/me",{headers:{Cookie:first,...bound}}),env,async()=>Response.json({user:customer}));
+  assert.equal(retained.status,200);
+  assert.equal(retained.headers.get("set-cookie"),first+persistent);
   const before=calls.length;
   const blocked=await handleRequest(request("/api/v1/auth/login",{method:"POST",headers:{Cookie:first}}),env,provider);
   assert.equal(blocked.status,409);
@@ -89,7 +93,7 @@ test("login, account binding, renewal, error and logout do not expose credential
   assert.equal(calls.length,before+1);
   const business=await handleRequest(request("/api/v1/me/profile",{method:"PATCH",headers:{Cookie:first,...bound}}),env,provider);
   assert.equal(business.status,400);
-  assert.equal(business.headers.get("set-cookie"),cookie+"=customer1:"+generation+":again.signed"+flags);
+  assert.equal(business.headers.get("set-cookie"),cookie+"=customer1:"+generation+":again.signed"+persistent);
   const logout=await handleRequest(request("/api/v1/auth/logout",{method:"POST",headers:{Cookie:first,...bound}}),env,provider);
   assert.deepEqual(await logout.json(),{ok:true,outcome:"expired",revocationConfirmed:false});
   assert.equal(logout.headers.get("set-cookie"),cookie+"="+flags+"; Max-Age=0");
@@ -112,7 +116,7 @@ test("only price-approval business denial renews a bound customer cookie on 403"
     assert.equal(denied.status,status);
     assert.deepEqual(await denied.json(),{error});
     assert.equal(denied.headers.get("set-cookie"),status===403&&error==="price_approval_required"
-      ?cookie+"=customer1:"+generation+":rotated.signed"+flags:null);
+      ?cookie+"=customer1:"+generation+":rotated.signed"+persistent:null);
     assert.equal(denied.headers.get("x-tando-session"),null);
   }
 });
