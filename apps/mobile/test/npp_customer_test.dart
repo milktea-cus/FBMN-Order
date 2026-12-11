@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tando/core/auth_api.dart';
+import 'package:tando/core/auth_gate.dart';
 import 'package:tando/core/npp_customer.dart';
 
 Map<String,dynamic> config(String id,DateTime now)=> {
@@ -22,6 +23,16 @@ class Api implements AuthApi{
   Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token})async{
     calls.add(token);
     return pending==null?AuthReply({'id':'same-id','instance':id}):await pending!.future;
+  }
+}
+class GateApi implements AuthApi{
+  int checks=0;
+  @override Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token})async{
+    if(path=='/api/v1/me'){
+      checks++;
+      return const AuthReply({'user':{'id':'fixture','email':'customer@example.com','role':'CUSTOMER'}});
+    }
+    return const AuthReply({'ok':true});
   }
 }
 class Memory extends NppRouteMemory{
@@ -133,6 +144,57 @@ void main(){
     expect(find.text('Xác nhận nhà phân phối'),findsOneWidget);
     expect(memory.code,'NPP-A');
     expect(stores,isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('cold same-NPP invitation and its offline retry require confirmation',(tester)async{
+    final memory=Memory()..selection=fixture('a',DateTime.now()).confirmedSelection..link='NPP-A';
+    final stores=<String,Store>{};
+    var offline=true;
+    await tester.pumpWidget(NppCustomerApp(memory:memory,
+      resolver:(_)async{
+        if(offline)throw const AuthFailure('unavailable');
+        return fixture('a',DateTime.now());
+      },storeFactory:(route)=>stores.putIfAbsent(route.id,Store.new),apiFactory:(_)=>Api('a')));
+    await tester.pumpAndSettle();
+    offline=false;
+    await tester.tap(find.text('Tra cứu NPP'));await tester.pumpAndSettle();
+    expect(find.text('Xác nhận nhà phân phối'),findsOneWidget);
+    expect(stores,isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('failed preparation fences checkout and revalidates deferred resume without losing token',(tester)async{
+    final api=GateApi(),store=Store()..token='fixture.signed';
+    final prep=Completer<void>();
+    SessionManager? session;
+    var changed=false;
+    await tester.pumpWidget(MaterialApp(home:AuthGate(admin:false,api:api,store:store,
+      beforeChangeNpp:()=>prep.future,onChangeNpp:()=>changed=true,
+      builder:(_,_,bound,_,_){
+        session=bound as SessionManager;
+        return Builder(builder:(context)=>Scaffold(body:FilledButton(
+          onPressed:NppSwitchScope.of(context),child:const Text('Switch fixture'))));
+      })));
+    await tester.pumpAndSettle();
+    expect(api.checks,1);
+    await tester.tap(find.text('Switch fixture'));await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton,'Đổi NPP'));await tester.pump();
+    final attempt=session!.checkoutAttempt;
+    await expectLater(attempt.submit({'id':'fixture'},(_)async=>throw StateError('must not dispatch')),
+      throwsA(isA<AuthFailure>().having((e)=>e.code,'code','session_check')));
+    expect(attempt.pending,isNull);
+    for(final state in [AppLifecycleState.inactive,AppLifecycleState.hidden,AppLifecycleState.paused,
+      AppLifecycleState.hidden,AppLifecycleState.inactive,AppLifecycleState.resumed]){
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    expect(api.checks,1);
+    prep.completeError(StateError('selection persistence unavailable'));
+    await tester.pumpAndSettle();
+    expect(api.checks,2);
+    expect(changed,false);
+    expect(store.token,'fixture.signed');
+    expect(store.clears,0);
+    expect(find.text('Switch fixture'),findsOneWidget);
+    expect(await attempt.submit({'id':'fixture'},(_)async=>{'ok':true}),{'ok':true});
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('legacy code or changed identity/branding requires confirmation',(tester)async{

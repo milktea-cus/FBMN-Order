@@ -48,6 +48,24 @@ class BrokenHttpClient implements HttpClient {
 }
 
 void main() {
+  test('NPP switch fence rejects new checkout, never discards pending order, and can release',()async{
+    final attempt=CheckoutAttempt();
+    final reply=Completer<Map<String,dynamic>>();
+    final pending=attempt.submit({'id':'first'},(_)=>reply.future);
+    expect(attempt.tryFenceForSwitch(),false);
+    reply.complete({'ok':true});
+    await pending;
+    expect(attempt.tryFenceForSwitch(),true);
+    await expectLater(attempt.submit({'id':'second'},(_)async=>throw StateError('unexpected dispatch')),
+      throwsA(isA<AuthFailure>().having((e)=>e.code,'code','session_check')));
+    expect(attempt.pending,isNull);
+    attempt.releaseSwitchFence();
+    expect(await attempt.submit({'id':'third'},(_)async=>{'ok':true}),{'ok':true});
+    attempt.close();
+    expect(attempt.tryFenceForSwitch(),false);
+    attempt.dispose();
+  });
+
   test('business permission and transient failures do not invalidate session', () {
     for (final error in [const AuthFailure('forbidden',403), const AuthFailure('origin_not_allowed',403),
       const AuthFailure('auth_rejected',401), const AuthFailure('try_later',429),

@@ -527,15 +527,28 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Hủy')),
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Đổi NPP'))]));
     if(!mounted||yes!=true||_busy)return;
-    if(_scope?.checkoutAttempt.pending!=null||_scope?.checkoutAttempt.sending==true)return;
+    final switchingScope=_scope;
+    final attempt=switchingScope?.checkoutAttempt;
+    if(attempt!=null&&!attempt.tryFenceForSwitch()){
+      tandoToast(context,'Hãy kiểm tra kết quả đơn đang gửi trước khi đổi NPP.',error:true);
+      return;
+    }
     _closeDialogs();
-    setState(()=>_busy=true);
+    switchingScope?.pause();
+    setState((){
+      _busy=true;
+      _revalidating=switchingScope!=null;
+      _resumeRejected=false;
+    });
+    if(switchingScope!=null)_showResumeOverlay();
     var prepared=false;
     try{
       await widget.beforeChangeNpp?.call();
       if(!mounted)return;
       prepared=true;
-      setState((){_locked=true;_account=null;});
+      // The admission fence prevents a new pending order throughout preparation.
+      setState((){_locked=true;_account=null;_revalidating=false;});
+      _removeResumeOverlay();
       await _wipe();
       if(mounted)widget.onChangeNpp!();
     }catch(error){
@@ -543,7 +556,24 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         setState(()=>_message=authMessage(error));
         if(!prepared)tandoToast(context,'Chưa thể lưu trạng thái đổi NPP. Hãy thử lại.',error:true);
       }
-    }finally{if(mounted)setState(()=>_busy=false);}
+    }finally{
+      if(!prepared)attempt?.releaseSwitchFence();
+      if(mounted){
+        setState(()=>_busy=false);
+        // A failed preparation may have deferred a foreground check (or an
+        // invalidation/renewal failure). Keep the scope blocked and its UI
+        // covered until fresh validation, never unpause without checking.
+        if(!prepared&&switchingScope!=null&&identical(_scope,switchingScope)&&_account!=null){
+          final state=WidgetsBinding.instance.lifecycleState;
+          if(state==AppLifecycleState.paused||state==AppLifecycleState.hidden){
+            _backgrounded=true;
+            _resumeOverlay?.markNeedsBuild();
+          }else{
+            await _revalidateResume();
+          }
+        }
+      }
+    }
   }
 
   void _switch(_Mode mode, {String? message}) {

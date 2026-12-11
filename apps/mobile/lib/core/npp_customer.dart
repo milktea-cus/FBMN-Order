@@ -196,7 +196,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
   NppRoute? candidate,active;
   NppBoundApi? api;
   SessionStore? store;
-  bool busy=false;
+  bool busy=false,restoreSelection=false;
   String? error,pendingLink;
   _SavedSelection? savedSelection;
   int serial=0;
@@ -214,6 +214,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
         if(context!=null&&context.mounted){ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           const SnackBar(content:Text('Đã nhận lời mời. Chọn Đổi NPP để kiểm tra.')));}
       }else if(!busy){
+        restoreSelection=false;
         input.text=code;
         await lookup();
       }else{
@@ -231,6 +232,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     savedSelection=_SavedSelection.parse(stored);
     final selected=raw??savedSelection?.code;
     if(selected==null){return;}
+    restoreSelection=raw==null&&savedSelection!=null;
     input.text=selected;
     await lookup();
   }
@@ -246,6 +248,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     if(active!=null||busy){return;}
     final code=nppCode(input.text,linkOrigin:widget.linkOrigin);
     if(code==null){setState(()=>error='Mã hoặc link NPP không hợp lệ.');return;}
+    final automatic=restoreSelection&&savedSelection?.code==code;
     final request=++serial;
     setState((){busy=true;candidate=null;error=null;});
     try{
@@ -259,7 +262,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
       }
       // Reuse consent only for the identical confirmed identity and branding.
       // The resolver must still supply a fresh valid route on every cold start.
-      if(savedSelection?.matches(route)==true&&pendingLink==null){
+      if(automatic&&savedSelection?.matches(route)==true&&pendingLink==null){
         _openRoute(route);
       }else{
         setState(()=>candidate=route);
@@ -270,7 +273,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
       if(mounted&&request==serial){
         setState(()=>busy=false);
         final queued=pendingLink;
-        if(queued!=null){pendingLink=null;input.text=queued;await lookup();}
+        if(queued!=null){restoreSelection=false;pendingLink=null;input.text=queued;await lookup();}
       }
     }
   }
@@ -282,6 +285,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     catch(_){if(mounted)setState(()=>error='Không quét được QR. Hãy nhập mã hoặc dán link mời.');}
     finally{if(mounted)setState(()=>busy=false);}
     if(!mounted||raw==null){return;}
+    restoreSelection=false;
     input.text=raw;
     await lookup();
   }
@@ -300,7 +304,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
   void _openRoute(NppRoute route){
     final next=NppBoundApi(route,widget.apiFactory?.call(route),resolver:widget.resolver);
     final nextStore=widget.storeFactory?.call(route)??AndroidSessionStore(namespace:route.namespace);
-    setState((){routes[route.id]=route;api=next;store=nextStore;active=route;candidate=null;busy=false;});
+    setState((){routes[route.id]=route;api=next;store=nextStore;active=route;candidate=null;busy=false;restoreSelection=false;});
   }
   Future<void> prepareChange() async {
     // Persist the unselected state before any credential wipe. A crash or a
@@ -314,7 +318,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
     setState((){
-      api=null;store=null;active=null;candidate=null;savedSelection=null;busy=false;error=null;
+      api=null;store=null;active=null;candidate=null;savedSelection=null;restoreSelection=false;busy=false;error=null;
       input.text=pendingLink??'';pendingLink=null;
     });
     if(input.text.isNotEmpty)await lookup();
@@ -336,7 +340,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
               const Text('Nhập mã NPP, dán link mời hoặc quét QR.'),
               TextField(controller:input,enabled:!busy,maxLength:350,
                 decoration:const InputDecoration(labelText:'Mã hoặc link NPP'),onSubmitted:(_)=>lookup(),
-                onChanged:(_){if(candidate!=null||error!=null)setState((){candidate=null;error=null;});}),
+                onChanged:(_){restoreSelection=false;if(candidate!=null||error!=null)setState((){candidate=null;error=null;});}),
               FilledButton(onPressed:busy?null:lookup,child:const Text('Tra cứu NPP')),
               OutlinedButton.icon(onPressed:busy?null:scan,icon:const Icon(Icons.qr_code_scanner),label:const Text('Quét QR')),
               if(busy)const LinearProgressIndicator(),
