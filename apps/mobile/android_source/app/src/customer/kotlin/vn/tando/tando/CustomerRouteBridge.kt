@@ -30,9 +30,19 @@ internal class CustomerRouteBridge(private val activity: MainActivity, private v
         } catch (_: Exception) { false }
     }
     private fun persist(value: String) {
+        val bytes = value.toByteArray(Charsets.UTF_8)
         val out = file.startWrite()
-        try { out.write(value.toByteArray(Charsets.UTF_8)); file.finishWrite(out) }
-        catch (e: Exception) { file.failWrite(out); throw e }
+        try {
+            out.write(bytes)
+            // AtomicFile.finishWrite may log sync/rename errors without throwing.
+            // Require an explicit successful sync and check committed bytes below.
+            out.fd.sync()
+        } catch (e: Exception) {
+            file.failWrite(out)
+            throw e
+        }
+        file.finishWrite(out)
+        check(file.readFully().contentEquals(bytes)) { "Selection commit failed" }
     }
     private var pending = link(activity.intent)
     private var scanResult: MethodChannel.Result? = null

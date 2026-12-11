@@ -148,7 +148,7 @@ class _SavedSelection{
         value.take(7).any((v)=>v is! String||v.isEmpty)||
         !_codePattern.hasMatch(value[0] as String)||
         (value[7]!=null&&value[7] is! String)||value[8] is! int||
-        (value[8] as int)<1)return null;
+        (value[8] as int)<1){return null;}
       return _SavedSelection(value[0] as String,jsonEncode(value.take(8).toList()),value[8] as int);
     }catch(_){return null;}
   }
