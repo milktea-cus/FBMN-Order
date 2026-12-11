@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "instanceId": "fbmn-order",
+  "repository": {
+    "fullName": "milktea-cus/FBMN-Order",
+    "id": 1487165614,
+    "ownerId": 301684921
+  },
+  "accountId": "e29ec156139b3750d875a9c45ed477ec",
+  "worker": "fbmn-order-images",
+  "bucket": "fbmn-order-images",
+  "origin": "https://fbmn-order-images.milktea-cus.workers.dev",
+  "apiOrigin": "https://mzp3zeom4lzm4lze5j4c71y3.sin.prisma.build",
+  "pagesOrigin": "https://fbmn-order.pages.dev",
+  "compatibilityDate": "2026-11-30",
+  "mainModule": "production.mjs",
+  "modules": [
+    "production.mjs",
+    "worker.mjs"
+  ],
+  "publicBucket": false,
+  "preview": false
+}

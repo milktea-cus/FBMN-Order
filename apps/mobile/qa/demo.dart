@@ -5,8 +5,8 @@ import 'package:tando/core/auth_api.dart';
 
 // Separate QA entrypoint dependency. Production main files never import it.
 // All fixtures are synthetic and live only in memory.
-const demoEmail = 'qa@tando.invalid';
-const demoPassword = 'TandoQA123';
+const demoEmail = 'qa@fbmn.invalid';
+const demoPassword = 'FBMNQA123';
 const demoOtp = '123456';
 
 class OfflineStore implements SessionStore {
@@ -29,7 +29,7 @@ class OfflineApi implements AuthApi {
   int _sequence = 1;
   final Map<String, dynamic> _profile = {
     'name': 'Khách hàng mẫu',
-    'storeName': 'Cửa hàng mẫu Tân Đô',
+    'storeName': 'Cửa hàng mẫu FBMN',
     'phone': '0000000000',
   };
   Map<String, dynamic>? _invoice;
