@@ -18,7 +18,7 @@ class SignerBootstrapTest(unittest.TestCase):
             self.assertEqual(runner.TARGETS[role][1],"fbmn-"+role)
     def test_restore_real_keytool(self):
         with tempfile.TemporaryDirectory() as d:
-            with patch.object(runner,"CHANNEL","admin"),patch.object(runner,"ALIAS","fbmn-admin"):
+            with patch.object(runner,"CHANNEL","admin"),patch.object(runner,"ALIAS","fbmn-admin"),patch.object(runner,"LABEL","FBMN Sales"):
                 signer=runner
                 state={}
                 def req(method,path,mode,body=None,expected=(200,)):
