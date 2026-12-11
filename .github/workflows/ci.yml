@@ -42,7 +42,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: milktea-cus/FBMN-Control
-          ref: e9e211d7444f4d2343e76310d0b14ef94d366376
+          ref: 4ca4e538104e97726b63311887c9c6c32cc22830
           path: shared-first-schema
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -115,7 +115,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: milktea-cus/FBMN-Control
-          ref: e9e211d7444f4d2343e76310d0b14ef94d366376
+          ref: 4ca4e538104e97726b63311887c9c6c32cc22830
           path: shared-first-schema
           persist-credentials: false
       - name: Test shared first-schema runtime with the reviewed Order baseline (local only)
