@@ -33,7 +33,7 @@ class FirstSchemaWorkflowTests(unittest.TestCase):
         self.assertNotIn("prisma deploy", text)
         self.assertNotIn("/turso bootstrap", text)
         self.assertIn("ref: ${{ github.sha }}", text)
-        self.assertIn("ref: a157c4bbc65b257572ef8a10f419b3042c827710", text)
+        self.assertIn("ref: 985be6cfae6384522e7ed1b76895760b94c02c79", text)
         self.assertIn('run: bun "$RUNNER_TEMP/fbmn-prisma-cli/prisma-api-deploy.ts"', text)
 
     def test_every_main_revision_has_an_artifact_producer(self):
