@@ -1,5 +1,6 @@
 import {authorize,claimsAllowed,bytes64,JWKS_SNAPSHOT_KEY,JWKS_MAX_BYTES} from './oidc.mjs';
-import {validPolicy,verifyBinding} from './instance-policy.mjs';
+import {validPolicy,verifyBinding,signerFingerprint} from './instance-policy.mjs';
+import {publicAdminRelease,adminRelease,customerBundle} from './publication.mjs';
 const HASH=/^[a-f0-9]{64}$/;
 const enc=new TextEncoder(),dec=new TextDecoder();
 const b64=bytes=>btoa(String.fromCharCode(...bytes));
@@ -51,7 +52,7 @@ async function loadSigning(bucket,env,ch,policy,repair=false){
  const key=await wrappingKey(env,policy);
  const value=JSON.parse(dec.decode(await crypto.subtle.decrypt(
    {name:'AES-GCM',iv:bytes64(record.iv),additionalData:aad(policy,ch)},key,bytes64(record.ciphertext))));
- if(!validSigning(value))throw Error('invalid signing record');
+ if(!validSigning(value)||(policy.mode!=='bootstrap'&&value.signerSha256!==signerFingerprint(policy)))throw Error('invalid signing record');
  // A crash after one immutable write never generates a second key. Repair
  // only during bootstrap after authenticating/decrypting the existing record.
  if(!a||!b){
@@ -93,26 +94,37 @@ export function handler(config,auth=authorize){
  return async(req,env)=>{
  try{
   if(!policy)return error(503,'not_configured');
-  const u=new URL(req.url),bucket=env.RELEASES,backup=env.SIGNING_BACKUP;
-  if(u.origin!==policy.origin||u.search)return error(403,'wrong_origin');
-  if(!await verifyBinding(bucket,policy,'release')||!await verifyBinding(backup,policy,'backup'))return error(503,'wrong_binding');
+  const u=new URL(req.url),bucket=env.RELEASES,backup=env.SIGNING_BACKUP,ch=policy.channel;
+  const publicRead=ch==='admin'&&['publish','serve'].includes(policy.mode)&&['GET','HEAD'].includes(req.method)&&/^\/v1\/apps\/admin\/(?:latest|install\.apk|download\/\d+\.apk)$/.test(u.pathname);
+  if(u.origin!==policy.origin||(!publicRead&&u.search))return error(403,'wrong_origin');
+  if(!await verifyBinding(bucket,policy,'release'))return error(503,'wrong_binding');
   if(req.method==='GET'&&u.pathname==='/health')return json({ok:true});
-  if(policy.mode!=='bootstrap')return error(403,'bootstrap_disabled');
+  if(publicRead)return await publicAdminRelease(req,bucket,policy);
+  if(!['bootstrap','prepare','publish'].includes(policy.mode))return error(403,'bootstrap_disabled');
+  if(!await verifyBinding(backup,policy,'backup'))return error(503,'wrong_backup_binding');
   const verify=u.pathname==='/internal/v1/verify'&&req.method==='GET';
-  const signing=u.pathname==='/internal/v1/'+policy.channel+'/signing';
-  if(!verify&&!signing)return error(404,'not_found');
+  const signing=u.pathname==='/internal/v1/'+ch+'/signing';
+  const publishing=ch==='admin'&&policy.mode==='publish'&&/^\/internal\/v1\/admin\/releases\/\d+\/(?:apk|promote|state)$/.test(u.pathname);
+  const bundle=ch==='customer-upload'&&policy.mode==='prepare'&&/^\/internal\/v1\/customer-upload\/bundles\/\d+\/(?:aab|state)$/.test(u.pathname);
+  if(!verify&&!signing&&!publishing&&!bundle)return error(404,'not_found');
   let reason='unauthorized';
   const claims=await auth(req,undefined,r=>{reason=r;},{policy,loadSnapshot:()=>readSnapshot(bucket)});
   if(!claimsAllowed(claims,policy))return json({error:'unauthorized',stage:reason},401);
-  const ch=policy.channel;
   if(verify){
    await wrappingKey(env,policy);
    return json({ok:true,channel:ch,sourceSha:policy.sourceSha,mode:policy.mode,wrapKeysReady:true,
+   signerSha256:policy.mode==='bootstrap'?null:signerFingerprint(policy),
    signingInitialized:!!await bucket.head(signingKey(ch)),backupInitialized:!!await backup.head(signingKey(ch))});
   }
-  if(req.method==='GET'){const s=await loadSigning(bucket,env,ch,policy,true);return s?json(s):error(404,'signing_missing');}
-  if(req.method==='PUT')return await initSigning(req,bucket,env,ch,policy);
-  return error(405,'method_not_allowed');
+  if(signing){
+   if(req.method==='GET'){const s=await loadSigning(bucket,env,ch,policy,policy.mode==='bootstrap');return s?json(s):error(404,'signing_missing');}
+   if(req.method==='PUT')return policy.mode==='bootstrap'?await initSigning(req,bucket,env,ch,policy):error(403,'bootstrap_disabled');
+   return error(405,'method_not_allowed');
+  }
+  // No release write without matching, decryptable primary and backup keys.
+  const restored=await loadSigning(bucket,env,ch,policy,false);
+  if(!restored)return error(503,'signing_missing');
+  return publishing?await adminRelease(req,bucket,claims,policy):await customerBundle(req,bucket,claims,policy);
  }catch{return error(500,'signing_operation_failed');}
  };
 }

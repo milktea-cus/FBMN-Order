@@ -15,7 +15,8 @@
   "modules": [
     "worker.mjs",
     "instance-policy.mjs",
-    "oidc.mjs"
+    "oidc.mjs",
+    "publication.mjs"
   ],
   "targets": {
     "admin": {
@@ -36,5 +37,14 @@
       "origin": "https://fbmn-customer-upload-signing.milktea-cus.workers.dev",
       "secretName": "FBMN_CUSTOMER_UPLOAD_WRAP_KEY"
     }
+  },
+  "signerFingerprints": {
+    "admin": "0f0fd963464a8c92f95d112009e5005e0cd41119d4476327761e088a04d5e177",
+    "customer-upload": "725bd199072050fceca64d231ca7cba250b7c6087aa663fa685652d587cf9741"
+  },
+  "adminCommissioning": {
+    "apiOrigin": "https://mzp3zeom4lzm4lze5j4c71y3.sin.prisma.build",
+    "imageOrigin": "https://fbmn-order-images.milktea-cus.workers.dev",
+    "backendSource": "4a872a98361cb3145450780aad4cf690b0de18f6"
   }
 }
