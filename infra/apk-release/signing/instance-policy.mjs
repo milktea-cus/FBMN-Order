@@ -1,0 +1,47 @@
+// Separate provider-controlled commissioning policies; no APK/AAB publish route.
+const targets=Object.freeze({
+  "admin": {
+    "instanceId": "fbmn-order",
+    "applicationId": "vn.fbmn.sales",
+    "bucket": "fbmn-order-admin-releases",
+    "backupBucket": "fbmn-order-admin-signing-backup",
+    "worker": "fbmn-order-admin-release",
+    "origin": "https://fbmn-order-admin-release.milktea-cus.workers.dev",
+    "secretName": "ADMIN_WRAP_KEY"
+  },
+  "customer-upload": {
+    "instanceId": "fbmn-customer",
+    "applicationId": "vn.fbmn.order",
+    "bucket": "fbmn-customer-upload-signing",
+    "backupBucket": "fbmn-customer-upload-signing-backup",
+    "worker": "fbmn-customer-upload-signing",
+    "origin": "https://fbmn-customer-upload-signing.milktea-cus.workers.dev",
+    "secretName": "FBMN_CUSTOMER_UPLOAD_WRAP_KEY"
+  }
+});
+const repo=Object.freeze({"fullName":"milktea-cus/FBMN-Order","id":1487165614,"ownerId":301684921,"ownerType":"User","releaseActorId":301684921});
+const accountId='e29ec156139b3750d875a9c45ed477ec';
+const exact=(v,keys)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+export const INSTANCE_MARKER='_private/fbmn-instance.json';
+export function validPolicy(p){
+ if(!p||!Object.hasOwn(targets,p.channel))return false;
+ const t=targets[p.channel],fields=['schemaVersion','channel','repository','environment','accountId','sourceSha','mode',...Object.keys(t)];
+ return exact(p,fields)&&p.schemaVersion===1&&p.accountId===accountId&&p.environment==='fbmn-instance-production'&&
+ /^[a-f0-9]{40}$/.test(p.sourceSha??'')&&['disabled','bootstrap'].includes(p.mode)&&
+ exact(p.repository,Object.keys(repo))&&Object.entries(repo).every(([k,v])=>p.repository[k]===v)&&
+ Object.entries(t).every(([k,v])=>p[k]===v);
+}
+export function audience(p,event){
+ return validPolicy(p)&&p.mode==='bootstrap'&&event==='issue_comment'?'fbmn-order-signer-v1:1487165614:'+p.channel:null;
+}
+export function marker(p,role){
+ if(!validPolicy(p)||!['release','backup'].includes(role))throw Error('invalid policy');
+ return {schemaVersion:1,instanceId:p.instanceId,repositoryId:p.repository.id,ownerId:p.repository.ownerId,accountId:p.accountId,
+ bucket:role==='release'?p.bucket:p.backupBucket,worker:p.worker,origin:p.origin,applicationId:p.applicationId,role};
+}
+export async function verifyBinding(bucket,p,role){
+ if(!bucket||!validPolicy(p))return false;
+ const o=await bucket.get(INSTANCE_MARKER);
+ if(!o||!Number.isSafeInteger(o.size)||o.size<1||o.size>4096)return false;
+ try{const found=await o.json(),expected=marker(p,role);return exact(found,Object.keys(expected))&&Object.entries(expected).every(([k,v])=>found[k]===v);}catch{return false;}
+}

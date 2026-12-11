@@ -187,6 +187,45 @@ class InstanceTests(unittest.TestCase):
                 "          GH_TOKEN: ${{ github.token }}",
                 "          FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}",
                 "        run: python3 infra/instance/release_policy.py " + kind]
+            if kind == "admin":
+                # The old publisher stays read-only. The only added privileged
+                # job is the exact owner-authorized signer bootstrap below.
+                expected[:3] = [
+                    "name: FBMN Android signing and Admin production preflight",
+                    "# Protected signer commissioning is independent of business activation.",
+                ]
+                expected += [
+                    "  bootstrap:",
+                    "    if: github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.repository_id == '1487165614' && github.repository_owner_id == '301684921' && github.actor_id == '301684921' && github.event.issue.number == 2 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && (github.event.comment.body == format('/apk bootstrap admin {0}', github.sha) || github.event.comment.body == format('/apk bootstrap customer-upload {0}', github.sha))",
+                    "    environment: fbmn-instance-production",
+                    "    concurrency:",
+                    "      group: fbmn-order-signer-bootstrap",
+                    "      cancel-in-progress: false",
+                    "    runs-on: ubuntu-latest",
+                    "    timeout-minutes: 10",
+                    "    permissions:",
+                    "      contents: read",
+                    "      actions: read",
+                    "      checks: read",
+                    "      pull-requests: read",
+                    "      issues: read",
+                    "      id-token: write",
+                    "    steps:",
+                    "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+                    "        with:",
+                    "          ref: ${{ github.sha }}",
+                    "          persist-credentials: false",
+                    "      - name: Verify protected main policy and bootstrap durable signing identity",
+                    "        env:",
+                    "          GH_TOKEN: ${{ github.token }}",
+                    "          FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}",
+                    "        run: |",
+                    "          set -euo pipefail",
+                    '          test -x "$JAVA_HOME_17_X64/bin/keytool"',
+                    '          export JAVA_HOME="$JAVA_HOME_17_X64"',
+                    '          export PATH="$JAVA_HOME/bin:$PATH"',
+                    "          python3 apps/mobile/scripts/signer_bootstrap.py production",
+                ]
             actual = (ROOT / ".github/workflows" / filename).read_text().splitlines()
             with self.subTest(workflow=filename):
                 self.assertEqual(actual, expected)
