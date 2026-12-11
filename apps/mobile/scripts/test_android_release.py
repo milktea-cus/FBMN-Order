@@ -1,0 +1,25 @@
+import pathlib
+import unittest
+from unittest.mock import patch
+import android_release as release
+
+class AndroidReleaseTests(unittest.TestCase):
+    def test_origin_and_actual_pinned_signers(self):
+        c=release.CONTRACT
+        self.assertEqual(c["signerFingerprints"]["admin"],"0f0fd963464a8c92f95d112009e5005e0cd41119d4476327761e088a04d5e177")
+        self.assertNotEqual(c["signerFingerprints"]["admin"],c["signerFingerprints"]["customer-upload"])
+        self.assertEqual(release.https_origin(c["adminCommissioning"]["apiOrigin"]),c["adminCommissioning"]["apiOrigin"])
+        for bad in ("https://tando.example.com","http://example.com","https://user@example.com","https://x.invalid","https://example.com/path"):
+            with self.assertRaises(ValueError):release.https_origin(bad)
+    def test_artifact_exact_producer(self):
+        sha="a"*40
+        run={"id":123,"head_sha":sha,"event":"issue_comment","head_branch":"main","path":".github/workflows/apk-release.yml","run_attempt":1,"repository":{"id":1487165614},"head_repository":{"id":1487165614}}
+        j={"name":"build","run_id":123,"head_sha":sha,"run_attempt":1,"status":"completed","conclusion":"success","steps":[{"name":"Retain exact unsigned production candidate","conclusion":"success"}]}
+        a={"id":456,"name":"fbmn-android-candidate-"+sha+"-1","digest":"sha256:"+"b"*64,"size_in_bytes":10,"expired":False}
+        jobs={"total_count":1,"jobs":[j]};artifacts={"total_count":1,"artifacts":[a]}
+        self.assertEqual(release.artifact_identity(run,jobs,artifacts,sha,"admin",123),a)
+        with self.assertRaises(ValueError):release.artifact_identity({**run,"head_sha":"c"*40},jobs,artifacts,sha,"admin",123)
+        with self.assertRaises(ValueError):release.artifact_identity(run,{**jobs,"jobs":[{**j,"conclusion":"failure"}]},artifacts,sha,"admin",123)
+        with self.assertRaises(ValueError):release.artifact_identity(run,jobs,{"total_count":2,"artifacts":[a,a]},sha,"admin",123)
+
+if __name__=="__main__":unittest.main()
