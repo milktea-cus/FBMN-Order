@@ -39,7 +39,7 @@ def plan_for(env,event,get=api):
          repo.get("default_branch")=="main" and issue.get("number")==2 and issue.get("state")=="open" and
          "pull_request" not in issue and all(u.get("id")==301684921 and u.get("type")=="User" and u.get("login")==actor
          for u in (event.get("sender") or {},comment.get("user") or {})),"untrusted_context")
-    found=next(((mode,ch) for mode,ch in (("prepare","admin"),("prepare","customer-upload"),("publish","admin"))
+    found=next(((mode,ch) for mode,ch in (("prepare","admin"),("prepare","customer-upload"))
                 if comment.get("body")=="/apk "+mode+" "+ch+" "+sha),None)
     need(found,"invalid_command")
     mode,ch=found;t=CONTRACT["targets"][ch];signer=CONTRACT["signerFingerprints"][ch]
@@ -479,8 +479,8 @@ def main():
     recheck()
     with tempfile.TemporaryDirectory(prefix="fbmn-android-release-") as tmp:
         directory=pathlib.Path(tmp);candidate=fetch_candidate(directory)
-        if MODE=="publish":publish(directory,candidate)
-        else:prepare(directory,candidate)
+        need(MODE=="prepare","public_release_locked")
+        prepare(directory,candidate)
 
 if __name__=="__main__":
     try:main()
