@@ -36,6 +36,19 @@ class BrandingTest(unittest.TestCase):
         script = (MOBILE / "scripts/build_offline_qa.sh").read_text()
         self.assertIn('cp -R lib qa assets android_source pubspec.yaml pubspec.lock', script)
 
+    def test_qa_visible_brand_is_fbmn(self):
+        demo = (MOBILE / "qa/demo.dart").read_text(encoding="utf-8")
+        for expected in ("qa@fbmn.invalid", "FBMNQA123", "Cửa hàng mẫu FBMN"):
+            self.assertIn(expected, demo)
+        for stale in ("qa@tando.invalid", "TandoQA123", "Tân Đô"):
+            self.assertNotIn(stale, demo)
+        script = (MOBILE / "scripts/build_offline_qa.sh").read_text()
+        self.assertIn("fbmn-$flavor-qa.apk", script)
+        self.assertNotIn("tando-$flavor-qa.apk", script)
+        ci = (MOBILE.parents[1] / ".github/workflows/ci.yml").read_text()
+        self.assertIn("name: fbmn-" + "$" + "{{ matrix.flavor }}-offline-qa", ci)
+        self.assertNotIn("name: tando-" + "$" + "{{ matrix.flavor }}-offline-qa", ci)
+
     def test_launcher_and_splash_use_flavor_resource(self):
         main = SOURCE / "main"
         manifest = ET.parse(main / "AndroidManifest.xml").getroot().find("application")

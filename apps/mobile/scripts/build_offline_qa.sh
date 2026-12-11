@@ -104,6 +104,6 @@ if grep -Eq 'android\.permission\.(INTERNET|REQUEST_INSTALL_PACKAGES|ACCESS_COAR
   printf '%s\n' "$permissions" >&2
   exit 1
 fi
-cp "$apk" "$out/tando-$flavor-qa.apk"
-(cd "$out" && sha256sum "tando-$flavor-qa.apk" > "tando-$flavor-qa.sha256")
+cp "$apk" "$out/fbmn-$flavor-qa.apk"
+(cd "$out" && sha256sum "fbmn-$flavor-qa.apk" > "fbmn-$flavor-qa.sha256")
 echo "Verified isolated offline QA artifact: $package"

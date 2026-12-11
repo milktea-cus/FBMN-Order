@@ -8,9 +8,12 @@ export default {
  async fetch(request,env){
   if(new URL(request.url).origin!==target.origin||!env.IMAGES)
    return Response.json({error:'not_configured'},{status:503,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
-  // The provider must bind IMAGES to the exact private bucket in the contract.
-  // The reviewed handler still authenticates OWNER uploads against the fixed
-  // API, and never exposes arbitrary R2 paths or credentials.
+  // Commissioning exposes only health and the fixed public brand asset.
+  // Catalog reads and writes require a separately reviewed business activation.
+  const path=new URL(request.url).pathname;
+  if(path!=='/health'&&path!=='/branding/fbmn-transparent-logo.webp')
+   return Response.json({error:'not_found'},{status:404,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
+  // Verify the applied provider bucket binding before enabling the stable URL.
   return app(request,{IMAGES:env.IMAGES,FBMN_API_ORIGIN:target.apiOrigin,FBMN_WEB_ORIGIN:target.pagesOrigin});
  }
 };

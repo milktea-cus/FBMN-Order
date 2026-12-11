@@ -27,6 +27,10 @@ test('first NPP image deployment pins the verified independent account, bucket a
  assert.equal((await call('/branding/fbmn-transparent-logo.webp','HEAD')).status,200);
  assert.equal((await call('/_private/signing/admin.json')).status,404);
  assert.equal((await call('/branding/fbmn-transparent-logo.webp?other=1')).status,404);
- assert.equal((await call('/v1/images','POST')).status,401);
+ assert.equal((await call('/v1/images','POST')).status,404);
+ assert.equal((await call('/v1/images/12345678-1234-4123-8123-123456789abc.png')).status,404);
+ assert.equal((await call('/v1/images/12345678-1234-4123-8123-123456789abc.jpg','HEAD')).status,404);
+ const authenticated=new Request(target.origin+'/v1/images',{method:'POST',headers:{Authorization:'Bearer fixture'}});
+ assert.equal((await worker.fetch(authenticated,{IMAGES:bucket})).status,404);
  assert.equal(reads,2);
 });
