@@ -25,7 +25,7 @@ enum AppChannel { admin, customer }
 
 class TandoApp extends StatefulWidget {
   const TandoApp({super.key, required this.channel, this.authApi, this.sessionStore,
-    this.updatesEnabled, this.appBuilder,this.nppName,this.nppImageOrigin,this.nppLogoKey,this.onChangeNpp,this.navigatorKey});
+    this.updatesEnabled, this.appBuilder,this.nppName,this.nppImageOrigin,this.nppLogoKey,this.onChangeNpp,this.beforeChangeNpp,this.navigatorKey});
   final AppChannel channel;
   final AuthApi? authApi;
   final SessionStore? sessionStore;
@@ -33,6 +33,7 @@ class TandoApp extends StatefulWidget {
   final TransitionBuilder? appBuilder;
   final String? nppName,nppImageOrigin,nppLogoKey;
   final VoidCallback? onChangeNpp;
+  final Future<void> Function()? beforeChangeNpp;
   final GlobalKey<NavigatorState>? navigatorKey;
 
   @override
@@ -82,7 +83,7 @@ class _TandoAppState extends State<TandoApp> {
         builder: (context, check) => AuthGate(
           admin: admin, api: _api,
           store: _store,
-          checkUpdate: check,nppName:widget.nppName,nppLogoKey:widget.nppLogoKey,onChangeNpp:widget.onChangeNpp,
+          checkUpdate: check,nppName:widget.nppName,nppLogoKey:widget.nppLogoKey,onChangeNpp:widget.onChangeNpp,beforeChangeNpp:widget.beforeChangeNpp,
           builder: (account, token, api, logout, sessionError) => _FoundationShell(
             key: ObjectKey(api), channel: widget.channel, account: account, token: token, api: api,
             logout: logout, sessionError: sessionError, checkUpdate: check,nppName:widget.nppName,nppLogoKey:widget.nppLogoKey,

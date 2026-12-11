@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'auth_api.dart';
 import 'app.dart';
@@ -30,6 +31,9 @@ class NppRoute{
   final DateTime expiresAt;
   final String? logoKey;
   String get namespace=>'$id|$apiOrigin|$authIssuer';
+  // Public comparison metadata only. Never use saved origins as transport targets.
+  List<Object?> get _confirmationFields=>[code,id,name,apiOrigin,authOrigin,authIssuer,imageOrigin,logoKey];
+  String get confirmedSelection=>jsonEncode([..._confirmationFields,revision]);
   bool usable(DateTime now)=>now.toUtc().isBefore(expiresAt);
   static NppRoute parse(Map<String,dynamic> data,String requested,{DateTime? clock}){
     final now=(clock??DateTime.now()).toUtc();
@@ -129,12 +133,48 @@ class NppBoundApi extends TandoAuthApi implements CustomerPushTarget{
   }
 }
 
+class _SavedSelection{
+  const _SavedSelection(this.code,this.binding,this.revision);
+  final String code;
+  final String? binding;
+  final int? revision;
+  static _SavedSelection? parse(String? raw){
+    if(raw==null||raw.length>4096)return null;
+    // Old APKs stored only the code. Restore the input, not consent.
+    if(_codePattern.hasMatch(raw))return _SavedSelection(raw,null,null);
+    try{
+      final value=jsonDecode(raw);
+      if(value is! List||value.length!=9||
+        value.take(7).any((v)=>v is! String||v.isEmpty)||
+        !_codePattern.hasMatch(value[0] as String)||
+        (value[7]!=null&&value[7] is! String)||value[8] is! int||
+        (value[8] as int)<1){return null;}
+      return _SavedSelection(value[0] as String,jsonEncode(value.take(8).toList()),value[8] as int);
+    }catch(_){return null;}
+  }
+  bool matches(NppRoute route)=>binding==jsonEncode(route._confirmationFields)&&
+    revision!=null&&route.revision>=revision!;
+}
+
+const _cleanupPrefix='cleanup:';
+String? _cleanupNamespace(String raw){
+  if(!raw.startsWith(_cleanupPrefix))return null;
+  final scope=raw.substring(_cleanupPrefix.length);
+  final parts=scope.split('|');
+  if(scope.length>640||parts.length!=3||!RegExp(r'^[a-z][a-z0-9-]{1,62}$').hasMatch(parts[0])||
+    !parts.skip(1).every((v)=>RegExp(r'^https://[a-z0-9.-]+(/[A-Za-z0-9_-]+)*$').hasMatch(v))){
+    throw const AuthFailure('storage');
+  }
+  return scope;
+}
+
 class NppRouteMemory{
   const NppRouteMemory();
   static const channel=NativeChannel('vn.fbmn/npp');
-  Future<String?> read()=>channel.invokeMethod<String>('readCode');
-  Future<void> write(String code)=>channel.invokeMethod<void>('writeCode',code);
+  Future<String?> read()=>channel.invokeMethod<String>('readSelection');
+  Future<void> write(String selection)=>channel.invokeMethod<void>('writeSelection',selection);
   Future<void> clear()=>channel.invokeMethod<void>('clearCode');
+  Future<void> beginSwitch(String namespace)=>write('$_cleanupPrefix$namespace');
   Future<String?> initialLink()=>channel.invokeMethod<String>('takeLink');
   Future<String?> scan()=>channel.invokeMethod<String>('scan');
 }
@@ -154,11 +194,12 @@ Future<NppRoute> resolveNpp(String code)async{
 /// Android Customer only; PWA/Admin retain their own immutable deployments.
 class NppCustomerApp extends StatefulWidget{
   const NppCustomerApp({super.key,this.resolver=resolveNpp,this.memory=const NppRouteMemory(),
-    this.apiFactory,this.storeFactory,this.linkOrigin=const String.fromEnvironment('FBMN_LINK_ORIGIN')});
+    this.apiFactory,this.storeFactory,this.cleanupStoreFactory,this.linkOrigin=const String.fromEnvironment('FBMN_LINK_ORIGIN')});
   final NppResolver resolver;
   final NppRouteMemory memory;
   final NppApiFactory? apiFactory;
   final NppStoreFactory? storeFactory;
+  final SessionStore Function(String namespace)? cleanupStoreFactory;
   final String linkOrigin;
   @override
   State<NppCustomerApp> createState()=>_NppCustomerAppState();
@@ -169,8 +210,9 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
   NppRoute? candidate,active;
   NppBoundApi? api;
   SessionStore? store;
-  bool busy=false;
+  bool busy=false,restoreSelection=false,memoryReady=false;
   String? error,pendingLink;
+  _SavedSelection? savedSelection;
   int serial=0;
   final routes=<String,NppRoute>{};
   @override
@@ -185,7 +227,8 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
         final context=navigator.currentContext;
         if(context!=null&&context.mounted){ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           const SnackBar(content:Text('Đã nhận lời mời. Chọn Đổi NPP để kiểm tra.')));}
-      }else if(!busy){
+      }else if(!busy&&memoryReady){
+        restoreSelection=false;
         input.text=code;
         await lookup();
       }else{
@@ -195,11 +238,37 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     restore();
   }
   Future<void> restore()async{
+    if(busy)return;
     final start=serial;
-    String? raw;
-    try{raw=await widget.memory.initialLink()??await widget.memory.read();}catch(_){}
-    if(!mounted||start!=serial||raw==null||input.text.isNotEmpty){return;}
-    input.text=raw;
+    setState((){busy=true;memoryReady=false;error=null;});
+    String? raw,stored;
+    try{
+      stored=await widget.memory.read();
+      final cleanup=stored==null?null:_cleanupNamespace(stored);
+      if(cleanup!=null){
+        // The saved namespace is used solely to delete local credentials.
+        // Never construct a transport or send a credential to a saved origin.
+        final oldStore=widget.cleanupStoreFactory?.call(cleanup)??AndroidSessionStore(namespace:cleanup);
+        await oldStore.clear();
+        await widget.memory.clear();
+        stored=null;
+      }
+    }catch(_){
+      if(mounted&&start==serial)setState(()=>error='Chưa thể khôi phục trạng thái NPP an toàn. Hãy thử lại.');
+      if(mounted&&start==serial)setState(()=>busy=false);
+      return;
+    }
+    if(!mounted||start!=serial)return;
+    try{raw=await widget.memory.initialLink();}catch(_){}
+    if(!mounted||start!=serial)return;
+    raw=pendingLink??raw;
+    pendingLink=null;
+    savedSelection=_SavedSelection.parse(stored);
+    final selected=raw??savedSelection?.code;
+    setState((){busy=false;memoryReady=true;});
+    if(selected==null)return;
+    restoreSelection=raw==null&&savedSelection!=null;
+    input.text=selected;
     await lookup();
   }
   @override
@@ -211,9 +280,10 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     super.dispose();
   }
   Future<void> lookup()async{
-    if(active!=null||busy){return;}
+    if(active!=null||busy||!memoryReady){return;}
     final code=nppCode(input.text,linkOrigin:widget.linkOrigin);
     if(code==null){setState(()=>error='Mã hoặc link NPP không hợp lệ.');return;}
+    final automatic=restoreSelection&&savedSelection?.code==code;
     final request=++serial;
     setState((){busy=true;candidate=null;error=null;});
     try{
@@ -225,40 +295,59 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
         (routes[route.id]?.revision??0)>route.revision){
         throw const AuthFailure('invalid_npp_route');
       }
-      setState(()=>candidate=route);
+      // Reuse consent only for the identical confirmed identity and branding.
+      // The resolver must still supply a fresh valid route on every cold start.
+      if(automatic&&savedSelection?.matches(route)==true&&pendingLink==null){
+        _openRoute(route);
+      }else{
+        setState(()=>candidate=route);
+      }
     }catch(e){
       if(mounted&&request==serial)setState(()=>error=authMessage(e));
     }finally{
       if(mounted&&request==serial){
         setState(()=>busy=false);
         final queued=pendingLink;
-        if(queued!=null){pendingLink=null;input.text=queued;await lookup();}
+        if(queued!=null){restoreSelection=false;pendingLink=null;input.text=queued;await lookup();}
       }
     }
   }
   Future<void> scan()async{
-    if(busy){return;}
+    if(busy||!memoryReady){return;}
     setState((){busy=true;error=null;});
     String? raw;
     try{raw=await widget.memory.scan();}
     catch(_){if(mounted)setState(()=>error='Không quét được QR. Hãy nhập mã hoặc dán link mời.');}
     finally{if(mounted)setState(()=>busy=false);}
     if(!mounted||raw==null){return;}
+    restoreSelection=false;
     input.text=raw;
     await lookup();
   }
   Future<void> confirm()async{
     final route=candidate;
-    if(busy||route==null){return;}
+    if(busy||!memoryReady||route==null){return;}
     if(!route.usable(DateTime.now())){setState((){candidate=null;error='Mã đã hết hạn. Tra cứu lại.';});return;}
     setState(()=>busy=true);
     try{
-      await widget.memory.write(route.code);
+      await widget.memory.write(route.confirmedSelection);
       if(!mounted){return;}
-      final next=NppBoundApi(route,widget.apiFactory?.call(route),resolver:widget.resolver);
-      final nextStore=widget.storeFactory?.call(route)??AndroidSessionStore(namespace:route.namespace);
-      setState((){routes[route.id]=route;api=next;store=nextStore;active=route;candidate=null;busy=false;});
+      savedSelection=_SavedSelection.parse(route.confirmedSelection);
+      _openRoute(route);
     }catch(e){if(mounted)setState((){busy=false;error=authMessage(e);});}
+  }
+  void _openRoute(NppRoute route){
+    final next=NppBoundApi(route,widget.apiFactory?.call(route),resolver:widget.resolver);
+    final nextStore=widget.storeFactory?.call(route)??AndroidSessionStore(namespace:route.namespace);
+    setState((){routes[route.id]=route;api=next;store=nextStore;active=route;candidate=null;busy=false;restoreSelection=false;});
+  }
+  Future<void> prepareChange() async {
+    final route=active;
+    if(route==null)throw const AuthFailure('storage');
+    // Persist the exact old local namespace before any credential wipe. An
+    // interrupted switch must finish that cleanup before restoring/selecting.
+    await widget.memory.beginSwitch(route.namespace);
+    savedSelection=null;
   }
   Future<void> change() async {
     serial++;
@@ -266,14 +355,22 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
     setState((){
-      api=null;store=null;active=null;candidate=null;busy=true;error=null;
+      api=null;store=null;active=null;candidate=null;savedSelection=null;restoreSelection=false;memoryReady=false;busy=true;error=null;
+      input.clear();
+    });
+    try{
+      // AuthGate has completed its fenced local wipe. Remove the recovery
+      // record only now; failure leaves selection locked until restore retries.
+      await widget.memory.clear();
+    }catch(_){
+      if(mounted)setState((){busy=false;error='Chưa thể hoàn tất đổi NPP. Hãy thử lại.';});
+      return;
+    }
+    if(!mounted)return;
+    setState((){
+      memoryReady=true;busy=false;
       input.text=pendingLink??'';pendingLink=null;
     });
-    try { await widget.memory.clear(); } catch (_) {
-      if(mounted)setState(()=>error="Không xóa được mã đã lưu. Hãy chọn lại nhà phân phối.");
-    }
-    if(!mounted){return;}
-    setState(()=>busy=false);
     if(input.text.isNotEmpty)await lookup();
   }
   @override
@@ -281,7 +378,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     final route=active;
     if(route!=null){return TandoApp(key:ValueKey(route.namespace),channel:AppChannel.customer,
       authApi:api,sessionStore:store,updatesEnabled:false,nppName:route.name,nppImageOrigin:route.imageOrigin,
-      nppLogoKey:route.logoKey,navigatorKey:navigator,onChangeNpp:change);}
+      nppLogoKey:route.logoKey,navigatorKey:navigator,beforeChangeNpp:prepareChange,onChangeNpp:change);}
     return MaterialApp(debugShowCheckedModeBanner:false,title:'FBMN Order',
       theme:ThemeData(useMaterial3:true,colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xFF7041B2))),
       home:Scaffold(appBar:AppBar(title:const Text('Chọn nhà phân phối')),
@@ -291,11 +388,12 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
               const Center(child:TandoBrandLogo(admin:false,size:96)),
               const SizedBox(height:12),
               const Text('Nhập mã NPP, dán link mời hoặc quét QR.'),
-              TextField(controller:input,enabled:!busy,maxLength:350,
+              if(!memoryReady&&!busy)FilledButton(onPressed:restore,child:const Text('Thử lại')),
+              TextField(controller:input,enabled:!busy&&memoryReady,maxLength:350,
                 decoration:const InputDecoration(labelText:'Mã hoặc link NPP'),onSubmitted:(_)=>lookup(),
-                onChanged:(_){if(candidate!=null||error!=null)setState((){candidate=null;error=null;});}),
-              FilledButton(onPressed:busy?null:lookup,child:const Text('Tra cứu NPP')),
-              OutlinedButton.icon(onPressed:busy?null:scan,icon:const Icon(Icons.qr_code_scanner),label:const Text('Quét QR')),
+                onChanged:(_){restoreSelection=false;if(candidate!=null||error!=null)setState((){candidate=null;error=null;});}),
+              FilledButton(onPressed:busy||!memoryReady?null:lookup,child:const Text('Tra cứu NPP')),
+              OutlinedButton.icon(onPressed:busy||!memoryReady?null:scan,icon:const Icon(Icons.qr_code_scanner),label:const Text('Quét QR')),
               if(busy)const LinearProgressIndicator(),
               if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
               if(candidate!=null)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(children:[

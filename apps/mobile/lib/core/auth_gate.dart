@@ -17,7 +17,7 @@ enum _Mode { login, signup, verify, forgot, reset }
 
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key, required this.admin, required this.api,
-    required this.store, required this.builder, this.checkUpdate,this.nppName,this.nppLogoKey,this.onChangeNpp,
+    required this.store, required this.builder, this.checkUpdate,this.nppName,this.nppLogoKey,this.onChangeNpp,this.beforeChangeNpp,
     this.viewportWatch = watchAuthViewport});
 
   final bool admin;
@@ -27,6 +27,7 @@ class AuthGate extends StatefulWidget {
   final VoidCallback? checkUpdate;
   final String? nppName,nppLogoKey;
   final VoidCallback? onChangeNpp;
+  final Future<void> Function()? beforeChangeNpp;
   final VoidCallback Function(void Function(double, double)) viewportWatch;
 
   @override
@@ -51,6 +52,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   bool _mustClear = false;
   bool _revalidating = false;
   bool _resumeRejected = false;
+  bool _nppSwitchPending = false, _browserSuperseded = false;
   OverlayEntry? _resumeOverlay;
   (double, double)? _visibleViewport;
   late final VoidCallback _stopViewportWatch;
@@ -357,7 +359,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     return target;
   }
 
-  Future<void> _browserLogout(BrowserSessionStore store, String handle) async {
+  Future<void> _browserLogout(BrowserSessionStore store, String handle,
+      {bool explicitBrowserClear = false}) async {
     _mustClear = true;
     await store.beginLogout(handle);
     await store.clear();
@@ -370,7 +373,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         !const {'expired', 'absent', 'superseded'}.contains(reply.data['outcome'])) {
       throw const AuthFailure('session_check');
     }
-    await store.finishLogout();
+    await store.finishLogout(allowUnavailable: explicitBrowserClear);
+    _browserSuperseded = reply.data['outcome']=='superseded';
     _mustClear = false;
   }
 
@@ -396,10 +400,20 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     _account = null;
     _token = null;
     _mustClear = true;
-    await scope?.close(forSignOut: true);
+    _browserSuperseded = false;
     final store = widget.store;
+    // An explicit device clear from the locked screen can select the cookie
+    // currently presented by the edge. Ordinary live-scope logout and
+    // automatic recovery remain bound to the original generation.
+    final selectCurrent = explicitBrowserClear && scope == null;
+    if(store is BrowserSessionStore&&!selectCurrent&&stored!=null&&browserAccountId(stored)!=null){
+      await store.beginLogout(stored);
+    }
+    await scope?.close(forSignOut: true);
     if (store is BrowserSessionStore) {
-      var handle = store.pendingLogout ?? stored ?? browserRestoreHandle;
+      var handle = selectCurrent ? browserRestoreHandle :
+          stored!=null&&browserAccountId(stored)!=null ? stored :
+          store.pendingLogout ?? stored ?? browserRestoreHandle;
       if (handle == browserRestoreHandle) {
         // No automatic retry may acquire a NEW logout target. Only an explicit
         // device-clear action can select the currently presented cookie.
@@ -411,7 +425,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         final target = await _browserTarget(requireCleanup:true);
         if (target == null) {
           await store.clear();
-          await store.finishLogout();
+          await store.finishLogout(allowUnavailable: true);
           _mustClear = false;
           return;
         }
@@ -421,7 +435,14 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       await store.clear();
       // No late authenticated response may restore a cookie after sign-out.
       await scope?.drainSignOutTokens();
-      await _browserLogout(store, handle);
+      await _browserLogout(store, handle, explicitBrowserClear: explicitBrowserClear);
+      if(explicitBrowserClear&&_browserSuperseded){
+        // Another tab replaced the selected cookie. Do not claim the device
+        // is clear or silently target that replacement. Ask for a new action.
+        _mustClear=true;
+        await store.beginLogout(browserRestoreHandle);
+        throw const AuthFailure('session_check');
+      }
       return;
     }
     try {
@@ -454,7 +475,25 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     });
     try {
       final store = widget.store;
+      if(_nppSwitchPending){
+        await _wipe();
+        if(mounted)widget.onChangeNpp?.call();
+        return;
+      }
       if (_mustClear || (store is BrowserSessionStore && store.pendingLogout != null)) await _wipe();
+      // Clean other exact-generation intents before allowing a fresh restore.
+      // A superseded logout must never delete a replacement cookie.
+      if(store is BrowserSessionStore){
+        var superseded=_browserSuperseded;
+        while(store.pendingLogout!=null){
+          await _wipe();
+          superseded=_browserSuperseded;
+        }
+        if(superseded){
+          final replacement=await _browserTarget();
+          if(replacement!=null)await store.write(replacement);
+        }
+      }
       var token = await widget.store.read();
       if (token != null) {
         _token = token;
@@ -505,6 +544,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     _removeResumeOverlay();
     try {
       await _wipe(explicitBrowserClear: message == null);
+      if(_nppSwitchPending){if(mounted)widget.onChangeNpp?.call();return;}
       _locked = false;
     } catch (error) {
       _message = authMessage(error);
@@ -515,6 +555,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
 
   Future<void> _changeNpp() async {
     if(!mounted||_busy||widget.onChangeNpp==null)return;
+    if(_nppSwitchPending){await _restore();return;}
     final checkout=_scope?.checkoutAttempt;
     if(checkout?.pending!=null||checkout?.sending==true){
       tandoToast(context,'Hãy kiểm tra kết quả đơn đang gửi trước khi đổi NPP.',error:true);
@@ -526,15 +567,54 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Hủy')),
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Đổi NPP'))]));
     if(!mounted||yes!=true||_busy)return;
-    if(_scope?.checkoutAttempt.pending!=null||_scope?.checkoutAttempt.sending==true)return;
+    final switchingScope=_scope;
+    final attempt=switchingScope?.checkoutAttempt;
+    if(attempt!=null&&!attempt.tryFenceForSwitch()){
+      tandoToast(context,'Hãy kiểm tra kết quả đơn đang gửi trước khi đổi NPP.',error:true);
+      return;
+    }
     _closeDialogs();
-    setState((){_busy=true;_locked=true;_account=null;});
+    switchingScope?.pause();
+    setState((){
+      _busy=true;
+      _revalidating=switchingScope!=null;
+      _resumeRejected=false;
+    });
+    if(switchingScope!=null)_showResumeOverlay();
+    var prepared=false;
     try{
+      await widget.beforeChangeNpp?.call();
+      if(!mounted)return;
+      prepared=true;
+      _nppSwitchPending=true;
+      // The admission fence prevents a new pending order throughout preparation.
+      setState((){_locked=true;_account=null;_revalidating=false;});
+      _removeResumeOverlay();
       await _wipe();
       if(mounted)widget.onChangeNpp!();
     }catch(error){
-      if(mounted)setState(()=>_message=authMessage(error));
-    }finally{if(mounted)setState(()=>_busy=false);}
+      if(mounted){
+        setState(()=>_message=authMessage(error));
+        if(!prepared)tandoToast(context,'Chưa thể lưu trạng thái đổi NPP. Hãy thử lại.',error:true);
+      }
+    }finally{
+      if(!prepared)attempt?.releaseSwitchFence();
+      if(mounted){
+        setState(()=>_busy=false);
+        // A failed preparation may have deferred a foreground check (or an
+        // invalidation/renewal failure). Keep the scope blocked and its UI
+        // covered until fresh validation, never unpause without checking.
+        if(!prepared&&switchingScope!=null&&identical(_scope,switchingScope)&&_account!=null){
+          final state=WidgetsBinding.instance.lifecycleState;
+          if(state==AppLifecycleState.paused||state==AppLifecycleState.hidden){
+            _backgrounded=true;
+            _resumeOverlay?.markNeedsBuild();
+          }else{
+            await _revalidateResume();
+          }
+        }
+      }
+    }
   }
 
   void _switch(_Mode mode, {String? message}) {

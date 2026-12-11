@@ -83,6 +83,59 @@ class _LogoutApi implements AuthApi {
   }
 }
 
+// Simulates a browser that denies localStorage enumeration and removal.
+class _BlockedLogoutStore implements BrowserSessionStore {
+  String? handle = browserRestoreHandle;
+  String? pending;
+  @override
+  String? get pendingLogout => pending ?? (throw const AuthFailure('storage'));
+  @override
+  Future<void> beginLogout(String value) async { pending = value; }
+  @override
+  Future<void> finishLogout({bool allowUnavailable = false}) async {
+    if (!allowUnavailable) throw const AuthFailure('storage');
+    pending = null;
+  }
+  @override
+  Future<String?> read() async => handle;
+  @override
+  Future<void> write(String value) async { handle = value; }
+  @override
+  Future<void> clear() async { handle = null; }
+}
+
+class _BlockedRecoveryApi implements AuthApi {
+  bool reachable = false, absent = false, cleanupConfirmed = false;
+  String current = _handle;
+  final paths = <String>[];
+  final logoutTargets = <String?>[];
+  static const replacement = 'web.customer1.87654321-4321-4321-8321-cba987654321';
+  static const user = {'id':'customer1','email':'customer@example.com','role':'CUSTOMER'};
+  @override
+  Future<AuthReply> call(String path, {String method = 'GET',
+      Map<String, Object?>? body, String? token}) async {
+    paths.add(path);
+    if (!reachable) throw const AuthFailure('unavailable');
+    if (path == '/api/v1/auth/session') {
+      return AuthReply({'session':absent?null:current,'offlineCleanupConfirmed':cleanupConfirmed});
+    }
+    if (path == '/api/v1/auth/logout') {
+      logoutTargets.add(token);
+      if(token!=current)return const AuthReply({'ok':true,'outcome':'superseded'});
+      absent=true;
+      return const AuthReply({'ok':true,'outcome':'expired'});
+    }
+    if (path == '/api/v1/auth/login') {
+      return const AuthReply({'user':user},token:replacement);
+    }
+    if (path == '/api/v1/me') {
+      expect(token,replacement);
+      return const AuthReply({'user':user},token:replacement);
+    }
+    throw StateError('Unexpected request');
+  }
+}
+
 void main() {
   test('platform reports whether custom Android channels are available', () {
     expect(NativeChannel.available, !kIsWeb);
@@ -120,6 +173,24 @@ void main() {
     expect(reloaded.pendingLogout, isNull);
   });
 
+  test('durable logout intents are independent per login generation',()async{
+    const replacement='web.customer1.87654321-4321-4321-8321-cba987654321';
+    final first=defaultSessionStore() as BrowserSessionStore;
+    final next=defaultSessionStore() as BrowserSessionStore;
+    await first.beginLogout(_handle);
+    await next.beginLogout(replacement);
+    try{
+      final recovered=defaultSessionStore() as BrowserSessionStore;
+      expect(recovered.pendingLogout,_handle);
+      await recovered.finishLogout();
+      expect(recovered.pendingLogout,replacement);
+      await recovered.finishLogout();
+      expect(recovered.pendingLogout,isNull);
+    }finally{
+      await first.finishLogout();
+      await next.finishLogout();
+    }
+  });
   testWidgets('Admin is not available on Web even with injected fixtures',
       (tester) async {
     final api = _FixtureApi();
@@ -286,6 +357,77 @@ void main() {
     }finally{
       await store.finishLogout();
     }
+  });
+
+  testWidgets('blocked logout storage prevents auto restore but explicit verified clear permits fresh login', (tester) async {
+    final store = _BlockedLogoutStore(), api = _BlockedRecoveryApi();
+    await tester.pumpWidget(MaterialApp(home:AuthGate(admin:false,api:api,store:store,
+      builder:(account,token,api,logout,onError)=>Text(account.id))));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextFormField),findsNothing);
+    expect(api.paths,isEmpty);
+    await tester.tap(find.text('Thử lại'));
+    await tester.pumpAndSettle();
+    expect(api.paths,isEmpty);
+    await tester.tap(find.text('Xóa phiên trên thiết bị'));
+    await tester.pumpAndSettle();
+    expect(store.pending,browserRestoreHandle);
+    expect(find.byType(TextFormField),findsNothing);
+    api.reachable=true;
+    await tester.tap(find.text('Thử lại'));
+    await tester.pumpAndSettle();
+    expect(api.paths,['/api/v1/auth/session']);
+    await tester.tap(find.text('Xóa phiên trên thiết bị'));
+    await tester.pumpAndSettle();
+    expect(store.pending,isNull);
+    expect(find.widgetWithText(FilledButton,'Đăng nhập'),findsOneWidget);
+    await tester.enterText(find.byType(TextFormField).first,'customer@example.com');
+    await tester.enterText(find.byType(TextFormField).last,'fixture-password');
+    final submit=find.widgetWithText(FilledButton,'Đăng nhập');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(find.text('customer1'),findsOneWidget);
+    expect(store.handle,_BlockedRecoveryApi.replacement);
+    expect(api.paths,['/api/v1/auth/session','/api/v1/auth/session','/api/v1/auth/logout',
+      '/api/v1/auth/login','/api/v1/me']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('blocked logout storage still requires confirmed orphan cleanup', (tester) async {
+    final store = _BlockedLogoutStore();
+    final api = _BlockedRecoveryApi()..reachable=true..absent=true;
+    await tester.pumpWidget(MaterialApp(home:AuthGate(admin:false,api:api,store:store,
+      builder:(account,token,api,logout,onError)=>Text(account.id))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Xóa phiên trên thiết bị'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextFormField),findsNothing);
+    expect(store.pending,browserRestoreHandle);
+    api.cleanupConfirmed=true;
+    await tester.tap(find.text('Xóa phiên trên thiết bị'));
+    await tester.pumpAndSettle();
+    expect(store.pending,isNull);
+    expect(find.widgetWithText(FilledButton,'Đăng nhập'),findsOneWidget);
+    expect(api.paths,['/api/v1/auth/session','/api/v1/auth/session']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('explicit device clear selects current cookie instead of unremovable old intent', (tester) async {
+    final store = _BlockedLogoutStore()..pending=_handle;
+    final api = _BlockedRecoveryApi()..reachable=true..current=_BlockedRecoveryApi.replacement;
+    await tester.pumpWidget(MaterialApp(home:AuthGate(admin:false,api:api,store:store,
+      builder:(account,token,api,logout,onError)=>Text(account.id))));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextFormField),findsNothing);
+    expect(api.logoutTargets,[_handle]);
+    await tester.tap(find.text('Xóa phiên trên thiết bị'));
+    await tester.pumpAndSettle();
+    expect(api.logoutTargets,[_handle,_BlockedRecoveryApi.replacement]);
+    expect(api.paths,['/api/v1/auth/logout','/api/v1/auth/session','/api/v1/auth/logout']);
+    expect(api.absent,isTrue);
+    expect(find.widgetWithText(FilledButton,'Đăng nhập'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('Web cannot enable the APK update gate', (tester) async {

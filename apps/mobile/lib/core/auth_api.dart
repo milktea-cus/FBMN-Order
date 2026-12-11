@@ -38,12 +38,25 @@ Future<void> rotateSession(SessionStore store, String expected, String token) as
 class CheckoutAttempt extends ChangeNotifier {
   Map<String,Object?>? _pending;
   Map<String,Object?>? get pending => _pending;
-  bool _sending = false, _closed = false;
+  bool _sending = false, _closed = false, _switchFenced = false;
   bool get sending => _sending;
+
+  // Synchronous admission fence: no checkout may start during an async NPP
+  // selection write. An ambiguous or sending order always takes precedence.
+  bool tryFenceForSwitch() {
+    if (_closed || _switchFenced || _sending || _pending != null) return false;
+    _switchFenced = true;
+    return true;
+  }
+
+  void releaseSwitchFence() {
+    if (!_closed) _switchFenced = false;
+  }
 
   Future<Map<String,dynamic>> submit(Map<String,Object?> payload,
       Future<Map<String,dynamic>> Function(Map<String,Object?>) dispatch) async {
     if (_closed) throw const AuthFailure('session_changed');
+    if (_switchFenced) throw const AuthFailure('session_check');
     if (_sending || (_pending != null && !mapEquals(_pending,payload))) {
       throw const AuthFailure('order_conflict');
     }
