@@ -53,7 +53,7 @@ export async function startApi(inputEnv: NodeJS.ProcessEnv) {
     if(otpWebhook&&await otpWebhook(req,res,send))return true;
     if(relayRoutes&&await relayRoutes(req,res,send))return true;
     return routes?routes(req,res,send):false;
-  }, release);
+  }, release,connector?()=>connector.runNow():undefined);
   server.listen(config.port, "0.0.0.0", () => console.log("FBMN API listening"));
   server.on("error", () => {
     console.error("API listener failed");

@@ -124,13 +124,32 @@ export async function prepareConnector(db:PrismaClient,c:ConnectorConfig){
   });
 }
 class Unauthorized extends Error{}
+class ControlHttpFailure extends Error{
+  constructor(readonly status:number){super("Control Connector HTTP failure");}
+}
+class ControlTransportFailure extends Error{}
+export class ConnectorCycleFailure extends Error{
+  constructor(readonly phase:string,readonly kind:string,readonly status?:number,readonly code?:string){
+    super("Control Connector cycle failed");
+  }
+}
+const dbCodes=new Set(["P1000","P1001","P1002","P1008","P1010","P1017","P2021","P2022","P2024","P2028","P2034",
+  "SQLITE_AUTH","SQLITE_BUSY","SQLITE_LOCKED","SQLITE_ERROR","LIBSQL_AUTH","HRANA_PROTO_ERROR","FETCH_FAILED","ECONNRESET","ECONNREFUSED","ETIMEDOUT"]);
+function cycleFailure(phase:string,error:unknown){
+  if(error instanceof Unauthorized)return new ConnectorCycleFailure(phase,"unauthorized",401);
+  if(error instanceof ControlHttpFailure)return new ConnectorCycleFailure(phase,"http",error.status);
+  if(error instanceof ControlTransportFailure)return new ConnectorCycleFailure(phase,"transport");
+  const code=error&&typeof error==="object"&&"code" in error&&typeof error.code==="string"&&dbCodes.has(error.code)?error.code:undefined;
+  return new ConnectorCycleFailure(phase,code?"database":"operation",undefined,code);
+}
 type Auth={credentialId:string;generation:number;secret:string};
 function auth(c:ConnectorConfig,s:ControlConnectorState):Auth{
   return {credentialId:s.credentialId,generation:s.generation,secret:unbox(c,s.credentialId,s.credentialBox)};
 }
 async function responseObject(response:Response):Promise<Record<string,unknown>>{
   if(response.status===401){await response.body?.cancel();throw new Unauthorized();}
-  if(!response.ok||!response.body||response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()!=="application/json"){
+  if(!response.ok){await response.body?.cancel().catch(()=>{});throw new ControlHttpFailure(response.status);}
+  if(!response.body||response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()!=="application/json"){
     await response.body?.cancel();throw invalid();
   }
   const reader=response.body.getReader();const chunks:Buffer[]=[];let size=0;
@@ -149,11 +168,14 @@ async function call(c:ConnectorConfig,endpoint:Endpoint,a:Auth,payload:Record<st
   const requestId=randomUUID();
   const header={protocolVersion:1,instanceId:c.instanceId,requestId,credentialId:a.credentialId,generation:a.generation};
   const timeout=AbortSignal.timeout(8000);
-  const response=await transport(c.origin+prefix+endpoint,{
-    method:"POST",headers:{Authorization:"Bearer "+a.secret,"Content-Type":"application/json",Accept:"application/json"},
-    body:JSON.stringify({...header,...payload}),redirect:"error",cache:"no-store",
-    signal:signal?AbortSignal.any([signal,timeout]):timeout
-  });
+  let response:Response;
+  try{
+    response=await transport(c.origin+prefix+endpoint,{
+      method:"POST",headers:{Authorization:"Bearer "+a.secret,"Content-Type":"application/json",Accept:"application/json"},
+      body:JSON.stringify({...header,...payload}),redirect:"error",cache:"no-store",
+      signal:signal?AbortSignal.any([signal,timeout]):timeout
+    });
+  }catch{throw new ControlTransportFailure();}
   const result=await responseObject(response);
   exact(result,[...Object.keys(header),"ok",...(endpoint==="poll"?["command"]:endpoint==="rotate"?["nextCredentialId"]:[])]);
   if(result.ok!==true||Object.entries(header).some(([k,v])=>result[k]!==v))throw invalid();
@@ -207,17 +229,23 @@ async function ack(db:PrismaClient,c:ConnectorConfig,a:Auth,transport:typeof fet
   await db.controlCommandReceipt.updateMany({where:{commandId:pending.commandId,fingerprint:pending.fingerprint,acked:false},data:{acked:true}});
 }
 export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transport:typeof fetch=fetch,signal?:AbortSignal){
+  let phase="load";
+  try{
   let state=await db.controlConnectorState.findUniqueOrThrow({where:{id:local}});
   if(state.instanceId!==c.instanceId)throw invalid();
   if(!state.enrolled){
+    phase="enroll";
     await enroll(db,c,state,transport,signal);
     state=await db.controlConnectorState.findUniqueOrThrow({where:{id:local}});
     if(!state.enrolled)throw invalid();
   }
+  phase="rotate";
   await rotate(db,c,state,transport,signal);
   state=await db.controlConnectorState.findUniqueOrThrow({where:{id:local}});
   const a=auth(c,state);
+  phase="ack";
   await ack(db,c,a,transport,signal);
+  phase="snapshot";
   const snapshot=await db.$transaction(async tx=>{
     const access=await tx.nppAccessState.findUniqueOrThrow({where:{id:local}});
     const connector=await tx.controlConnectorState.findUniqueOrThrow({where:{id:local}});
@@ -226,31 +254,67 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
     return {cursor:connector.cursor,paused:access.paused,accessRevision:access.revision,
       owner:owner?owner.user:null,pendingOwner:invite&&invite.expiresAt.getTime()>Date.now()?{commandId:invite.commandId,expiresAt:invite.expiresAt.toISOString()}:null};
   });
+  phase="heartbeat";
   await call(c,"heartbeat",a,{schemaVersion:1,inventory:c.inventory,buildSha:c.buildSha,apiVersion:1,...snapshot},transport,signal);
+  phase="poll";
   const result=await call(c,"poll",a,{cursor:snapshot.cursor},transport,signal);
   if(result.command!==null){
+    phase="apply";
     const receipt=await applyControlCommand(db,c.instanceId,result.command);
+    phase="ack";
     if(!receipt.acked)await ack(db,c,a,transport,signal);
     else await call(c,"ack",a,{commandId:receipt.commandId,revision:receipt.revision,status:receipt.status,errorCode:receipt.errorCode},transport,signal);
   }
+  }catch(error){throw cycleFailure(phase,error);}
+}
+type Cancel=()=>void;
+type Schedule=(delay:number,callback:()=>void)=>Cancel;
+const scheduleTimer:Schedule=(delay,callback)=>{
+  const timer=setTimeout(callback,delay);timer.unref();return ()=>clearTimeout(timer);
+};
+export function startConnectorLoop(run:(signal:AbortSignal)=>Promise<void>,{
+  now=Date.now,schedule=scheduleTimer,onError=(_error:unknown)=>{}
+}:{now?:()=>number;schedule?:Schedule;onError?:(error:unknown)=>void}={}){
+  const controller=new AbortController();
+  let cancel:Cancel|undefined,active:Promise<boolean>|undefined;
+  let nextAt=0,lastOk=false,failures=0;
+  // A timer is an optimization while awake. External requests join the
+  // exact same single flight and cooldown. Check wall clock after resume.
+  function plan(){
+    cancel?.();cancel=undefined;
+    if(!controller.signal.aborted)cancel=schedule(Math.max(0,nextAt-now()),()=>{cancel=undefined;void runNow();});
+  }
+  function runNow():Promise<boolean>{
+    if(controller.signal.aborted)return Promise.resolve(false);
+    if(active)return active;
+    if(now()<nextAt){if(!cancel)plan();return Promise.resolve(lastOk);}
+    cancel?.();cancel=undefined;
+    // Keep a still-running DB operation single-flight even if an HTTP
+    // caller times out. Never replay an uncertain transaction here.
+    active=Promise.resolve().then(()=>run(AbortSignal.any([controller.signal,AbortSignal.timeout(35000)])))
+      .then(()=>{lastOk=true;failures=0;return true;},error=>{
+        lastOk=false;failures=Math.min(failures+1,2);
+        if(!controller.signal.aborted)try{onError(error);}catch{}
+        return false;
+      }).finally(()=>{
+        active=undefined;
+        nextAt=now()+Math.min(45000,15000*2**failures);
+        plan();
+      });
+    return active;
+  }
+  void runNow();
+  return {runNow,stop:async()=>{controller.abort();cancel?.();cancel=undefined;await active;}};
 }
 export function startControlConnector(db:PrismaClient,c:ConnectorConfig){
-  const controller=new AbortController();
-  let timer:ReturnType<typeof setTimeout>|undefined;
-  let active:Promise<void>=Promise.resolve(),failures=0;
-  const tick=()=>{
-    if(controller.signal.aborted)return;
-    active=runConnectorOnce(db,c,fetch,controller.signal).then(()=>{failures=0;}).catch(()=>{
-      // Do not log provider bodies, commands, credential, owner email or secrets.
-      failures=Math.min(failures+1,4);
-      if(!controller.signal.aborted)console.warn("Control Connector unavailable; persistent NPP state retained");
-    }).then(()=>{
-      if(!controller.signal.aborted){
-        timer=setTimeout(tick,Math.min(120000,15000*2**failures)+Math.floor(Math.random()*1000));
-        timer.unref();
-      }
-    });
-  };
-  tick();
-  return {stop:async()=>{controller.abort();if(timer)clearTimeout(timer);await active;}};
+  return startConnectorLoop(signal=>runConnectorOnce(db,c,fetch,signal),{
+    onError:error=>{
+      // Fixed stage, classification and status only. Never provider body,
+      // raw exception, credential, command payload or owner identity.
+      const detail=error instanceof ConnectorCycleFailure?{
+        phase:error.phase,kind:error.kind,...(error.status?{status:error.status}:{}),...(error.code?{code:error.code}:{})
+      }:{phase:"cycle",kind:"operation"};
+      console.warn("Control Connector unavailable; persistent NPP state retained",JSON.stringify(detail));
+    }
+  });
 }
