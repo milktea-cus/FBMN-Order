@@ -3,8 +3,8 @@
 import base64, hashlib, http.client, json, os, pathlib, re, secrets, subprocess, sys, tempfile, urllib.parse, urllib.request, urllib.error
 ROOT=pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0,str(ROOT/"infra/instance"))
-from release_policy import api,verify_environment,verify_reviewed_main
-from manifest import load_json,validate_instance
+from release_policy import api,verify_environment,verify_reviewed_main,inventory
+from manifest import load_json,validate_instance,validate_platform
 REPO="milktea-cus/FBMN-Order"
 HASH=re.compile(r"[a-f0-9]{64}")
 SHA=re.compile(r"[a-f0-9]{40}")
@@ -58,7 +58,7 @@ def oidc(mode):
 def request(method,path,mode,body=None,expected=(200,)):
     need(CHANNEL in TARGETS and ORIGIN==TARGETS[CHANNEL][0] and path in
          ("/internal/v1/verify","/internal/v1/"+CHANNEL+"/signing") and mode=="bootstrap","invalid_path")
-    h={"Accept":"application/json","Accept-Encoding":"identity","Authorization":"Bearer "+oidc(mode)}
+    h={"Accept":"application/json","Accept-Encoding":"identity","User-Agent":"FBMN-signer-bootstrap/1.0","Authorization":"Bearer "+oidc(mode)}
     if body is not None:
         body=json.dumps(body,separators=(",",":")).encode()
         h.update({"Content-Type":"application/json","Content-Length":str(len(body))})
@@ -125,6 +125,53 @@ def bootstrap(directory):
     print("FBMN "+CHANNEL+" durable signer SHA-256: "+signer,flush=True)
 
 
+def verify_commissioned_instance(instance, platform, trusted, contract):
+    """First NPP APK distribution, not a general production activation.
+
+    The historical independently protected commissioning target is allowed
+    only with the precise seven then-unknown public fields. Each completed
+    value is pinned to the already commissioned instance/role contract.
+    All other fields and protected inventory must agree. Live runtime checks
+    and the provider-side exact-main publish authorization are still required.
+    """
+    validate_instance(instance, complete=True)
+    old = validate_instance(trusted["target"])
+    t = contract["targets"]["admin"]
+    proof = contract["adminCommissioning"]
+    pins = {
+        "backend": {"apiOrigin": proof["apiOrigin"]},
+        "cloudflare": {
+            "imageWorker": urllib.parse.urlsplit(proof["imageOrigin"]).hostname.split(".")[0],
+            "imageOrigin": proof["imageOrigin"],
+            "releaseWorker": t["worker"], "releaseOrigin": t["origin"],
+        },
+        "admin": {"signerSha256": contract["signerFingerprints"]["admin"]},
+        "connector": {"origin": platform["control"]["origin"]},
+    }
+    need(instance["repository"] == {**contract["repository"], "issue": 2}
+         and instance["instanceId"] == t["instanceId"]
+         and instance["cloudflare"]["accountId"] == contract["accountId"]
+         and instance["cloudflare"]["releaseBucket"] == t["bucket"]
+         and instance["admin"]["applicationId"] == t["applicationId"],
+         "commissioned_target_mismatch")
+    for group, fields in pins.items():
+        need(all(instance[group][key] == value and value is not None
+                 for key, value in fields.items()), "commissioned_target_mismatch")
+    commissioning = json.loads(json.dumps(instance))
+    for group, fields in pins.items():
+        for key in fields:
+            commissioning[group][key] = None
+    # Never accept partial/mixed unknown fields, different resources, or
+    # invented inventory. This compatibility is limited to the old exact
+    # commissioning shape, not an arbitrary protected policy fallback.
+    need(old == instance or (not instance["productionEnabled"]
+         and not instance["connector"]["enabled"] and old == commissioning),
+         "protected_target_mismatch")
+    observed = trusted["inventory"]
+    need(observed == inventory(old) or observed == inventory(instance),
+         "protected_inventory_mismatch")
+
+
 def authorize(env,event,get=api):
     sha=env.get("GITHUB_SHA","")
     actor=env.get("GITHUB_ACTOR","")
@@ -144,7 +191,18 @@ def authorize(env,event,get=api):
     trusted=verify_environment("repos/"+REPO,"fbmn-instance-production",get)
     need(instance["instanceId"]=="fbmn-order" and instance["productionEnabled"] is False and
          instance["repository"]=={"fullName":REPO,"id":1487165614,"ownerId":301684921,"ownerType":"User","releaseActorId":301684921,"issue":2}
-         and instance["admin"]["applicationId"]=="vn.fbmn.sales" and trusted["target"]==instance,"protected_target_mismatch")
+         and instance["admin"]["applicationId"]=="vn.fbmn.sales","protected_target_mismatch")
+    if channel=="customer-app":
+        platform=validate_platform(load_json(ROOT/"config/platform.json"))
+        contract=load_json(ROOT/"infra/apk-release/signing-contract.json")
+        customer=platform["customer"]
+        need(customer["releaseRepository"]==contract["repository"] and
+             customer["applicationId"]==contract["targets"]["customer-app"]["applicationId"] and
+             customer["signerSha256"] is None and customer["playReleaseEnabled"] is False,
+             "customer_app_signer_already_pinned")
+        verify_commissioned_instance(instance,platform,trusted,contract)
+    else:
+        need(trusted["target"]==instance,"protected_target_mismatch")
     verify_reviewed_main(instance["repository"],env,instance["admin"]["applicationId"],get)
     return channel
 
