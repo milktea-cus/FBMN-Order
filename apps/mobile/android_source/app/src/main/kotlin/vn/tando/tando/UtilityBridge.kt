@@ -1,6 +1,10 @@
 package vn.tando.tando
 
 import android.app.Activity
+import android.graphics.Bitmap
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
 import android.content.Intent
 import android.content.ClipData
 import androidx.core.content.FileProvider
@@ -83,6 +87,37 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
                             activity.startActivity(Intent(Intent.ACTION_VIEW, uri))
                             result.success(null)
                         } catch (_: Exception) { result.error("contact_unavailable", null, null) }
+                    }
+                }
+                "customerInviteQr", "shareCustomerInvite" -> {
+                    val link = call.argument<String>("link")
+                    if (activity.packageName != BuildConfig.FBMN_ADMIN_APPLICATION_ID || link == null ||
+                        link.length > 320 || !Regex("^https://[a-z0-9.-]+/npp/[A-Z0-9][A-Z0-9_-]{2,47}$").matches(link)) {
+                        result.error("invalid_invite", null, null)
+                    } else {
+                        try {
+                            if (call.method == "shareCustomerInvite") {
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, link)
+                                }
+                                activity.startActivity(Intent.createChooser(intent, "Mời khách hàng"))
+                                result.success(null)
+                            } else {
+                                val matrix = QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, 512, 512,
+                                    mapOf(EncodeHintType.MARGIN to 4))
+                                val pixels = IntArray(matrix.width * matrix.height) { index ->
+                                    if (matrix[index % matrix.width, index / matrix.width]) android.graphics.Color.BLACK
+                                    else android.graphics.Color.WHITE
+                                }
+                                val bitmap = Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.ARGB_8888)
+                                try {
+                                    val bytes = ByteArrayOutputStream()
+                                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes))
+                                    result.success(bytes.toByteArray())
+                                } finally { bitmap.recycle() }
+                            }
+                        } catch (_: Exception) { result.error("invite_unavailable", null, null) }
                     }
                 }
                 "shareOrder" -> {

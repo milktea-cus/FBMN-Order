@@ -9,6 +9,7 @@ import 'account_panel.dart';
 import 'admin_order_panel.dart';
 import 'crm_panel.dart';
 import 'staff_panel.dart';
+import 'customer_invite_panel.dart';
 import 'notification_panel.dart';
 import 'auth_api.dart';
 import 'auth_gate.dart';
@@ -249,6 +250,11 @@ class _FoundationShellState extends State<_FoundationShell> {
                         leading:const Icon(Icons.groups_outlined),title:const Text('Quản lý nhân viên'),
                         subtitle:const Text('Mời, khóa và phân công khách hàng'),trailing:const Icon(Icons.chevron_right),
                         onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StaffManagementPanel(client:adminClient,sessionError:widget.sessionError))))),
+                      if (widget.account.adminRole=='OWNER') Card(child:ListTile(
+                        leading:const Icon(Icons.qr_code_2),title:const Text('Mời khách hàng'),
+                        subtitle:const Text('Mã nhà phân phối, link và QR'),trailing:const Icon(Icons.chevron_right),
+                        onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>CustomerInvitePanel(
+                          api:widget.api,token:widget.token,sessionError:widget.sessionError))))),
                       Text('Thiết lập cửa hàng',style:Theme.of(context).textTheme.titleSmall),
                       Card(child:ContactSettings(api:widget.api,token:widget.token,sessionError:widget.sessionError)),
                       Card(child:ListTile(leading:const Icon(Icons.dashboard_customize_outlined),

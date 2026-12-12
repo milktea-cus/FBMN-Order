@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {mkdtempSync,rmSync} from "node:fs";
+import {mkdtempSync,rmSync,readFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {randomBytes,randomUUID} from "node:crypto";
@@ -10,9 +10,13 @@ import {createAuthRoutes} from "../src/auth-routes";
 import {NeonAuth} from "../src/neon-auth";
 import {spawnSync} from "node:child_process";
 import {createDb} from "../src/db";
-import {readConnectorConfig,prepareConnector,runConnectorOnce,type ConnectorConfig} from "../src/control-connector";
+import {readConnectorConfig,prepareConnector,runConnectorOnce,getCustomerInvitation,customerLinkOrigin,type ConnectorConfig} from "../src/control-connector";
 import {applyControlCommand,claimControlOwner} from "../src/control-commands";
 
+test("Invitation origin agrees with shared Customer build pin",()=>{
+  const platform=JSON.parse(readFileSync(join(__dirname,"../../../config/platform.json"),"utf8"));
+  assert.equal(customerLinkOrigin,platform.customer.resolverOrigin);
+});
 const token=()=>randomBytes(32).toString("base64url");
 function fixture(id:string):ConnectorConfig{
   const env={NODE_ENV:"test",FBMN_INSTANCE_ID:id,FBMN_BUILD_SHA:"a".repeat(40),FBMN_CONTROL_ORIGIN:"https://control.example.com",
@@ -60,6 +64,7 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
   const queued=new Map<string,ReturnType<typeof cmd>>();
   const receipts=new Map<string,string>();
   let dropEnroll=true,dropRotate=true,dropAck=false,outage=false;
+  let invitation:unknown={code:"ABC-123",revision:1,link:customerLinkOrigin+"/npp/ABC-123"};
   const transport:typeof fetch=async(input,init)=>{
     if(outage)throw Error("offline");
     assert.equal(init?.redirect,"error");assert.equal(init?.method,"POST");
@@ -88,6 +93,7 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
       return json();
     }
     if(endpoint==="confirm")return json();
+    if(endpoint==="customer-invite")return json({invite:invitation});
     if(endpoint==="poll")return json({command:queued.get(instanceId)??null});
     if(endpoint==="ack"){
       const key=instanceId+":"+body.commandId,val=JSON.stringify([body.revision,body.status,body.errorCode]);
@@ -125,6 +131,13 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
     assert.equal((await a.nppAccessState.findUniqueOrThrow({where:{id:"local"}})).paused,false);
     assert.equal((await a.controlCommandReceipt.findUniqueOrThrow({where:{commandId:resume.commandId}})).acked,false);
     await runConnectorOnce(a,ca,transport);
+    assert.deepEqual(await getCustomerInvitation(a,ca,owner,transport),invitation);
+    invitation={code:"ABC-123",revision:1,link:"https://links.example.com/npp/ABC-123"};
+    await assert.rejects(getCustomerInvitation(a,ca,owner,transport));
+    invitation={code:"ABC-123",revision:1,link:customerLinkOrigin+"/npp/OTHER"};
+    await assert.rejects(getCustomerInvitation(a,ca,owner,transport));
+    invitation=null;assert.equal(await getCustomerInvitation(a,ca,owner,transport),null);
+    outage=true;await assert.rejects(getCustomerInvitation(a,ca,owner,transport));outage=false;
     assert.equal((await applyControlCommand(a,ca.instanceId,resume)).status,"APPLIED");
     await assert.rejects(applyControlCommand(a,ca.instanceId,{...resume,type:"PAUSE"}));
     assert.equal((await b.nppAccessState.findUniqueOrThrow({where:{id:"local"}})).paused,true);
