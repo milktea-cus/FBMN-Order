@@ -18,12 +18,12 @@ class SignerBootstrapTest(unittest.TestCase):
             self.assertEqual(runner.TARGETS[role][1],"fbmn-"+role)
     def test_restore_real_keytool(self):
         with tempfile.TemporaryDirectory() as d:
-            with patch.object(runner,"CHANNEL","admin"),patch.object(runner,"ALIAS","fbmn-admin"),patch.object(runner,"LABEL","FBMN Sales"):
+            with patch.object(runner,"CHANNEL","customer-app"),patch.object(runner,"ALIAS","fbmn-customer-app"),patch.object(runner,"LABEL","FBMN Customer App Signing"):
                 signer=runner
                 state={}
                 def req(method,path,mode,body=None,expected=(200,)):
                     if path=="/internal/v1/verify":
-                        return 200,{"ok":True,"wrapKeysReady":True,"mode":mode,"channel":"admin","sourceSha":"a"*40,"signingInitialized":bool(state),"backupInitialized":bool(state)}
+                        return 200,{"ok":True,"wrapKeysReady":True,"mode":mode,"channel":"customer-app","sourceSha":"a"*40,"signingInitialized":bool(state),"backupInitialized":bool(state)}
                     if method=="GET":
                         return (200,state) if state else (404,{"error":"signing_missing"})
                     self.assertFalse(state)

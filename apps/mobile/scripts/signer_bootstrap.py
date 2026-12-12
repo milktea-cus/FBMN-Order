@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bootstrap isolated Admin and Customer upload identities; never sign or publish an app here."""
+"""Bootstrap isolated Admin, Customer app-signing and Customer upload identities; never sign or publish an app here."""
 import base64, hashlib, http.client, json, os, pathlib, re, secrets, subprocess, sys, tempfile, urllib.parse, urllib.request, urllib.error
 ROOT=pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0,str(ROOT/"infra/instance"))
@@ -9,7 +9,7 @@ REPO="milktea-cus/FBMN-Order"
 HASH=re.compile(r"[a-f0-9]{64}")
 SHA=re.compile(r"[a-f0-9]{40}")
 CHANNEL=ORIGIN=ALIAS=LABEL=""
-TARGETS={"admin": ["https://fbmn-order-admin-release.milktea-cus.workers.dev","fbmn-admin","FBMN Sales"],"customer-upload": ["https://fbmn-customer-upload-signing.milktea-cus.workers.dev","fbmn-customer-upload","FBMN Customer Upload"]}
+TARGETS={"admin": ["https://fbmn-order-admin-release.milktea-cus.workers.dev","fbmn-admin","FBMN Sales"],"customer-upload": ["https://fbmn-customer-upload-signing.milktea-cus.workers.dev","fbmn-customer-upload","FBMN Customer Upload"],"customer-app": ["https://fbmn-customer-app-signing.milktea-cus.workers.dev","fbmn-customer-app","FBMN Customer App Signing"]}
 def need(ok, code):
     if not ok:
         raise ValueError(code)

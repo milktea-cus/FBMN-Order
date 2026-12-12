@@ -36,6 +36,15 @@
       "worker": "fbmn-customer-upload-signing",
       "origin": "https://fbmn-customer-upload-signing.milktea-cus.workers.dev",
       "secretName": "FBMN_CUSTOMER_UPLOAD_WRAP_KEY"
+    },
+    "customer-app": {
+      "instanceId": "fbmn-customer",
+      "applicationId": "vn.fbmn.order",
+      "bucket": "fbmn-customer-app-signing",
+      "backupBucket": "fbmn-customer-app-signing-backup",
+      "worker": "fbmn-customer-app-signing",
+      "origin": "https://fbmn-customer-app-signing.milktea-cus.workers.dev",
+      "secretName": "FBMN_CUSTOMER_APP_WRAP_KEY"
     }
   },
   "signerFingerprints": {
