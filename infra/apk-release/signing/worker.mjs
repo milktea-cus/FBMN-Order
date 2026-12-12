@@ -113,6 +113,12 @@ export function handler(config,auth=authorize){
   if(!claimsAllowed(claims,policy))return json({error:'unauthorized',stage:reason},401);
   if(verify){
    await wrappingKey(env,policy);
+   // A pinned Customer signer may repair one absent replica on authorized
+   // publish readiness only. It can never bootstrap a replacement key.
+   if(ch==='customer-app'&&policy.mode==='publish'){
+    const restored=await loadSigning(bucket,env,ch,policy,true);
+    if(!restored)return error(503,'signing_missing');
+   }
    return json({ok:true,channel:ch,sourceSha:policy.sourceSha,mode:policy.mode,wrapKeysReady:true,
    signerSha256:policy.mode==='bootstrap'?null:signerFingerprint(policy),
    signingInitialized:!!await bucket.head(signingKey(ch)),backupInitialized:!!await backup.head(signingKey(ch))});

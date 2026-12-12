@@ -1,6 +1,15 @@
-# FBMN release policy — LOT 01
+# FBMN release policy — LOT 01 and approved LOT 06E Customer APK exception
 
-## Separation and safety boundary
+## LOT 06E — temporary Customer direct APK (approved 12 December 2026)
+
+Issue #2 authorizes the canonical FBMN-Order repository to publish a temporary Customer APK before Play availability. This supersedes the original LOT 01 preflight-only / Play-only distribution rule for this specific path, not for legacy jobs or NPP clones.
+
+- Use `/apk publish customer-app <exact-main-sha>` on the open master issue by the authorized owner. The reviewed `.github/workflows/apk-release.yml` validates protected platform policy, exact PR/main CI, live resolver/relay and public Firebase identity. The distinct Worker must be in exact-SHA publish mode with matching private R2 primary/backup markers, wrapping secret and OIDC audience; immutable artifact staging, signature/package/hash verification and public download readback precede completion.
+- `vn.fbmn.order` uses the permanent app-signing fingerprint recorded in `config/platform.json` and `infra/apk-release/signing-contract.json`, not the separate upload key. Direct APK uses an even versionCode and Play-compatible scaffold with no installer permission or updater provider. Later Play release uses a higher versionCode and the same app-signing certificate via PEPK import; the AAB is signed by the independent upload key. `playReleaseEnabled` remains false. Verify an actual device in-place Play update before claiming migration complete.
+- Both encrypted copies are private. For the pinned Customer signer, bootstrap is disabled permanently. An authorized publish readiness check can repair a missing single replica from the matching authenticated surviving ciphertext, without returning key material in its readiness receipt; if neither copy exists, the signer differs, or both copies disagree, refuse signing. Never regenerate the key. Keep the wrapping secret recoverable. After release, switch the Worker back to serve mode, which cannot return signing material.
+- The existing signing architecture restores the key only inside an exact-main protected GitHub-hosted signing job's temporary directory. A compromised authorized runner is still a key-custody risk; this is not an HSM/non-exportable remote signer. No keys/passwords in artifacts, logs, or repositories. Changing to an artifact-bound remote signing service is a separate architecture change.
+
+## Separation and safety boundary (original LOT 01 baseline)
 
 The existing API, DB, PWA and Admin APK workflow files now run only a read-only preflight. There is one separate Customer Play preflight, restricted to the canonical FBMN-Order repository and owner. No workflow in this LOT can upload an artifact, access a provider secret, mint a provider OIDC credential, run a migration or deploy. The old Tân Đô runners and compatibility helpers remain only as regression references; the previous recipes are available in Git history at main revision `4a93f4875e80e813a17ee3cc9bcc0774d17e6272`. Do not reactivate them by copying a historical workflow.
 

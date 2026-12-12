@@ -5,7 +5,7 @@ import {handler} from './signing/worker.mjs';
 import {marker,validPolicy,audience,INSTANCE_MARKER,signerFingerprints} from './signing/instance-policy.mjs';
 import {claimsAllowed} from './signing/oidc.mjs';
 const c=JSON.parse(readFileSync(new URL('./signing-contract.json',import.meta.url),'utf8')),sha='a'.repeat(40);
-const policy=channel=>({schemaVersion:1,channel,accountId:c.accountId,repository:c.repository,environment:c.environment,...c.targets[channel],mode:'bootstrap',sourceSha:sha});
+const policy=channel=>({schemaVersion:1,channel,accountId:c.accountId,repository:c.repository,environment:c.environment,...c.targets[channel],mode:channel==='customer-app'?'publish':'bootstrap',sourceSha:sha});
 function claims(p){const now=Math.floor(Date.now()/1000);return {iss:'https://token.actions.githubusercontent.com',aud:audience(p,'issue_comment'),sub:'repo:'+p.repository.fullName+':environment:'+p.environment,repository:p.repository.fullName,repository_id:String(p.repository.id),repository_owner_id:String(p.repository.ownerId),actor_id:String(p.repository.releaseActorId),run_attempt:'1',runner_environment:'github-hosted',ref_type:'branch',workflow_sha:sha,sha,ref:'refs/heads/main',event_name:'issue_comment',workflow_ref:p.repository.fullName+'/.github/workflows/apk-release.yml@refs/heads/main',environment:p.environment,run_id:'123',iat:now,nbf:now-1,exp:now+300};}
 class Bucket{
  rows=new Map();
@@ -25,7 +25,7 @@ test('both exact isolated signer policies: cross-audience, SHA, repo, binding an
  assert.equal((await handler(b,async()=>claims(b))(req(b,'/health'),e)).status,503);
  assert.equal((await handler({...a,mode:'disabled'},async()=>claims(a))(req(a,'/internal/v1/admin/signing'),e)).status,403);
 });
-for(const ch of ['admin','customer-upload','customer-app'])test(ch+' creates two encrypted immutable copies, recovers interruption and never publishes',async()=>{
+for(const ch of ['admin','customer-upload'])test(ch+' creates two encrypted immutable copies, recovers interruption and never publishes',async()=>{
  const p=policy(ch),e=await env(p),h=handler(p,async()=>claims(p)),path='/internal/v1/'+ch+'/signing',key='_private/signing/'+ch+'.json',fixture={p12:'ZmFrZQ==',password:'c'.repeat(48),signerSha256:'b'.repeat(64)};
  assert.equal((await handler(p,async()=>null)(req(p,path,'PUT',fixture),e)).status,401);
  assert.equal((await h(req(p,path),e)).status,404);
@@ -49,6 +49,7 @@ test('Customer app signer is isolated from upload signer and uses its own publis
  assert.notEqual(a.secretName,b.secretName);
  assert.equal(claimsAllowed(claims(b),a),false);
  assert.equal(validPolicy({...a,mode:'prepare'}),false);
+ assert.equal(validPolicy({...a,mode:'bootstrap'}),false);
  assert.ok(validPolicy({...a,mode:'publish'})&&validPolicy({...a,mode:'serve'}));
  assert.notEqual(signerFingerprints['customer-app'],signerFingerprints['customer-upload']);
  assert.equal(signerFingerprints['customer-app'],JSON.parse(readFileSync(new URL('../../config/platform.json',import.meta.url),'utf8')).customer.signerSha256);
@@ -89,10 +90,50 @@ test('prepared keys remain immutable and operation audiences cannot cross',async
  }
 });
 
+// Model the actual commissioned encrypted envelope from the previous Worker.
+const customerKey='_private/signing/customer-app.json';
+const customerFixture={p12:'ZmFrZQ==',password:'c'.repeat(48),signerSha256:signerFingerprints['customer-app']};
+async function customerEnvelope(p,e,fixture=customerFixture){
+ const enc=new TextEncoder(),iv=crypto.getRandomValues(new Uint8Array(12));
+ const raw=Uint8Array.from((await e.SIGNER_WRAP_KEY.get()).match(/../g),s=>parseInt(s,16));
+ const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt']);
+ const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(p.instanceId+':'+p.repository.id+':'+customerKey)},key,enc.encode(JSON.stringify(fixture)));
+ const b64=v=>btoa(String.fromCharCode(...v));
+ return JSON.stringify({schema:1,instanceId:p.instanceId,iv:b64(iv),ciphertext:b64(new Uint8Array(ciphertext))});
+}
+test('pinned Customer readiness repairs one missing replica but never generates another identity',async()=>{
+ const p=policy('customer-app'),e=await env(p),h=handler(p,async()=>claims(p)),verify='/internal/v1/verify',path='/internal/v1/customer-app/signing';
+ assert.equal((await h(req(p,verify),e)).status,503);
+ assert.equal((await h(req(p,path,'PUT',customerFixture),e)).status,403);
+ assert.equal((await handler({...p,mode:'bootstrap'},async()=>claims(p))(req(p,path,'PUT',customerFixture),e)).status,503);
+ const envelope=await customerEnvelope(p,e);
+ for(const [survivor,missing] of [[e.RELEASES,e.SIGNING_BACKUP],[e.SIGNING_BACKUP,e.RELEASES]]){
+  survivor.rows.delete(customerKey);missing.rows.delete(customerKey);
+  await survivor.put(customerKey,envelope);
+  assert.equal((await handler(p,async()=>null)(req(p,verify),e)).status,401);
+  assert.equal(await missing.head(customerKey),null);
+  const res=await h(req(p,verify),e);
+  assert.equal(res.status,200);
+  const receipt=await res.json();
+  assert.equal(receipt.signerSha256,customerFixture.signerSha256);
+  assert.equal(receipt.signingInitialized,true);assert.equal(receipt.backupInitialized,true);
+  assert.equal(receipt.p12,undefined);assert.equal(receipt.password,undefined);
+  assert.equal(await (await missing.get(customerKey)).text(),envelope);
+ }
+ e.SIGNING_BACKUP.rows.delete(customerKey);
+ const wrong=await customerEnvelope(p,e,{...customerFixture,signerSha256:signerFingerprints['customer-upload']});
+ await e.RELEASES.put(customerKey,wrong);
+ assert.equal((await h(req(p,verify),e)).status,500);
+ assert.equal(await e.SIGNING_BACKUP.head(customerKey),null);
+ await e.SIGNING_BACKUP.put(customerKey,envelope);
+ assert.equal((await h(req(p,verify),e)).status,500);
+});
+
 test('direct Customer APK publishes only the pinned app signer, exact channel and even version',async()=>{
- const boot=policy('customer-app'),p={...boot,mode:'publish'},e=await env(boot);
- const path='/internal/v1/customer-app/signing',fixture={p12:'ZmFrZQ==',password:'c'.repeat(48),signerSha256:signerFingerprints['customer-app']};
- assert.equal((await handler(boot,async()=>claims(boot))(req(boot,path,'PUT',fixture),e)).status,201);
+ const p=policy('customer-app'),e=await env(p);
+ const path='/internal/v1/customer-app/signing',fixture=customerFixture;
+ const envelope=await customerEnvelope(p,e);
+ await e.RELEASES.put(customerKey,envelope);await e.SIGNING_BACKUP.put(customerKey,envelope);
  const h=handler(p,async()=>claims(p)),prefix='/internal/v1/customer-app/releases/28';
  assert.equal((await h(req(p,path,'PUT',fixture),e)).status,403);
  assert.equal((await h(req(p,'/internal/v1/customer-app/releases/29/state'),e)).status,400);
