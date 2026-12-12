@@ -1,0 +1,96 @@
+// Compatible Order runtime package. The existing commissioning entrypoint
+// remains unchanged. Only the protected deployment path may explicitly select
+// this entrypoint and enable production. No schema writes or seed here.
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {createClient} from '@libsql/client/web';
+import {validatePlan,runtimeConfig,schemaQuery,canonical} from './first-schema-core.mjs';
+const require=createRequire(import.meta.url);
+const {readPublicProfile,applyPublicProfile}=require('./dist/src/public-runtime.js');
+const {readConfig,readImageOrigin}=require('./dist/src/config.js');
+const {readNeonConfig}=require('./dist/src/neon-auth.js');
+const {readConnectorConfig}=require('./dist/src/control-connector.js');
+const {readCustomerRelayConfig}=require('./dist/src/customer-relay.js');
+const {createFcmSender}=require('./dist/src/push-worker.js');
+const {createWebPushSender,validPushEdgeKey}=require('./dist/src/web-push.js');
+const {createDb}=require('./dist/src/db.js');
+const {createApi}=require('./dist/src/server.js');
+const expectedSchema='33ee840fd3b00a0f568d51b8921e4161d11969c0fdb630295eb560bacdc477fd';
+const fail=()=>Error('order_runtime_refused');
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+export function orderPlan(raw){
+ const p=validatePlan(raw);
+ if(p.instance!=='fbmn-order'||p.sha256!==expectedSchema)throw fail();
+ return p;
+}
+export async function verifyExistingOrderSchema(client,raw){
+ const plan=orderPlan(raw),tx=await client.transaction('read');
+ try{
+  if(!same(canonical((await tx.execute(schemaQuery)).rows),plan.schema))throw fail();
+  const receipts=(await tx.execute('SELECT migration,sha256 FROM "fbmn_schema_receipts" ORDER BY migration')).rows.map(({migration,sha256})=>({migration,sha256}));
+  if(!same(receipts,plan.receipts))throw fail();
+  const rows=(await tx.execute('SELECT id,paused,revision FROM "npp_access_state"')).rows;
+  if(rows.length!==1||rows[0].id!=='local'||rows[0].paused==null||![0,1].includes(Number(rows[0].paused))||
+    rows[0].revision==null||!Number.isSafeInteger(Number(rows[0].revision))||Number(rows[0].revision)<1||
+    (await tx.execute('PRAGMA foreign_key_check')).rows.length)throw fail();
+  await tx.commit();
+  return {paused:Number(rows[0].paused)===1,revision:Number(rows[0].revision)};
+ }finally{tx.close();}
+}
+export function checkedConfig(env,raw,rawProfile,mode){
+ const plan=orderPlan(raw),profile=readPublicProfile(rawProfile);
+ if(!['recovery','business'].includes(mode)||profile.instanceId!==plan.instance||
+   env.FBMN_PRODUCTION_ENABLED!=='true'||
+   (env.FBMN_BUILD_SHA!==undefined&&env.FBMN_BUILD_SHA!==plan.sourceSha)||
+   (env.PORT!==undefined&&env.PORT!=='8080'))throw fail();
+ // Provider DB URL must already be configured. Do not source trusted expected
+ // targets, production permission, or credentials from the public profile.
+ const db=runtimeConfig(env,plan);
+ const configured=applyPublicProfile({...env,NODE_ENV:'production',PORT:'8080',FBMN_BUILD_SHA:plan.sourceSha},profile);
+ const config=readConfig(configured);
+ if(config.url!==db.url||config.authToken!==db.authToken)throw fail();
+ if(mode==='business'){
+  // The scoped token is sent only to the independently deployed Relay.
+  if(configured.FBMN_CUSTOMER_RELAY_ORIGIN!=='https://n2bixfpxboeo1wg6u3kyc1v9.sin.prisma.build')throw fail();
+  readImageOrigin(configured);const auth=readNeonConfig(configured);
+  if(!readConnectorConfig(configured)||!readCustomerRelayConfig(configured)||
+    !createFcmSender(configured.FBMN_ADMIN_FCM_SERVICE_ACCOUNT,fetch,configured.FBMN_ADMIN_FIREBASE_PROJECT_ID)||
+    !validPushEdgeKey(configured.FBMN_WEB_PUSH_EDGE_KEY)||
+    !createWebPushSender(configured.FBMN_WEB_PUSH_VAPID_JWK,fetch,auth.origin))throw fail();
+ }
+ return {configured,config,db};
+}
+export async function startOrderRuntime(mode){
+ const plan=orderPlan(JSON.parse(readFileSync(new URL('./plan.json',import.meta.url),'utf8')));
+ const profile=JSON.parse(readFileSync(new URL('./dist/instance.public.json',import.meta.url),'utf8'));
+ const {configured,config,db}=checkedConfig(process.env,plan,profile,mode);
+ const client=createClient(db);
+ try{await verifyExistingOrderSchema(client,plan);}finally{client.close();}
+ if(mode==='business'){
+  const {startApi}=require('./dist/src/bootstrap.js');
+  await startApi(configured);
+  return;
+ }
+ // Compatible read-only recovery for an already enrolled or populated DB.
+ const prisma=createDb(config);
+ try{
+  const {server,check}=recoveryServer(prisma,plan);
+  await check();server.once('error',()=>{void prisma.$disconnect().finally(()=>process.exit(1));});
+  server.listen(8080,'0.0.0.0',()=>console.log('FBMN_ORDER_RECOVERY_READY'));
+  const stop=()=>server.close(()=>{void prisma.$disconnect().finally(()=>process.exit(0));});
+  process.once('SIGTERM',stop);process.once('SIGINT',stop);
+ }catch(e){await prisma.$disconnect();throw e;}
+}
+export function recoveryServer(prisma,raw){
+ const plan=orderPlan(raw);
+ const check=async()=>{
+  const row=await prisma.nppAccessState.findUnique({where:{id:'local'},select:{id:true}});
+  if(row?.id!=='local')throw fail();
+ };
+ const proof={status:'ready',instance:plan.instance,sourceSha:plan.sourceSha,schemaSha256:plan.sha256,businessEnabled:false};
+ const server=createApi(check,async(req,res,send)=>{
+  if(req.method==='GET'&&req.url==='/api/v1/commissioning'){await check();send(res,200,proof);return true;}
+  send(res,503,{error:'commissioning'});return true;
+ });
+ return {server,check,proof};
+}

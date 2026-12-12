@@ -14,7 +14,7 @@
   "backend": {
     "prismaProjectId": "ljz0slruw02mndemnp92loz2",
     "prismaServiceId": "cps_mzp3zeom4lzm4lze5j4c71y3",
-    "apiOrigin": null,
+    "apiOrigin": "https://mzp3zeom4lzm4lze5j4c71y3.sin.prisma.build",
     "tursoUrl": "libsql://fbmn-order-milktea.aws-ap-southeast-1.turso.io",
     "neonAuthUrl": "https://ep-tiny-boat-bi1044kr.neonauth.c-5.ap-southeast-1.aws.neon.tech/neondb/auth"
   },
@@ -22,22 +22,22 @@
     "accountId": "e29ec156139b3750d875a9c45ed477ec",
     "pagesProject": "fbmn-order",
     "pagesOrigin": "https://fbmn-order.pages.dev",
-    "imageWorker": null,
-    "imageOrigin": null,
+    "imageWorker": "fbmn-order-images",
+    "imageOrigin": "https://fbmn-order-images.milktea-cus.workers.dev",
     "imageBucket": "fbmn-order-images",
-    "releaseWorker": null,
-    "releaseOrigin": null,
+    "releaseWorker": "fbmn-order-admin-release",
+    "releaseOrigin": "https://fbmn-order-admin-release.milktea-cus.workers.dev",
     "releaseBucket": "fbmn-order-admin-releases"
   },
   "admin": {
     "applicationId": "vn.fbmn.sales",
-    "signerSha256": null,
+    "signerSha256": "0f0fd963464a8c92f95d112009e5005e0cd41119d4476327761e088a04d5e177",
     "firebaseProjectId": "fbmn-sales",
     "firebaseAppId": "1:608086822197:android:ac7c19e6dd93bbe0dfd07c"
   },
   "connector": {
     "protocolVersion": 1,
     "enabled": false,
-    "origin": null
+    "origin": "https://rzkrr02qigc09kqiezhjf5lz.sin.prisma.build"
   }
 }

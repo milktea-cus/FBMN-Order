@@ -14,12 +14,12 @@
     "signerSha256": null,
     "firebaseProjectId": "fbmn-order",
     "firebaseAppId": "1:986157743107:android:f95ffcfb0515280c53e236",
-    "resolverOrigin": null,
-    "relayOrigin": null,
-    "uploadSignerSha256": null
+    "resolverOrigin": "https://cfa7z25cak13yhu4ooruzsdw.sin.prisma.build",
+    "relayOrigin": "https://n2bixfpxboeo1wg6u3kyc1v9.sin.prisma.build",
+    "uploadSignerSha256": "725bd199072050fceca64d231ca7cba250b7c6087aa663fa685652d587cf9741"
   },
   "control": {
     "applicationId": "vn.fbmn.control",
-    "origin": null
+    "origin": "https://rzkrr02qigc09kqiezhjf5lz.sin.prisma.build"
   }
 }
