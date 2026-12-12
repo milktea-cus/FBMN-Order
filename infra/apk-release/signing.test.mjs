@@ -5,8 +5,8 @@ import {handler} from './signing/worker.mjs';
 import {marker,validPolicy,audience,INSTANCE_MARKER,signerFingerprints} from './signing/instance-policy.mjs';
 import {claimsAllowed} from './signing/oidc.mjs';
 const c=JSON.parse(readFileSync(new URL('./signing-contract.json',import.meta.url),'utf8')),sha='a'.repeat(40);
-const policy=channel=>({schemaVersion:1,channel,accountId:c.accountId,repository:c.repository,environment:c.environment,...c.targets[channel],mode:channel==='customer-app'?'publish':'bootstrap',sourceSha:sha});
-function claims(p){const now=Math.floor(Date.now()/1000);return {iss:'https://token.actions.githubusercontent.com',aud:audience(p,'issue_comment'),sub:'repo:'+p.repository.fullName+':environment:'+p.environment,repository:p.repository.fullName,repository_id:String(p.repository.id),repository_owner_id:String(p.repository.ownerId),actor_id:String(p.repository.releaseActorId),run_attempt:'1',runner_environment:'github-hosted',ref_type:'branch',workflow_sha:sha,sha,ref:'refs/heads/main',event_name:'issue_comment',workflow_ref:p.repository.fullName+'/.github/workflows/apk-release.yml@refs/heads/main',environment:p.environment,run_id:'123',iat:now,nbf:now-1,exp:now+300};}
+const policy=channel=>({schemaVersion:1,channel,accountId:c.accountId,repository:c.repository,environment:c.environment,...c.targets[channel],mode:channel==='customer-app'?'publish':'bootstrap',sourceSha:sha,authorizedRunId:channel==='customer-app'?'456':channel==='admin'?'123':'234'});
+function claims(p){const now=Math.floor(Date.now()/1000);return {iss:'https://token.actions.githubusercontent.com',aud:audience(p,'issue_comment'),sub:'repo:'+p.repository.fullName+':environment:'+p.environment,repository:p.repository.fullName,repository_id:String(p.repository.id),repository_owner_id:String(p.repository.ownerId),actor_id:String(p.repository.releaseActorId),run_attempt:'1',runner_environment:'github-hosted',ref_type:'branch',workflow_sha:sha,sha,ref:'refs/heads/main',event_name:'issue_comment',workflow_ref:p.repository.fullName+'/.github/workflows/apk-release.yml@refs/heads/main',environment:p.environment,run_id:p.authorizedRunId,iat:now,nbf:now-1,exp:now+300};}
 class Bucket{
  rows=new Map();
  async head(k){return this.rows.get(k)??null;}
@@ -23,7 +23,7 @@ test('both exact isolated signer policies: cross-audience, SHA, repo, binding an
  assert.equal(validPolicy({...a,bucket:b.bucket}),false);
  const e=await env(a);
  assert.equal((await handler(b,async()=>claims(b))(req(b,'/health'),e)).status,503);
- assert.equal((await handler({...a,mode:'disabled'},async()=>claims(a))(req(a,'/internal/v1/admin/signing'),e)).status,403);
+ assert.equal((await handler({...a,mode:'disabled',authorizedRunId:null},async()=>claims(a))(req(a,'/internal/v1/admin/signing'),e)).status,403);
 });
 for(const ch of ['admin','customer-upload'])test(ch+' creates two encrypted immutable copies, recovers interruption and never publishes',async()=>{
  const p=policy(ch),e=await env(p),h=handler(p,async()=>claims(p)),path='/internal/v1/'+ch+'/signing',key='_private/signing/'+ch+'.json',fixture={p12:'ZmFrZQ==',password:'c'.repeat(48),signerSha256:'b'.repeat(64)};
@@ -48,12 +48,15 @@ test('Customer app signer is isolated from upload signer and uses its own publis
  assert.ok(validPolicy(a));assert.notEqual(a.bucket,b.bucket);
  assert.notEqual(a.secretName,b.secretName);
  assert.equal(claimsAllowed(claims(b),a),false);
+ assert.equal(claimsAllowed({...claims(b),aud:audience(a,'issue_comment')},a),false);
+ assert.equal(claimsAllowed({...claims(a),aud:audience(b,'issue_comment')},b),false);
+ assert.equal(validPolicy({...a,authorizedRunId:null}),false);
  assert.equal(validPolicy({...a,mode:'prepare'}),false);
  assert.equal(validPolicy({...a,mode:'bootstrap'}),false);
- assert.ok(validPolicy({...a,mode:'publish'})&&validPolicy({...a,mode:'serve'}));
+ assert.ok(validPolicy({...a,mode:'publish'})&&validPolicy({...a,mode:'serve',authorizedRunId:null}));
  assert.notEqual(signerFingerprints['customer-app'],signerFingerprints['customer-upload']);
  assert.equal(signerFingerprints['customer-app'],JSON.parse(readFileSync(new URL('../../config/platform.json',import.meta.url),'utf8')).customer.signerSha256);
- const e=await env(a);assert.equal((await handler({...a,mode:'disabled'},async()=>claims(a))(req(a,'/internal/v1/customer-app/signing'),e)).status,403);
+ const e=await env(a);assert.equal((await handler({...a,mode:'disabled',authorizedRunId:null},async()=>claims(a))(req(a,'/internal/v1/customer-app/signing'),e)).status,403);
 });
 test('prepared keys remain immutable and operation audiences cannot cross',async()=>{
  for(const ch of ['admin','customer-upload']){
@@ -75,7 +78,7 @@ test('prepared keys remain immutable and operation audiences cannot cross',async
    assert.equal((await pub(req(p,'/v1/apps/admin/latest'),e)).status,404);
    const raw=JSON.stringify(manifest);
    assert.equal((await pub(new Request(p.origin+prefix+'/promote',{method:'POST',headers:{'content-length':String(new TextEncoder().encode(raw).length),'x-candidate-sha256':hash},body:raw}),e)).status,200);
-   const serve={...p,mode:'serve'},publicOnly=handler(serve,async()=>null);
+   const serve={...p,mode:'serve',authorizedRunId:null},publicOnly=handler(serve,async()=>null);
    assert.equal((await publicOnly(req(serve,'/v1/apps/admin/latest'),e)).status,200);
    assert.equal((await publicOnly(req(serve,path),e)).status,403);
    assert.equal((await publicOnly(req(serve,'/v1/apps/customer/latest'),e)).status,403);
@@ -141,12 +144,21 @@ test('direct Customer APK publishes only the pinned app signer, exact channel an
  assert.equal((await h(req(p,'/v1/apps/admin/install.apk'),e)).status,404);
  const bytes=new TextEncoder().encode('signed Customer fixture'),candidate='a'.repeat(64),digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
  const headers={'content-length':String(bytes.length),'x-apk-sha256':digest,'x-candidate-sha256':candidate};
+ assert.equal((await h(req(p,path),e)).status,403);
+ assert.equal((await h(new Request(p.origin+prefix+'/apk',{method:'PUT',headers,body:bytes}),e)).status,403);
+ assert.equal((await h(req(p,prefix+'/signing'),e)).status,400);
+ const keyReq=(digest,version=28)=>new Request(p.origin+'/internal/v1/customer-app/releases/'+version+'/signing',{headers:{'x-candidate-sha256':digest}});
+ assert.equal((await handler(p,async()=>({...claims(p),run_id:'123'}))(keyReq(candidate),e)).status,401);
+ assert.deepEqual(await (await h(keyReq(candidate),e)).json(),fixture);
+ assert.equal((await h(keyReq('b'.repeat(64)),e)).status,409);
+ assert.equal((await h(keyReq(candidate,30),e)).status,409);
  assert.equal((await h(new Request(p.origin+prefix+'/apk',{method:'PUT',headers,body:bytes}),e)).status,201);
+ assert.equal((await h(keyReq(candidate),e)).status,409);
  const manifest={schema:1,app:'customer-app',channel:'customer-app',packageName:p.applicationId,versionCode:28,versionName:'0.1.20',minSupportedVersionCode:1,size:bytes.length,sha256:digest,signerSha256:fixture.signerSha256,objectKey:'customer-app/releases/28/fbmn-customer-app.apk',notes:'FBMN Order',releasedAt:'2026-12-12T00:00:00.000Z'};
  const promote=async m=>{const raw=JSON.stringify(m);return h(new Request(p.origin+prefix+'/promote',{method:'POST',headers:{'content-length':String(new TextEncoder().encode(raw).length),'x-candidate-sha256':candidate},body:raw}),e);};
  assert.equal((await promote({...manifest,signerSha256:signerFingerprints['customer-upload']})).status,400);
  assert.equal((await promote(manifest)).status,200);
- const serve={...p,mode:'serve'},pub=handler(serve,async()=>null);
+ const serve={...p,mode:'serve',authorizedRunId:null},pub=handler(serve,async()=>null);
  assert.equal((await pub(req(serve,path),e)).status,403);
  assert.equal((await pub(req(serve,'/v1/apps/admin/latest'),e)).status,403);
  const res=await pub(req(serve,'/v1/apps/customer-app/latest'),e);

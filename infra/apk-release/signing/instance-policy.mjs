@@ -36,7 +36,9 @@ const exact=(v,keys)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.k
 export const INSTANCE_MARKER='_private/fbmn-instance.json';
 export function validPolicy(p){
  if(!p||!Object.hasOwn(targets,p.channel))return false;
- const t=targets[p.channel],fields=['schemaVersion','channel','repository','environment','accountId','sourceSha','mode',...Object.keys(t)];
+ const t=targets[p.channel],fields=['schemaVersion','channel','repository','environment','accountId','sourceSha','mode','authorizedRunId',...Object.keys(t)];
+ const active=['bootstrap','prepare','publish'].includes(p.mode);
+ if(active?(typeof p.authorizedRunId!=='string'||!(/^[1-9][0-9]{0,19}$/).test(p.authorizedRunId)):p.authorizedRunId!==null)return false;
  return exact(p,fields)&&p.schemaVersion===1&&p.accountId===accountId&&p.environment==='fbmn-instance-production'&&
  /^[a-f0-9]{40}$/.test(p.sourceSha??'')&&(p.channel==='admin'?['disabled','bootstrap','prepare','publish','serve']:p.channel==='customer-app'?['disabled','publish','serve']:['disabled','bootstrap','prepare']).includes(p.mode)&&
  exact(p.repository,Object.keys(repo))&&Object.entries(repo).every(([k,v])=>p.repository[k]===v)&&

@@ -293,7 +293,7 @@ def oidc(mode):
 def request(method,path,mode=None,body=None,file=None,download=None,expected=(200,),headers=None):
     need(CHANNEL in TARGETS and ORIGIN==TARGETS[CHANNEL][0] and
          (path=="/internal/v1/verify" or path=="/internal/v1/"+CHANNEL+"/signing" or
-          (CHANNEL in ("admin","customer-app") and re.fullmatch(r"/(?:internal/v1/"+CHANNEL+r"/releases/[1-9][0-9]*/(?:apk|promote|state)|v1/apps/"+CHANNEL+r"/(?:latest|download/[1-9][0-9]*\.apk))",path)) or
+          (CHANNEL in ("admin","customer-app") and re.fullmatch(r"/(?:internal/v1/"+CHANNEL+r"/releases/[1-9][0-9]*/(?:apk|promote|state|signing)|v1/apps/"+CHANNEL+r"/(?:latest|download/[1-9][0-9]*\.apk))",path)) or
           (CHANNEL=="customer-upload" and re.fullmatch(r"/internal/v1/customer-upload/bundles/[1-9][0-9]*/(?:aab|state)",path))),
          "invalid_path")
     h={"Accept":"application/json","Accept-Encoding":"identity","User-Agent":RELEASE_USER_AGENT}
@@ -343,7 +343,7 @@ def request(method,path,mode=None,body=None,file=None,download=None,expected=(20
 def readiness(mode):
     _,r=request("GET","/internal/v1/verify",mode)
     need(r["ok"] is True and r["wrapKeysReady"] is True and r["mode"]==mode and r["channel"]==CHANNEL and
-         r["sourceSha"]==os.environ["GITHUB_SHA"] and r["signerSha256"]==EXPECTED_SIGNER and
+         r["sourceSha"]==os.environ["GITHUB_SHA"] and r["authorizedRunId"]==os.environ["GITHUB_RUN_ID"] and r["signerSha256"]==EXPECTED_SIGNER and
          r["signingInitialized"] is True and r["backupInitialized"] is True,"worker_policy_mismatch")
     return r
 
@@ -415,7 +415,8 @@ def publish(directory,candidate):
     need(phase in ("missing","staged","recorded","published"),"invalid_release_state")
     if phase=="missing":
         # Access signing material only if there is no existing immutable APK.
-        _,data=request("GET","/internal/v1/"+CHANNEL+"/signing","publish")
+        path=prefix+"/signing" if CHANNEL=="customer-app" else "/internal/v1/"+CHANNEL+"/signing"
+        _,data=request("GET",path,"publish",headers=candidate_headers)
         key,password,restored=restore(data,directory)
         need(restored==signer,"protected_signer_mismatch")
         apk=sign(candidate,key,password,signer,directory)
