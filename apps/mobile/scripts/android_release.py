@@ -30,50 +30,7 @@ def https_origin(value):
     return value
 
 def verify_admin_distribution_target(instance, platform, trusted):
-    """First NPP APK distribution, not a general production activation.
-
-    The historical independently protected commissioning target is allowed
-    only with the precise seven then-unknown public fields. Each completed
-    value is pinned to the already commissioned instance/role contract.
-    All other fields and protected inventory must agree. Live runtime checks
-    and the provider-side exact-main publish authorization are still required.
-    """
-    validate_instance(instance, complete=True)
-    old = validate_instance(trusted["target"])
-    t = CONTRACT["targets"]["admin"]
-    proof = CONTRACT["adminCommissioning"]
-    pins = {
-        "backend": {"apiOrigin": proof["apiOrigin"]},
-        "cloudflare": {
-            "imageWorker": urllib.parse.urlsplit(proof["imageOrigin"]).hostname.split(".")[0],
-            "imageOrigin": proof["imageOrigin"],
-            "releaseWorker": t["worker"], "releaseOrigin": t["origin"],
-        },
-        "admin": {"signerSha256": CONTRACT["signerFingerprints"]["admin"]},
-        "connector": {"origin": platform["control"]["origin"]},
-    }
-    need(instance["repository"] == {**CONTRACT["repository"], "issue": 2}
-         and instance["instanceId"] == t["instanceId"]
-         and instance["cloudflare"]["accountId"] == CONTRACT["accountId"]
-         and instance["cloudflare"]["releaseBucket"] == t["bucket"]
-         and instance["admin"]["applicationId"] == t["applicationId"],
-         "commissioned_target_mismatch")
-    for group, fields in pins.items():
-        need(all(instance[group][key] == value and value is not None
-                 for key, value in fields.items()), "commissioned_target_mismatch")
-    commissioning = json.loads(json.dumps(instance))
-    for group, fields in pins.items():
-        for key in fields:
-            commissioning[group][key] = None
-    # Never accept partial/mixed unknown fields, different resources, or
-    # invented inventory. This compatibility is limited to the old exact
-    # commissioning shape, not an arbitrary protected policy fallback.
-    need(old == instance or (not instance["productionEnabled"]
-         and not instance["connector"]["enabled"] and old == commissioning),
-         "protected_target_mismatch")
-    observed = trusted["inventory"]
-    need(observed == inventory(old) or observed == inventory(instance),
-         "protected_inventory_mismatch")
+    sb.verify_commissioned_instance(instance, platform, trusted, CONTRACT)
 
 
 def plan_for(env,event,get=api):
