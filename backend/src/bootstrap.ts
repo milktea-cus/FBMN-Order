@@ -8,6 +8,7 @@ import { createOtpWebhook } from "./auth-email-webhook";
 import { createFcmSender, startPushWorker } from "./push-worker";
 import {createWebPushSender,validPushEdgeKey} from "./web-push";
 import {readConnectorConfig,prepareConnector,startControlConnector} from "./control-connector";
+import {customerInviteRoutes} from "./customer-invite-routes";
 import {CustomerRelay,customerRelayRoutes,readCustomerRelayConfig} from "./customer-relay";
 
 export async function startApi(inputEnv: NodeJS.ProcessEnv) {
@@ -46,12 +47,14 @@ export async function startApi(inputEnv: NodeJS.ProcessEnv) {
   const neon = neonConfig ? new NeonAuth(neonConfig) : undefined;
   const routes = neon ? createAuthRoutes(db,neon,wakePush,webPush,edgeKey,imageOrigin) : undefined;
   const relayRoutes = neon ? customerRelayRoutes(db,neon,relay) : undefined;
+  const inviteRoutes = neon ? customerInviteRoutes(db,neon,control) : undefined;
   const revision=env.FBMN_BUILD_SHA??(env.NODE_ENV==="production"?undefined:env.TANDO_BUILD_SHA);
   const release=neonConfig&&revision&&/^[a-f0-9]{40}$/.test(revision)
     ?{revision,origin:neonConfig.origin,edgeKey,webPushReady:!!webPush}:undefined;
   const server = createApi(async () => { await db.$queryRaw`SELECT 1 FROM "users" LIMIT 1`; }, async(req,res,send)=>{
     if(otpWebhook&&await otpWebhook(req,res,send))return true;
     if(relayRoutes&&await relayRoutes(req,res,send))return true;
+    if(inviteRoutes&&await inviteRoutes(req,res,send))return true;
     return routes?routes(req,res,send):false;
   }, release,connector?()=>connector.runNow():undefined);
   server.listen(config.port, "0.0.0.0", () => console.log("FBMN API listening"));

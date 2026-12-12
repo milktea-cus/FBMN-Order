@@ -163,7 +163,7 @@ async function responseObject(response:Response):Promise<Record<string,unknown>>
     return object(JSON.parse(Buffer.concat(chunks).toString("utf8")));
   }finally{reader.releaseLock();}
 }
-type Endpoint="confirm"|"enroll"|"rotate"|"heartbeat"|"poll"|"ack";
+type Endpoint="confirm"|"enroll"|"rotate"|"heartbeat"|"poll"|"ack"|"customer-invite";
 async function call(c:ConnectorConfig,endpoint:Endpoint,a:Auth,payload:Record<string,unknown>,transport:typeof fetch,signal?:AbortSignal){
   const requestId=randomUUID();
   const header={protocolVersion:1,instanceId:c.instanceId,requestId,credentialId:a.credentialId,generation:a.generation};
@@ -177,10 +177,24 @@ async function call(c:ConnectorConfig,endpoint:Endpoint,a:Auth,payload:Record<st
     });
   }catch{throw new ControlTransportFailure();}
   const result=await responseObject(response);
-  exact(result,[...Object.keys(header),"ok",...(endpoint==="poll"?["command"]:endpoint==="rotate"?["nextCredentialId"]:[])]);
+  exact(result,[...Object.keys(header),"ok",...(endpoint==="poll"?["command"]:endpoint==="rotate"?["nextCredentialId"]:endpoint==="customer-invite"?["invite"]:[])]);
   if(result.ok!==true||Object.entries(header).some(([k,v])=>result[k]!==v))throw invalid();
   if(endpoint==="rotate"&&result.nextCredentialId!==payload.nextCredentialId)throw invalid();
   return result;
+}
+// Read current public invitation only; no cached or fallback code during outage.
+export async function getCustomerInvitation(db:PrismaClient,c:ConnectorConfig,ownerId:string,transport:typeof fetch=fetch){
+  const state=await db.controlConnectorState.findUnique({where:{id:local}});
+  if(!state?.enrolled||state.instanceId!==c.instanceId)throw invalid();
+  const result=await call(c,"customer-invite",auth(c,state),{ownerId:identifier(ownerId)},transport);
+  if(result.invite===null)return null;
+  const invite=object(result.invite);exact(invite,["code","revision","link"]);
+  const {code,link}=invite;
+  if(typeof code!=="string"||!/^[A-Z0-9][A-Z0-9_-]{2,47}$/.test(code)||
+     typeof link!=="string"||link.length>320)throw invalid();
+  const url=new URL(link);
+  if(!parseImageOrigin(url.origin)||link!==url.origin+"/npp/"+code)throw invalid();
+  return {code,link,revision:integer(invite.revision)};
 }
 async function enroll(db:PrismaClient,c:ConnectorConfig,s:ControlConnectorState,transport:typeof fetch,signal?:AbortSignal){
   const candidate=auth(c,s);

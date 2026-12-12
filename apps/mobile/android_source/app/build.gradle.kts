@@ -83,6 +83,7 @@ flutter {
 dependencies {
     implementation("androidx.core:core:1.15.0")
     implementation("com.google.firebase:firebase-messaging:24.1.2")
+    implementation("com.google.zxing:core:3.5.3")
     add("customerImplementation", "com.google.android.gms:play-services-code-scanner:16.1.0")
     testImplementation("junit:junit:4.13.2")
 }
