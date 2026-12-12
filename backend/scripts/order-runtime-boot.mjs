@@ -60,26 +60,72 @@ export function checkedConfig(env,raw,rawProfile,mode){
  }
  return {configured,config,db};
 }
+// Values and messages from provider errors never enter diagnostics. These
+// fixed words/codes are understood by the existing Control log classifier.
+const failurePhases=new Set(['configuration','schema','database','listen','runtime']);
+const failureNames=new Set(['Error','TypeError','SyntaxError','RangeError','ReferenceError']);
+const failureCodes=new Set(['EADDRINUSE','EACCES','EPERM','EINVAL','ENOMEM','ENOENT','EIO','EPIPE',
+ 'ECONNREFUSED','ECONNRESET','ENOTFOUND','EAI_AGAIN','ETIMEDOUT','ERR_SERVER_ALREADY_LISTEN',
+ 'SQLITE_AUTH','SQLITE_BUSY','SQLITE_CANTOPEN','SQLITE_ERROR','LIBSQL_AUTH','HRANA_PROTO_ERROR',
+ 'SERVER_ERROR','FETCH_FAILED','P1000','P1001','P1002','P1003','P1008','P1010','P1012','P1017','P2021','P2022']);
+export function reportRuntimeFailure(phase,error,write=console.error){
+ let name,code;
+ try{name=error?.name;code=error?.code;}catch{/* Do not evaluate arbitrary error getters again. */}
+ const result={phase:failurePhases.has(phase)?phase:'runtime',
+  name:failureNames.has(name)?name:'Error',code:failureCodes.has(code)?code:'UNKNOWN'};
+ write('FBMN_ORDER_RUNTIME_REFUSED');
+ write('error '+result.phase+' '+result.name+' '+result.code);
+ return result;
+}
+export function listenRecovery(server,port=8080,host='0.0.0.0'){
+ // listen() returns before binding finishes. Reject both synchronous failures
+ // and asynchronous error events; never report successful startup beforehand.
+ return new Promise((resolve,reject)=>{
+  const cleanup=()=>{server.removeListener('error',failed);server.removeListener('listening',ready);};
+  const failed=error=>{cleanup();reject(error);};
+  const ready=()=>{cleanup();resolve(server);};
+  server.once('error',failed);server.once('listening',ready);
+  try{server.listen(port,host);}catch(error){failed(error);}
+ });
+}
 export async function startOrderRuntime(mode){
- const plan=orderPlan(JSON.parse(readFileSync(new URL('./plan.json',import.meta.url),'utf8')));
- const profile=JSON.parse(readFileSync(new URL('./dist/instance.public.json',import.meta.url),'utf8'));
- const {configured,config,db}=checkedConfig(process.env,plan,profile,mode);
- const client=createClient(db);
- try{await verifyExistingOrderSchema(client,plan);}finally{client.close();}
- if(mode==='business'){
-  const {startApi}=require('./dist/src/bootstrap.js');
-  await startApi(configured);
-  return;
- }
- // Compatible read-only recovery for an already enrolled or populated DB.
- const prisma=createDb(config);
+ let phase='configuration',prisma;
  try{
+  const plan=orderPlan(JSON.parse(readFileSync(new URL('./plan.json',import.meta.url),'utf8')));
+  const profile=JSON.parse(readFileSync(new URL('./dist/instance.public.json',import.meta.url),'utf8'));
+  const {configured,config,db}=checkedConfig(process.env,plan,profile,mode);
+  phase='schema';
+  const client=createClient(db);
+  try{await verifyExistingOrderSchema(client,plan);}finally{client.close();}
+  if(mode==='business'){
+   phase='runtime';
+   const {startApi}=require('./dist/src/bootstrap.js');
+   await startApi(configured);
+   return;
+  }
+  // Compatible read-only recovery for an already enrolled or populated DB.
+  phase='database';prisma=createDb(config);
   const {server,check}=recoveryServer(prisma,plan);
-  await check();server.once('error',()=>{void prisma.$disconnect().finally(()=>process.exit(1));});
-  server.listen(8080,'0.0.0.0',()=>console.log('FBMN_ORDER_RECOVERY_READY'));
+  await check();
+  phase='listen';let starting=true;
+  // During startup listenRecovery owns error propagation. Keep a separate
+  // handler for faults after binding, without swallowing the startup error.
+  server.on('error',error=>{
+   if(starting)return;
+   reportRuntimeFailure('listen',error);
+   void prisma.$disconnect().catch(()=>{}).finally(()=>process.exit(1));
+  });
+  await listenRecovery(server);
+  starting=false;
+  console.log('FBMN_ORDER_RECOVERY_READY');
   const stop=()=>server.close(()=>{void prisma.$disconnect().finally(()=>process.exit(0));});
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
- }catch(e){await prisma.$disconnect();throw e;}
+ }catch(error){
+  // Log before cleanup so a disconnect failure cannot hide the original phase.
+  reportRuntimeFailure(phase,error);
+  try{await prisma?.$disconnect();}catch{/* Keep the original startup refusal. */}
+  throw fail();
+ }
 }
 export function recoveryServer(prisma,raw){
  const plan=orderPlan(raw);
