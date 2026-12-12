@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {once} from "node:events";
 import {startConnectorLoop} from "../src/control-connector";
-import {createApi,readinessFlight} from "../src/server";
+import {createApi,readinessFlight,flightObserver} from "../src/server";
 
 test("external wake shares timer flight, rate limit and resumed wall clock",async()=>{
   let clock=100000,calls=0,resolveRun:()=>void=()=>{},rejectRun:()=>void=()=>{};
@@ -70,4 +70,31 @@ test("maintenance caps concurrent HTTP waiters",async()=>{
     const excess=await fetch(url,{method:"POST"});assert.equal(excess.status,429);assert.equal(count,2);
     release();for(const x of await Promise.all(reqs))assert.equal(x.status,200);
   }finally{release();const closed=once(api,"close");api.close();api.closeAllConnections();await closed;}
+});
+
+test("readiness admits one fresh read after deadline, caps stalled reads and recovers",async()=>{
+  let clock=100000,calls=0;const release:(()=>void)[]=[];
+  const check=readinessFlight(()=>{calls++;return new Promise<void>(r=>release.push(r));},async()=>{},()=>clock);
+  const first=check();await Promise.resolve();assert.equal(calls,1);
+  clock+=3000;const second=check();assert.notEqual(first,second);await Promise.resolve();assert.equal(calls,2);
+  clock+=3000;assert.equal(check(),second);assert.equal(calls,2);
+  release[1]!();await second;
+  const third=check();await Promise.resolve();assert.equal(calls,3);
+  release[0]!();await first;
+  assert.equal(check(),third);release[2]!();await third;
+});
+test("timed out listeners detach and never multiply underlying promise callbacks",async()=>{
+  let attach=0,release:(value:boolean)=>void=()=>{};
+  const flight=new Promise<boolean>(r=>{release=r;});
+  const original=flight.then.bind(flight);
+  Object.defineProperty(flight,"then",{value:(...args:Parameters<Promise<boolean>["then"]>)=>{
+    attach++;return original(...args);
+  }});
+  const observe=flightObserver<boolean>(v=>v,2);
+  for(let i=0;i<8;i++)assert.equal(await observe(flight,1),false);
+  assert.equal(attach,1);
+  const a=observe(flight,1000),b=observe(flight,1000);
+  assert.equal(await observe(flight,1000),false);assert.equal(attach,1);
+  release(true);assert.equal(await a,true);assert.equal(await b,true);
+  assert.equal(await observe(flight,1000),true);assert.equal(attach,1);
 });
