@@ -50,12 +50,44 @@ class InstanceTests(unittest.TestCase):
         self.platform = load_json(ROOT / "config/platform.json")
 
     def test_current_manifest_and_blank_template_are_locked(self):
-        for filename in ("instance.json", "instance.example.json"):
-            m = validate_instance(load_json(ROOT / "config" / filename))
-            self.assertFalse(m["productionEnabled"])
-            with self.assertRaises(ValueError):
-                validate_instance(m, complete=True)
+        current = validate_instance(load_json(ROOT / "config/instance.json"), complete=True)
+        self.assertFalse(current["productionEnabled"])
+        self.assertFalse(current["connector"]["enabled"])
+        blank = validate_instance(load_json(ROOT / "config/instance.example.json"))
+        self.assertFalse(blank["productionEnabled"])
+        with self.assertRaises(ValueError):
+            validate_instance(blank, complete=True)
         self.assertFalse(validate_platform(self.platform)["customer"]["playReleaseEnabled"])
+        self.assertIsNone(self.platform["customer"]["signerSha256"])
+        with self.assertRaises(ValueError):
+            validate_platform(self.platform, complete=True)
+
+    def test_first_npp_public_profile_matches_reviewed_manifest_and_registration(self):
+        m = validate_instance(load_json(ROOT / "config/instance.json"), complete=True)
+        profile = load_json(ROOT / "backend/instance.public.json")
+        registration = load_json(ROOT / "config/first-npp-registration.json")
+        self.assertEqual(set(profile), {"schemaVersion", "instanceId", "controlOrigin", "inventory"})
+        self.assertEqual(set(registration), {"instanceId", "inventory", "verificationRef", "logoKey", "contact"})
+        self.assertEqual(profile["schemaVersion"], 1)
+        self.assertEqual(profile["instanceId"], registration["instanceId"])
+        self.assertEqual(profile["instanceId"], m["instanceId"])
+        self.assertEqual(profile["inventory"], registration["inventory"])
+        self.assertEqual(profile["controlOrigin"], m["connector"]["origin"])
+        self.assertEqual(profile["controlOrigin"], self.platform["control"]["origin"])
+        inv = profile["inventory"]
+        for section, mapping in (
+            ("repository", {"fullName": "repoFullName", "id": "repoId", "ownerId": "repoOwnerId",
+                            "issue": "releaseIssue", "ownerType": "repoOwnerType", "releaseActorId": "releaseActorId"}),
+            ("backend", {k: k for k in m["backend"]}),
+            ("cloudflare", {k: ("cloudflareAccountId" if k == "accountId" else k) for k in m["cloudflare"]}),
+            ("admin", {"applicationId": "adminApplicationId", "signerSha256": "adminSignerSha256",
+                       "firebaseProjectId": "firebaseAdminProjectId", "firebaseAppId": "firebaseAdminAppId"}),
+        ):
+            for field, key in mapping.items():
+                self.assertEqual(inv[key], m[section][field], key)
+        self.assertEqual(inv["displayName"], m["displayName"])
+        self.assertNotEqual(self.platform["customer"]["uploadSignerSha256"], m["admin"]["signerSha256"])
+        self.assertIsNone(self.platform["customer"]["signerSha256"])
 
     def test_two_instances_and_no_cross_target(self):
         validate_pair(self.a, self.b, self.platform)

@@ -60,6 +60,7 @@ jobs:
           node --experimental-sqlite --test backend/scripts/first-schema.integration.mjs
           node --experimental-sqlite --input-type=module -e 'import{orderPlan}from"./backend/scripts/first-schema-plan.mjs";import{writeFileSync}from"node:fs";writeFileSync(process.env.RUNNER_TEMP+"/fbmn-first-schema-plan.json",JSON.stringify(orderPlan(process.env.GITHUB_SHA)))'
           bash shared-first-schema/scripts/build-production-api.sh "$PWD/backend" "$RUNNER_TEMP/fbmn-first-schema-plan.json"
+          bash backend/scripts/pack-order-runtime.sh "$PWD/backend"
           bash shared-first-schema/scripts/setup-first-schema-sdk.sh
           bash shared-first-schema/scripts/pack-first-schema.sh
       - name: Retain exactly the tested production API and deployment SDK
@@ -124,6 +125,7 @@ jobs:
           node --experimental-sqlite --test backend/scripts/first-schema.integration.mjs
           node --experimental-sqlite --input-type=module -e 'import{orderPlan}from"./backend/scripts/first-schema-plan.mjs";import{writeFileSync}from"node:fs";writeFileSync(process.env.RUNNER_TEMP+"/fbmn-first-schema-plan.json",JSON.stringify(orderPlan(process.env.GITHUB_SHA)))'
           bash shared-first-schema/scripts/build-production-api.sh "$PWD/backend" "$RUNNER_TEMP/fbmn-first-schema-plan.json"
+          bash backend/scripts/pack-order-runtime.sh "$PWD/backend"
           bash shared-first-schema/scripts/setup-first-schema-sdk.sh
           bash shared-first-schema/scripts/pack-first-schema.sh
       - name: Retain exactly the tested production API and deployment SDK
