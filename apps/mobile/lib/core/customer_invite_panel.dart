@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'auth_api.dart';
@@ -73,7 +72,7 @@ class _CustomerInvitePanelState extends State<CustomerInvitePanel> with WidgetsB
       // Copy/share must revalidate instead of using a previously displayed code.
       if(action=='code'||action=='link'){
         await Clipboard.setData(ClipboardData(text:action=='code'?next.code:next.link));
-        if(current())unawaited(tandoToast(context,'Đã sao chép.'));
+        if(mounted&&current())unawaited(tandoToast(context,'Đã sao chép.'));
       }else if(action=='share'){
         await utilityChannel.invokeMethod<void>('shareCustomerInvite',{'link':next.link});
       }
@@ -105,11 +104,11 @@ class _CustomerInvitePanelState extends State<CustomerInvitePanel> with WidgetsB
       if(message!=null)Padding(padding:const EdgeInsets.symmetric(vertical:16),child:Text(message!)),
       if(active!=null)...[
         const Text('Mã nhà phân phối'),
-        SelectableText(active.code,style:Theme.of(context).textTheme.headlineSmall),
+        Text(active.code,style:Theme.of(context).textTheme.headlineSmall),
         OutlinedButton.icon(onPressed:()=>unawaited(load(action:'code')),icon:const Icon(Icons.copy),label:const Text('Sao chép mã')),
         const SizedBox(height:12),
         const Text('Link mời khách hàng'),
-        SelectableText(active.link),
+        Text(active.link),
         OutlinedButton.icon(onPressed:()=>unawaited(load(action:'link')),icon:const Icon(Icons.copy),label:const Text('Sao chép link')),
         const SizedBox(height:12),
         if(qr!=null)Center(child:Image.memory(qr!,width:240,height:240,filterQuality:FilterQuality.none,semanticLabel:'QR mời khách hàng'))

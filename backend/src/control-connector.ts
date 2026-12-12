@@ -1,7 +1,7 @@
 import {createCipheriv,createDecipheriv,randomBytes,randomUUID} from "node:crypto";
 import type {PrismaClient,ControlConnectorState} from "@prisma/client";
 import {parseImageOrigin,readDatabaseUrl} from "./config";
-import {applyControlCommand,exact,integer,object} from "./control-commands";
+import {applyControlCommand,exact,integer,object,identifier} from "./control-commands";
 
 const local="local";
 const prefix="/v1/connector/";
