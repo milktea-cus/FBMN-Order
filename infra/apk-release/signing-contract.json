@@ -49,7 +49,8 @@
   },
   "signerFingerprints": {
     "admin": "0f0fd963464a8c92f95d112009e5005e0cd41119d4476327761e088a04d5e177",
-    "customer-upload": "725bd199072050fceca64d231ca7cba250b7c6087aa663fa685652d587cf9741"
+    "customer-upload": "725bd199072050fceca64d231ca7cba250b7c6087aa663fa685652d587cf9741",
+    "customer-app": "35d42ec9d2e7d0269c743f8ea8c0bdc27a7e15848ed53ad6b137c0d0e37585df"
   },
   "adminCommissioning": {
     "apiOrigin": "https://mzp3zeom4lzm4lze5j4c71y3.sin.prisma.build",

@@ -43,12 +43,15 @@ for(const ch of ['admin','customer-upload','customer-app'])test(ch+' creates two
  assert.equal((await h(req(p,path),other)).status,500);
 });
 
-test('Customer app signer is isolated from upload signer and bootstrap only until fingerprint pinned',async()=>{
+test('Customer app signer is isolated from upload signer and uses its own publish scope',async()=>{
  const a=policy('customer-app'),b=policy('customer-upload');
  assert.ok(validPolicy(a));assert.notEqual(a.bucket,b.bucket);
  assert.notEqual(a.secretName,b.secretName);
  assert.equal(claimsAllowed(claims(b),a),false);
- for(const mode of ['prepare','publish','serve'])assert.equal(validPolicy({...a,mode}),false);
+ assert.equal(validPolicy({...a,mode:'prepare'}),false);
+ assert.ok(validPolicy({...a,mode:'publish'})&&validPolicy({...a,mode:'serve'}));
+ assert.notEqual(signerFingerprints['customer-app'],signerFingerprints['customer-upload']);
+ assert.equal(signerFingerprints['customer-app'],JSON.parse(readFileSync(new URL('../../config/platform.json',import.meta.url),'utf8')).customer.signerSha256);
  const e=await env(a);assert.equal((await handler({...a,mode:'disabled'},async()=>claims(a))(req(a,'/internal/v1/customer-app/signing'),e)).status,403);
 });
 test('prepared keys remain immutable and operation audiences cannot cross',async()=>{
@@ -84,4 +87,28 @@ test('prepared keys remain immutable and operation audiences cannot cross',async
    assert.equal((await h(req(prep,'/_private/play/25/fbmn-order.aab'),e)).status,404);
   }
  }
+});
+
+test('direct Customer APK publishes only the pinned app signer, exact channel and even version',async()=>{
+ const boot=policy('customer-app'),p={...boot,mode:'publish'},e=await env(boot);
+ const path='/internal/v1/customer-app/signing',fixture={p12:'ZmFrZQ==',password:'c'.repeat(48),signerSha256:signerFingerprints['customer-app']};
+ assert.equal((await handler(boot,async()=>claims(boot))(req(boot,path,'PUT',fixture),e)).status,201);
+ const h=handler(p,async()=>claims(p)),prefix='/internal/v1/customer-app/releases/28';
+ assert.equal((await h(req(p,path,'PUT',fixture),e)).status,403);
+ assert.equal((await h(req(p,'/internal/v1/customer-app/releases/29/state'),e)).status,400);
+ assert.equal((await h(req(p,'/internal/v1/admin/releases/28/state'),e)).status,404);
+ assert.equal((await h(req(p,'/v1/apps/admin/install.apk'),e)).status,404);
+ const bytes=new TextEncoder().encode('signed Customer fixture'),candidate='a'.repeat(64),digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+ const headers={'content-length':String(bytes.length),'x-apk-sha256':digest,'x-candidate-sha256':candidate};
+ assert.equal((await h(new Request(p.origin+prefix+'/apk',{method:'PUT',headers,body:bytes}),e)).status,201);
+ const manifest={schema:1,app:'customer-app',channel:'customer-app',packageName:p.applicationId,versionCode:28,versionName:'0.1.20',minSupportedVersionCode:1,size:bytes.length,sha256:digest,signerSha256:fixture.signerSha256,objectKey:'customer-app/releases/28/fbmn-customer-app.apk',notes:'FBMN Order',releasedAt:'2026-12-12T00:00:00.000Z'};
+ const promote=async m=>{const raw=JSON.stringify(m);return h(new Request(p.origin+prefix+'/promote',{method:'POST',headers:{'content-length':String(new TextEncoder().encode(raw).length),'x-candidate-sha256':candidate},body:raw}),e);};
+ assert.equal((await promote({...manifest,signerSha256:signerFingerprints['customer-upload']})).status,400);
+ assert.equal((await promote(manifest)).status,200);
+ const serve={...p,mode:'serve'},pub=handler(serve,async()=>null);
+ assert.equal((await pub(req(serve,path),e)).status,403);
+ assert.equal((await pub(req(serve,'/v1/apps/admin/latest'),e)).status,403);
+ const res=await pub(req(serve,'/v1/apps/customer-app/latest'),e);
+ assert.equal(res.status,200);
+ assert.equal((await res.json()).downloadUrl,'/v1/apps/customer-app/download/28.apk');
 });

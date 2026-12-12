@@ -95,7 +95,110 @@ export function handler(config,auth=authorize){
  try{
   if(!policy)return error(503,'not_configured');
   const u=new URL(req.url),bucket=env.RELEASES,backup=env.SIGNING_BACKUP,ch=policy.channel;
-  const publicRead=ch==='admin'&&['publish','serve'].includes(policy.mode)&&['GET','HEAD'].includes(req.method)&&/^\/v1\/apps\/admin\/(?:latest|install\.apk|download\/\d+\.apk)$/.test(u.pathname);
+  const apkChannel=ch==='admin'||ch==='customer-app';
+  const publicRead=apkChannel&&['publish','serve'].includes(policy.mode)&&['GET','HEAD'].includes(req.method)&&new RegExp('^/v1/apps/'+ch+'/(?:latest|install\\.apk|download/\\d+\\.apk);
+  if(u.origin!==policy.origin||(!publicRead&&u.search))return error(403,'wrong_origin');
+  if(!await verifyBinding(bucket,policy,'release'))return error(503,'wrong_binding');
+  if(req.method==='GET'&&u.pathname==='/health')return json({ok:true});
+  if(publicRead)return await publicAdminRelease(req,bucket,policy);
+  if(!['bootstrap','prepare','publish'].includes(policy.mode))return error(403,'bootstrap_disabled');
+  if(!await verifyBinding(backup,policy,'backup'))return error(503,'wrong_backup_binding');
+  const verify=u.pathname==='/internal/v1/verify'&&req.method==='GET';
+  const signing=u.pathname==='/internal/v1/'+ch+'/signing';
+  const publishing=apkChannel&&policy.mode==='publish'&&new RegExp('^/internal/v1/'+ch+'/releases/\\d+/(?:apk|promote|state)
+  const bundle=ch==='customer-upload'&&policy.mode==='prepare'&&/^\/internal\/v1\/customer-upload\/bundles\/\d+\/(?:aab|state)$/.test(u.pathname);
+  if(!verify&&!signing&&!publishing&&!bundle)return error(404,'not_found');
+  let reason='unauthorized';
+  const claims=await auth(req,undefined,r=>{reason=r;},{policy,loadSnapshot:()=>readSnapshot(bucket)});
+  if(!claimsAllowed(claims,policy))return json({error:'unauthorized',stage:reason},401);
+  if(verify){
+   await wrappingKey(env,policy);
+   return json({ok:true,channel:ch,sourceSha:policy.sourceSha,mode:policy.mode,wrapKeysReady:true,
+   signerSha256:policy.mode==='bootstrap'?null:signerFingerprint(policy),
+   signingInitialized:!!await bucket.head(signingKey(ch)),backupInitialized:!!await backup.head(signingKey(ch))});
+  }
+  if(signing){
+   if(req.method==='GET'){const s=await loadSigning(bucket,env,ch,policy,policy.mode==='bootstrap');return s?json(s):error(404,'signing_missing');}
+   if(req.method==='PUT')return policy.mode==='bootstrap'?await initSigning(req,bucket,env,ch,policy):error(403,'bootstrap_disabled');
+   return error(405,'method_not_allowed');
+  }
+  // No release write without matching, decryptable primary and backup keys.
+  const restored=await loadSigning(bucket,env,ch,policy,false);
+  if(!restored)return error(503,'signing_missing');
+  return publishing?await adminRelease(req,bucket,claims,policy):await customerBundle(req,bucket,claims,policy);
+ }catch{return error(500,'signing_operation_failed');}
+ };
+}
+export default {fetch(req,env){
+ try{if(typeof env.FBMN_SIGNER_POLICY!=='string'||env.FBMN_SIGNER_POLICY.length>8192)return error(503,'not_configured');
+ return handler(JSON.parse(env.FBMN_SIGNER_POLICY))(req,env);}catch{return error(503,'not_configured');}
+}};
+).test(u.pathname);
+  if(u.origin!==policy.origin||(!publicRead&&u.search))return error(403,'wrong_origin');
+  if(!await verifyBinding(bucket,policy,'release'))return error(503,'wrong_binding');
+  if(req.method==='GET'&&u.pathname==='/health')return json({ok:true});
+  if(publicRead)return await publicAdminRelease(req,bucket,policy);
+  if(!['bootstrap','prepare','publish'].includes(policy.mode))return error(403,'bootstrap_disabled');
+  if(!await verifyBinding(backup,policy,'backup'))return error(503,'wrong_backup_binding');
+  const verify=u.pathname==='/internal/v1/verify'&&req.method==='GET';
+  const signing=u.pathname==='/internal/v1/'+ch+'/signing';
+  const publishing=ch==='admin'&&policy.mode==='publish'&&/^\/internal\/v1\/admin\/releases\/\d+\/(?:apk|promote|state)$/.test(u.pathname);
+  const bundle=ch==='customer-upload'&&policy.mode==='prepare'&&/^\/internal\/v1\/customer-upload\/bundles\/\d+\/(?:aab|state)$/.test(u.pathname);
+  if(!verify&&!signing&&!publishing&&!bundle)return error(404,'not_found');
+  let reason='unauthorized';
+  const claims=await auth(req,undefined,r=>{reason=r;},{policy,loadSnapshot:()=>readSnapshot(bucket)});
+  if(!claimsAllowed(claims,policy))return json({error:'unauthorized',stage:reason},401);
+  if(verify){
+   await wrappingKey(env,policy);
+   return json({ok:true,channel:ch,sourceSha:policy.sourceSha,mode:policy.mode,wrapKeysReady:true,
+   signerSha256:policy.mode==='bootstrap'?null:signerFingerprint(policy),
+   signingInitialized:!!await bucket.head(signingKey(ch)),backupInitialized:!!await backup.head(signingKey(ch))});
+  }
+  if(signing){
+   if(req.method==='GET'){const s=await loadSigning(bucket,env,ch,policy,policy.mode==='bootstrap');return s?json(s):error(404,'signing_missing');}
+   if(req.method==='PUT')return policy.mode==='bootstrap'?await initSigning(req,bucket,env,ch,policy):error(403,'bootstrap_disabled');
+   return error(405,'method_not_allowed');
+  }
+  // No release write without matching, decryptable primary and backup keys.
+  const restored=await loadSigning(bucket,env,ch,policy,false);
+  if(!restored)return error(503,'signing_missing');
+  return publishing?await adminRelease(req,bucket,claims,policy):await customerBundle(req,bucket,claims,policy);
+ }catch{return error(500,'signing_operation_failed');}
+ };
+}
+export default {fetch(req,env){
+ try{if(typeof env.FBMN_SIGNER_POLICY!=='string'||env.FBMN_SIGNER_POLICY.length>8192)return error(503,'not_configured');
+ return handler(JSON.parse(env.FBMN_SIGNER_POLICY))(req,env);}catch{return error(503,'not_configured');}
+}};
+).test(u.pathname);
+  const bundle=ch==='customer-upload'&&policy.mode==='prepare'&&/^\/internal\/v1\/customer-upload\/bundles\/\d+\/(?:aab|state)$/.test(u.pathname);
+  if(!verify&&!signing&&!publishing&&!bundle)return error(404,'not_found');
+  let reason='unauthorized';
+  const claims=await auth(req,undefined,r=>{reason=r;},{policy,loadSnapshot:()=>readSnapshot(bucket)});
+  if(!claimsAllowed(claims,policy))return json({error:'unauthorized',stage:reason},401);
+  if(verify){
+   await wrappingKey(env,policy);
+   return json({ok:true,channel:ch,sourceSha:policy.sourceSha,mode:policy.mode,wrapKeysReady:true,
+   signerSha256:policy.mode==='bootstrap'?null:signerFingerprint(policy),
+   signingInitialized:!!await bucket.head(signingKey(ch)),backupInitialized:!!await backup.head(signingKey(ch))});
+  }
+  if(signing){
+   if(req.method==='GET'){const s=await loadSigning(bucket,env,ch,policy,policy.mode==='bootstrap');return s?json(s):error(404,'signing_missing');}
+   if(req.method==='PUT')return policy.mode==='bootstrap'?await initSigning(req,bucket,env,ch,policy):error(403,'bootstrap_disabled');
+   return error(405,'method_not_allowed');
+  }
+  // No release write without matching, decryptable primary and backup keys.
+  const restored=await loadSigning(bucket,env,ch,policy,false);
+  if(!restored)return error(503,'signing_missing');
+  return publishing?await adminRelease(req,bucket,claims,policy):await customerBundle(req,bucket,claims,policy);
+ }catch{return error(500,'signing_operation_failed');}
+ };
+}
+export default {fetch(req,env){
+ try{if(typeof env.FBMN_SIGNER_POLICY!=='string'||env.FBMN_SIGNER_POLICY.length>8192)return error(503,'not_configured');
+ return handler(JSON.parse(env.FBMN_SIGNER_POLICY))(req,env);}catch{return error(503,'not_configured');}
+}};
+).test(u.pathname);
   if(u.origin!==policy.origin||(!publicRead&&u.search))return error(403,'wrong_origin');
   if(!await verifyBinding(bucket,policy,'release'))return error(503,'wrong_binding');
   if(req.method==='GET'&&u.pathname==='/health')return json({ok:true});

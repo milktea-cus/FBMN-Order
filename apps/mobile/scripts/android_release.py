@@ -33,6 +33,23 @@ def verify_admin_distribution_target(instance, platform, trusted):
     sb.verify_commissioned_instance(instance, platform, trusted, CONTRACT)
 
 
+def verify_customer_distribution_target(platform, trusted):
+    # Only the known public signing certificates may have been absent from
+    # the original protected policy. Never relax any routing/Firebase identity.
+    old=validate_platform(trusted["target"])
+    current=platform["customer"]
+    need(current["signerSha256"]==CONTRACT["signerFingerprints"]["customer-app"] and
+         current["uploadSignerSha256"]==CONTRACT["signerFingerprints"]["customer-upload"] and
+         current["signerSha256"]!=current["uploadSignerSha256"],"customer_signer_mismatch")
+    prior=json.loads(json.dumps(platform))
+    prior["customer"]["signerSha256"]=None
+    before_upload=json.loads(json.dumps(prior))
+    before_upload["customer"]["uploadSignerSha256"]=None
+    need(old==platform or (not current["playReleaseEnabled"] and old in (prior,before_upload)),
+         "protected_platform_mismatch")
+    verify_observed_targets(customer_inventory(old),trusted["inventory"])
+
+
 def plan_for(env,event,get=api):
     sha,actor=env.get("GITHUB_SHA",""),env.get("GITHUB_ACTOR","")
     need(SHA.fullmatch(sha) and env.get("GITHUB_REPOSITORY")==REPO and
@@ -44,7 +61,7 @@ def plan_for(env,event,get=api):
          repo.get("default_branch")=="main" and issue.get("number")==2 and issue.get("state")=="open" and
          "pull_request" not in issue and all(u.get("id")==301684921 and u.get("type")=="User" and u.get("login")==actor
          for u in (event.get("sender") or {},comment.get("user") or {})),"untrusted_context")
-    found=next(((mode,ch) for mode,ch in (("publish","admin"),("prepare","admin"),("prepare","customer-upload"))
+    found=next(((mode,ch) for mode,ch in (("publish","admin"),("prepare","admin"),("prepare","customer-upload"),("publish","customer-app"))
                 if comment.get("body")=="/apk "+mode+" "+ch+" "+sha),None)
     need(found,"invalid_command")
     mode,ch=found;t=CONTRACT["targets"][ch];signer=CONTRACT["signerFingerprints"][ch]
@@ -80,10 +97,9 @@ def plan_for(env,event,get=api):
     else:
         customer=platform["customer"];firebase_env="fbmn-customer-play-production"
         need(customer["releaseRepository"]==CONTRACT["repository"] and customer["applicationId"]==t["applicationId"] and
-             customer["uploadSignerSha256"]==signer and customer["distribution"]=="google-play","customer_platform_not_ready")
+             customer["uploadSignerSha256" if ch=="customer-upload" else "signerSha256"]==signer and customer["distribution"]=="google-play","customer_platform_not_ready")
         trusted=verify_environment("repos/"+REPO,firebase_env,get)
-        need(trusted["target"]==platform,"protected_platform_mismatch")
-        verify_observed_targets(customer_inventory(platform),trusted["inventory"])
+        verify_customer_distribution_target(platform,trusted)
         resolver=https_origin(customer["resolverOrigin"]);relay=https_origin(customer["relayOrigin"])
         need(resolver!=relay and resolver!=platform["control"]["origin"] and relay!=platform["control"]["origin"],"routing_isolation")
         settings={"FBMN_RESOLVER_ORIGIN":resolver,"FBMN_LINK_ORIGIN":resolver,"FBMN_LINK_HOST":urllib.parse.urlsplit(resolver).hostname}
@@ -183,17 +199,24 @@ def tools():
 def verify_candidate(apk):
     need(apk.is_file() and 0<apk.stat().st_size<=MAX_APK,"candidate_size")
     name,code=version()
+    if CHANNEL in ("customer-app","customer-upload"):
+        need(code%2==0 and code<2100000000,"customer_version_parity")
     if CHANNEL=="customer-upload":
         verify_bundle(apk,name,code+1)
         return name,code+1
     info=run([tools()/"aapt","dump","badging",apk]).decode("utf8")
     match=re.search(r"(?m)^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",info)
     minimum=re.search(r"(?m)^sdkVersion:'([0-9]+)'$",info)
+    label="FBMN Sales" if CHANNEL=="admin" else "FBMN Order"
     need(match and match.groups()==(PACKAGE,str(code),name) and minimum and int(minimum[1])>=23 and
-         "application-debuggable" not in info and "application-label:'FBMN Sales'" in info,"candidate_identity")
+         "application-debuggable" not in info and ("application-label:'"+label+"'") in info,"candidate_identity")
     permissions=run([tools()/"aapt","dump","permissions",apk]).decode("utf8")
-    need("android.permission.REQUEST_INSTALL_PACKAGES" in permissions and
+    need(("android.permission.REQUEST_INSTALL_PACKAGES" in permissions)==(CHANNEL=="admin") and
          not re.search(r"ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|ACCESS_BACKGROUND_LOCATION",permissions),"candidate_permissions")
+    if CHANNEL=="customer-app":
+        target=re.search(r"(?m)^targetSdkVersion:'([0-9]+)'$",info)
+        manifest=run([tools()/"aapt","dump","xmltree",apk,"AndroidManifest.xml"]).decode("utf8")
+        need(target and int(target[1])>=36 and (PACKAGE+".updates") not in manifest,"customer_apk_contract")
     return name,code
 
 def verified_signer(output):
@@ -246,7 +269,7 @@ def fetch_candidate(directory):
         while chunk:=response.read(1024*1024):
             count+=len(chunk);need(count<=MAX_ZIP,"artifact_size");f.write(chunk)
     need("sha256:"+digest(archive)==a["digest"],"artifact_digest")
-    filename="candidate.apk" if CHANNEL=="admin" else "candidate.aab"
+    filename="candidate.aab" if CHANNEL=="customer-upload" else "candidate.apk"
     candidate=directory/filename
     with zipfile.ZipFile(archive) as z:
         need(z.namelist()==[filename] and 0<z.getinfo(filename).file_size<=MAX_APK,"artifact_entries")
@@ -270,7 +293,7 @@ def oidc(mode):
 def request(method,path,mode=None,body=None,file=None,download=None,expected=(200,),headers=None):
     need(CHANNEL in TARGETS and ORIGIN==TARGETS[CHANNEL][0] and
          (path=="/internal/v1/verify" or path=="/internal/v1/"+CHANNEL+"/signing" or
-          (CHANNEL=="admin" and re.fullmatch(r"/(?:internal/v1/admin/releases/[1-9][0-9]*/(?:apk|promote|state)|v1/apps/admin/(?:latest|download/[1-9][0-9]*\.apk))",path)) or
+          (CHANNEL in ("admin","customer-app") and re.fullmatch(r"/(?:internal/v1/"+CHANNEL+r"/releases/[1-9][0-9]*/(?:apk|promote|state)|v1/apps/"+CHANNEL+r"/(?:latest|download/[1-9][0-9]*\.apk))",path)) or
           (CHANNEL=="customer-upload" and re.fullmatch(r"/internal/v1/customer-upload/bundles/[1-9][0-9]*/(?:aab|state)",path))),
          "invalid_path")
     h={"Accept":"application/json","Accept-Encoding":"identity","User-Agent":RELEASE_USER_AGENT}
@@ -331,7 +354,7 @@ def restore(data,directory):
 
 def sign(candidate,key,password,signer,directory):
     aligned=directory/"aligned.apk"
-    signed=directory/"fbmn-sales.apk"
+    signed=directory/("fbmn-sales.apk" if CHANNEL=="admin" else "fbmn-order.apk")
     t=tools()
     run([t/"zipalign","-f","-P","16","4",candidate,aligned])
     env=child_env()
@@ -351,10 +374,10 @@ def verify_signed(apk, signer):
 
 
 def manifest_fields(name,code,signer,size,sha):
-    return {"schema":1,"app":"admin","channel":"admin","packageName":PACKAGE,
+    return {"schema":1,"app":CHANNEL,"channel":CHANNEL,"packageName":PACKAGE,
             "versionCode":code,"versionName":name,"minSupportedVersionCode":1,"size":size,"sha256":sha,
-            "signerSha256":signer,"objectKey":"admin/releases/"+str(code)+"/fbmn-admin.apk",
-            "notes":"FBMN Sales "+name}
+            "signerSha256":signer,"objectKey":CHANNEL+"/releases/"+str(code)+"/fbmn-"+CHANNEL+".apk",
+            "notes":("FBMN Sales " if CHANNEL=="admin" else "FBMN Order ")+name}
 
 def exact_manifest(value, stable):
     need(isinstance(value,dict) and set(value)==set(stable)|{"releasedAt"}
@@ -386,13 +409,13 @@ def publish(directory,candidate):
     name,code=verify_candidate(candidate)
     signer=state["signerSha256"]
     candidate_headers={"X-Candidate-SHA256":digest(candidate)}
-    prefix="/internal/v1/admin/releases/"+str(code)
+    prefix="/internal/v1/"+CHANNEL+"/releases/"+str(code)
     _,observed=request("GET",prefix+"/state","publish",headers=candidate_headers)
     phase=observed.get("status")
     need(phase in ("missing","staged","recorded","published"),"invalid_release_state")
     if phase=="missing":
         # Access signing material only if there is no existing immutable APK.
-        _,data=request("GET","/internal/v1/admin/signing","publish")
+        _,data=request("GET","/internal/v1/"+CHANNEL+"/signing","publish")
         key,password,restored=restore(data,directory)
         need(restored==signer,"protected_signer_mismatch")
         apk=sign(candidate,key,password,signer,directory)
@@ -425,16 +448,16 @@ def publish(directory,candidate):
         readiness("publish")
         _,promoted=request("POST",prefix+"/promote","publish",body=m,headers=candidate_headers)
         m=exact_manifest(promoted,stable)
-        print("FBMN Sales latest pointer committed; verifying public delivery",flush=True)
+        print("FBMN "+CHANNEL+" latest pointer committed; verifying public delivery",flush=True)
     else:
-        print("FBMN Sales existing publication found; read-only verification",flush=True)
-    _,public=request("GET","/v1/apps/admin/latest")
-    need(public=={**m,"downloadUrl":"/v1/apps/admin/download/"+str(code)+".apk"},"public_manifest")
+        print("FBMN "+CHANNEL+" existing publication found; read-only verification",flush=True)
+    _,public=request("GET","/v1/apps/"+CHANNEL+"/latest")
+    need(public=={**m,"downloadUrl":"/v1/apps/"+CHANNEL+"/download/"+str(code)+".apk"},"public_manifest")
     downloaded=verify_download(public["downloadUrl"],None,{},apk,directory,"public")
     verify_signed(downloaded,signer)
-    print("FBMN Sales APK live "+json.dumps({"sourceSha":os.environ["GITHUB_SHA"],"versionCode":code,
+    print(("FBMN Sales APK live " if CHANNEL=="admin" else "FBMN Customer APK live ")+json.dumps({"sourceSha":os.environ["GITHUB_SHA"],"versionCode":code,
           "versionName":name,"packageName":PACKAGE,"sha256":sha,"signerSha256":signer,
-          "size":size,"installUrl":ORIGIN+"/v1/apps/admin/install.apk"}),flush=True)
+          "size":size,"installUrl":ORIGIN+"/v1/apps/"+CHANNEL+"/install.apk"}),flush=True)
 
 
 def prepare(directory,candidate):
@@ -491,7 +514,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="fbmn-android-release-") as tmp:
         directory=pathlib.Path(tmp);candidate=fetch_candidate(directory)
         if MODE=="publish":
-            need(CHANNEL=="admin","invalid_command")
+            need(CHANNEL in ("admin","customer-app"),"invalid_command")
             publish(directory,candidate)
         else:
             need(MODE=="prepare","invalid_command")
