@@ -1,3 +1,4 @@
+import copy
 import pathlib
 import unittest
 from unittest.mock import patch
@@ -11,6 +12,45 @@ class AndroidReleaseTests(unittest.TestCase):
         self.assertEqual(release.https_origin(c["adminCommissioning"]["apiOrigin"]),c["adminCommissioning"]["apiOrigin"])
         for bad in ("https://tando.example.com","http://example.com","https://user@example.com","https://x.invalid","https://example.com/path"):
             with self.assertRaises(ValueError):release.https_origin(bad)
+    def test_admin_distribution_keeps_independent_identity(self):
+        instance=release.load_json(release.ROOT/"config/instance.json")
+        platform=release.load_json(release.ROOT/"config/platform.json")
+        trusted={"target":copy.deepcopy(instance),"inventory":release.inventory(instance)}
+        release.verify_admin_distribution_target(instance,platform,trusted)
+        old=copy.deepcopy(instance)
+        for group, keys in (
+            ("backend",("apiOrigin",)),
+            ("cloudflare",("imageWorker","imageOrigin","releaseWorker","releaseOrigin")),
+            ("admin",("signerSha256",)),
+            ("connector",("origin",)),
+        ):
+            for key in keys:
+                old[group][key]=None
+        old["productionEnabled"]=False
+        old["connector"]["enabled"]=False
+        if not instance["productionEnabled"] and not instance["connector"]["enabled"]:
+            locked={"target":old,"inventory":release.inventory(old)}
+            release.verify_admin_distribution_target(instance,platform,locked)
+            mixed=copy.deepcopy(locked)
+            mixed["target"]["backend"]["apiOrigin"]=instance["backend"]["apiOrigin"]
+            with self.assertRaises(ValueError):
+                release.verify_admin_distribution_target(instance,platform,mixed)
+        for group,key,value in (
+            ("backend","tursoUrl","libsql://other.example.turso.io"),
+            ("cloudflare","releaseBucket","another-release"),
+            ("admin","signerSha256","a"*64),
+            ("backend","apiOrigin","https://other.example.com"),
+            ("admin","firebaseProjectId","other-firebase"),
+        ):
+            changed=copy.deepcopy(instance)
+            changed[group][key]=value
+            with self.subTest(group=group,key=key), self.assertRaises(ValueError):
+                release.verify_admin_distribution_target(changed,platform,trusted)
+        wrong=copy.deepcopy(trusted)
+        wrong["inventory"]["turso"]["url"]="libsql://other.example.turso.io"
+        with self.assertRaises(ValueError):
+            release.verify_admin_distribution_target(instance,platform,wrong)
+
     def test_artifact_exact_producer(self):
         sha="a"*40
         run={"id":123,"head_sha":sha,"event":"issue_comment","head_branch":"main","path":".github/workflows/apk-release.yml","run_attempt":1,"repository":{"id":1487165614},"head_repository":{"id":1487165614}}

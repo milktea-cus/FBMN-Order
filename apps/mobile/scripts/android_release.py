@@ -7,7 +7,7 @@ import signer_bootstrap as sb
 from signer_bootstrap import need,child_env,run,json_get,OPENER
 from configure_firebase import write_config
 from verify_play_bundle import verify_bundle
-from release_policy import api,verify_environment,verify_reviewed_main,preflight,verify_observed_targets,customer_inventory
+from release_policy import api,verify_environment,verify_reviewed_main,preflight,verify_observed_targets,customer_inventory,inventory
 from manifest import load_json,validate_instance,validate_platform
 from firebase_inventory import read_config
 ROOT=sb.ROOT
@@ -28,6 +28,53 @@ def https_origin(value):
          and not re.search(r"tando|tan-do|\.invalid$|\.test$|\.local$",value,re.I),"origin_invalid")
     return value
 
+def verify_admin_distribution_target(instance, platform, trusted):
+    """First NPP APK distribution, not a general production activation.
+
+    The historical independently protected commissioning target is allowed
+    only with the precise seven then-unknown public fields. Each completed
+    value is pinned to the already commissioned instance/role contract.
+    All other fields and protected inventory must agree. Live runtime checks
+    and the provider-side exact-main publish authorization are still required.
+    """
+    validate_instance(instance, complete=True)
+    old = validate_instance(trusted["target"])
+    t = CONTRACT["targets"]["admin"]
+    proof = CONTRACT["adminCommissioning"]
+    pins = {
+        "backend": {"apiOrigin": proof["apiOrigin"]},
+        "cloudflare": {
+            "imageWorker": urllib.parse.urlsplit(proof["imageOrigin"]).hostname.split(".")[0],
+            "imageOrigin": proof["imageOrigin"],
+            "releaseWorker": t["worker"], "releaseOrigin": t["origin"],
+        },
+        "admin": {"signerSha256": CONTRACT["signerFingerprints"]["admin"]},
+        "connector": {"origin": platform["control"]["origin"]},
+    }
+    need(instance["repository"] == {**CONTRACT["repository"], "issue": 2}
+         and instance["instanceId"] == t["instanceId"]
+         and instance["cloudflare"]["accountId"] == CONTRACT["accountId"]
+         and instance["cloudflare"]["releaseBucket"] == t["bucket"]
+         and instance["admin"]["applicationId"] == t["applicationId"],
+         "commissioned_target_mismatch")
+    for group, fields in pins.items():
+        need(all(instance[group][key] == value and value is not None
+                 for key, value in fields.items()), "commissioned_target_mismatch")
+    commissioning = json.loads(json.dumps(instance))
+    for group, fields in pins.items():
+        for key in fields:
+            commissioning[group][key] = None
+    # Never accept partial/mixed unknown fields, different resources, or
+    # invented inventory. This compatibility is limited to the old exact
+    # commissioning shape, not an arbitrary protected policy fallback.
+    need(old == instance or (not instance["productionEnabled"]
+         and not instance["connector"]["enabled"] and old == commissioning),
+         "protected_target_mismatch")
+    observed = trusted["inventory"]
+    need(observed == inventory(old) or observed == inventory(instance),
+         "protected_inventory_mismatch")
+
+
 def plan_for(env,event,get=api):
     sha,actor=env.get("GITHUB_SHA",""),env.get("GITHUB_ACTOR","")
     need(SHA.fullmatch(sha) and env.get("GITHUB_REPOSITORY")==REPO and
@@ -39,7 +86,7 @@ def plan_for(env,event,get=api):
          repo.get("default_branch")=="main" and issue.get("number")==2 and issue.get("state")=="open" and
          "pull_request" not in issue and all(u.get("id")==301684921 and u.get("type")=="User" and u.get("login")==actor
          for u in (event.get("sender") or {},comment.get("user") or {})),"untrusted_context")
-    found=next(((mode,ch) for mode,ch in (("prepare","admin"),("prepare","customer-upload"))
+    found=next(((mode,ch) for mode,ch in (("publish","admin"),("prepare","admin"),("prepare","customer-upload"))
                 if comment.get("body")=="/apk "+mode+" "+ch+" "+sha),None)
     need(found,"invalid_command")
     mode,ch=found;t=CONTRACT["targets"][ch];signer=CONTRACT["signerFingerprints"][ch]
@@ -49,7 +96,10 @@ def plan_for(env,event,get=api):
         need(instance["repository"]=={**CONTRACT["repository"],"issue":2} and instance["instanceId"]==t["instanceId"] and
              instance["admin"]["applicationId"]==t["applicationId"],"instance_mismatch")
         trusted=verify_environment("repos/"+REPO,"fbmn-instance-production",get)
-        need(trusted["target"]==instance,"protected_target_mismatch")
+        if mode=="publish":
+            verify_admin_distribution_target(instance,platform,trusted)
+        else:
+            need(trusted["target"]==instance,"protected_target_mismatch")
         proof=CONTRACT["adminCommissioning"]
         api_origin=https_origin(instance["backend"]["apiOrigin"] or proof["apiOrigin"])
         image_origin=https_origin(instance["cloudflare"]["imageOrigin"] or proof["imageOrigin"])
@@ -57,9 +107,12 @@ def plan_for(env,event,get=api):
              instance["cloudflare"]["accountId"]==CONTRACT["accountId"] and instance["cloudflare"]["releaseBucket"]==t["bucket"] and
              instance["admin"]["signerSha256"] in (None,signer),"commissioned_target_mismatch")
         if mode=="publish":
-            preflight("admin",instance,platform,env,event,get)
-            need(instance["productionEnabled"] and instance["connector"]["enabled"] and
-                 instance["backend"]["apiOrigin"]==api_origin and instance["cloudflare"]["imageOrigin"]==image_origin and
+            # A Sales binary update is separately authorized by the exact owner
+            # command, reviewed main, live unpaused business API and Worker
+            # publish mode bound to this SHA. Never turn on other release gates.
+            if instance["productionEnabled"]:
+                preflight("admin",instance,platform,env,event,get)
+            need(instance["backend"]["apiOrigin"]==api_origin and instance["cloudflare"]["imageOrigin"]==image_origin and
                  instance["cloudflare"]["releaseOrigin"]==t["origin"] and instance["cloudflare"]["releaseWorker"]==t["worker"] and
                  instance["admin"]["signerSha256"]==signer,"production_not_active")
         project,app=instance["admin"]["firebaseProjectId"],instance["admin"]["firebaseAppId"]
@@ -479,8 +532,12 @@ def main():
     recheck()
     with tempfile.TemporaryDirectory(prefix="fbmn-android-release-") as tmp:
         directory=pathlib.Path(tmp);candidate=fetch_candidate(directory)
-        need(MODE=="prepare","public_release_locked")
-        prepare(directory,candidate)
+        if MODE=="publish":
+            need(CHANNEL=="admin","invalid_command")
+            publish(directory,candidate)
+        else:
+            need(MODE=="prepare","invalid_command")
+            prepare(directory,candidate)
 
 if __name__=="__main__":
     try:main()

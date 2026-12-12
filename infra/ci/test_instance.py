@@ -220,11 +220,12 @@ class InstanceTests(unittest.TestCase):
                 "          FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}",
                 "        run: python3 infra/instance/release_policy.py " + kind]
             if kind == "admin":
-                # The old publisher stays read-only. The only added privileged
-                # job is the exact owner-authorized signer bootstrap below.
+                # Admin uses the exact owner-authorized production signing
+                # workflow, not the legacy preflight-only gate.
+                expected = expected[:expected.index("  gate:")]
                 expected[:3] = [
-                    "name: FBMN Android signing and Admin production preflight",
-                    "# Protected signer commissioning is independent of business activation.",
+                    "name: FBMN Android signing and Admin production release",
+                    "# Admin APK distribution uses the existing protected signer; other channels stay private.",
                 ]
                 expected += [
                     "  bootstrap:",
@@ -261,7 +262,7 @@ class InstanceTests(unittest.TestCase):
             if kind == "admin":
                 expected += [
                     "  build:",
-                    "    if: github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.repository_id == '1487165614' && github.repository_owner_id == '301684921' && github.actor_id == '301684921' && github.event.issue.number == 2 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && (github.event.comment.body == format('/apk prepare admin {0}', github.sha) || github.event.comment.body == format('/apk prepare customer-upload {0}', github.sha))",
+                    "    if: github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.repository_id == '1487165614' && github.repository_owner_id == '301684921' && github.actor_id == '301684921' && github.event.issue.number == 2 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && (github.event.comment.body == format('/apk publish admin {0}', github.sha) || github.event.comment.body == format('/apk prepare admin {0}', github.sha) || github.event.comment.body == format('/apk prepare customer-upload {0}', github.sha))",
                     "    runs-on: ubuntu-latest",
                     "    timeout-minutes: 45",
                     "    permissions:",
