@@ -3,8 +3,6 @@
 // this entrypoint and enable production. No schema writes or seed here.
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
-import {resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {createClient} from '@libsql/client/web';
 import {validatePlan,runtimeConfig,schemaQuery,canonical} from './first-schema-core.mjs';
 const require=createRequire(import.meta.url);
@@ -52,6 +50,8 @@ export function checkedConfig(env,raw,rawProfile,mode){
  const config=readConfig(configured);
  if(config.url!==db.url||config.authToken!==db.authToken)throw fail();
  if(mode==='business'){
+  // The scoped token is sent only to the independently deployed Relay.
+  if(configured.FBMN_CUSTOMER_RELAY_ORIGIN!=='https://n2bixfpxboeo1wg6u3kyc1v9.sin.prisma.build')throw fail();
   readImageOrigin(configured);const auth=readNeonConfig(configured);
   if(!readConnectorConfig(configured)||!readCustomerRelayConfig(configured)||
     !createFcmSender(configured.FBMN_ADMIN_FCM_SERVICE_ACCOUNT,fetch,configured.FBMN_ADMIN_FIREBASE_PROJECT_ID)||
@@ -60,10 +60,9 @@ export function checkedConfig(env,raw,rawProfile,mode){
  }
  return {configured,config,db};
 }
-async function main(){
+export async function startOrderRuntime(mode){
  const plan=orderPlan(JSON.parse(readFileSync(new URL('./plan.json',import.meta.url),'utf8')));
  const profile=JSON.parse(readFileSync(new URL('./dist/instance.public.json',import.meta.url),'utf8'));
- const mode=process.env.FBMN_ORDER_RUNTIME_MODE;
  const {configured,config,db}=checkedConfig(process.env,plan,profile,mode);
  const client=createClient(db);
  try{await verifyExistingOrderSchema(client,plan);}finally{client.close();}
@@ -73,20 +72,25 @@ async function main(){
   return;
  }
  // Compatible read-only recovery for an already enrolled or populated DB.
- // Unlike first-live commissioning, recovery never requires empty tables.
  const prisma=createDb(config);
- const check=async()=>{await prisma.$queryRawUnsafe('SELECT id FROM "npp_access_state" WHERE id = \'local\'');};
  try{
-  const proof={status:'ready',instance:plan.instance,sourceSha:plan.sourceSha,schemaSha256:plan.sha256,businessEnabled:false};
-  const server=createApi(check,async(req,res,send)=>{
-   if(req.method==='GET'&&req.url==='/api/v1/commissioning'){await check();send(res,200,proof);return true;}
-   send(res,503,{error:'commissioning'});return true;
-  });
+  const {server,check}=recoveryServer(prisma,plan);
   await check();server.once('error',()=>{void prisma.$disconnect().finally(()=>process.exit(1));});
   server.listen(8080,'0.0.0.0',()=>console.log('FBMN_ORDER_RECOVERY_READY'));
   const stop=()=>server.close(()=>{void prisma.$disconnect().finally(()=>process.exit(0));});
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
  }catch(e){await prisma.$disconnect();throw e;}
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)
- main().catch(()=>{console.error('FBMN_ORDER_RUNTIME_REFUSED');process.exitCode=1;});
+export function recoveryServer(prisma,raw){
+ const plan=orderPlan(raw);
+ const check=async()=>{
+  const row=await prisma.nppAccessState.findUnique({where:{id:'local'},select:{id:true}});
+  if(row?.id!=='local')throw fail();
+ };
+ const proof={status:'ready',instance:plan.instance,sourceSha:plan.sourceSha,schemaSha256:plan.sha256,businessEnabled:false};
+ const server=createApi(check,async(req,res,send)=>{
+  if(req.method==='GET'&&req.url==='/api/v1/commissioning'){await check();send(res,200,proof);return true;}
+  send(res,503,{error:'commissioning'});return true;
+ });
+ return {server,check,proof};
+}

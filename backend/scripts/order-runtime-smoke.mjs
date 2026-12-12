@@ -3,9 +3,12 @@ import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {randomBytes,generateKeyPairSync} from 'node:crypto';
+import {createRequire} from 'node:module';
 import {createClient} from '@libsql/client';
 import {initializeFresh} from './first-schema-core.mjs';
-import {verifyExistingOrderSchema,checkedConfig} from './order-runtime-boot.mjs';
+import {verifyExistingOrderSchema,checkedConfig,recoveryServer} from './order-runtime-boot.mjs';
+const require=createRequire(import.meta.url);
+const {createDb}=require('./dist/src/db.js');
 const plan=JSON.parse(readFileSync(new URL('./plan.json',import.meta.url),'utf8'));
 const profile=JSON.parse(readFileSync(new URL('./dist/instance.public.json',import.meta.url),'utf8'));
 const inv=profile.inventory;
@@ -28,8 +31,10 @@ assert.throws(()=>checkedConfig({...business,FBMN_EXPECTED_TURSO_URL:'libsql://o
 assert.throws(()=>checkedConfig({...business,FBMN_BUILD_SHA:'0'.repeat(40)},plan,profile,'business'));
 assert.throws(()=>checkedConfig({...business,FBMN_WEB_PUSH_EDGE_KEY:undefined},plan,profile,'business'));
 assert.throws(()=>checkedConfig({...business,FBMN_CUSTOMER_RELAY_TOKEN:undefined},plan,profile,'business'));
+assert.throws(()=>checkedConfig({...business,FBMN_CUSTOMER_RELAY_ORIGIN:'https://other.example.com'},plan,profile,'business'));
 assert.throws(()=>checkedConfig({...business,FBMN_ADMIN_FCM_SERVICE_ACCOUNT:undefined},plan,profile,'business'));
-const dir=mkdtempSync(join(tmpdir(),'order-runtime-smoke-')),db=createClient({url:'file:'+join(dir,'fixture.db')});
+const dir=mkdtempSync(join(tmpdir(),'order-runtime-smoke-')),url='file:'+join(dir,'fixture.db'),db=createClient({url});
+let prisma,server;
 try{
  await assert.rejects(()=>verifyExistingOrderSchema(db,plan));
  await initializeFresh(db,plan);
@@ -37,7 +42,20 @@ try{
  await db.execute('UPDATE "npp_access_state" SET paused=0,revision=2 WHERE id=\'local\'');
  assert.deepEqual(await verifyExistingOrderSchema(db,plan),{paused:false,revision:2});
  assert.deepEqual(await verifyExistingOrderSchema(db,plan),{paused:false,revision:2});
+ prisma=createDb({port:8080,url});
+ const recovery=recoveryServer(prisma,plan);
+ server=recovery.server;
+ await recovery.check();
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+ const base='http://127.0.0.1:'+server.address().port;
+ assert.deepEqual(await (await fetch(base+'/api/v1/commissioning')).json(),recovery.proof);
+ assert.equal((await fetch(base+'/readyz')).status,200);
+ for(const path of ['/api/v1/auth/admin-login','/api/v1/me/orders','/api/v1/auth/signup']){
+  const response=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  assert.equal(response.status,503);assert.equal(response.headers.get('set-cookie'),null);await response.arrayBuffer();
+ }
+ assert.deepEqual(await verifyExistingOrderSchema(db,plan),{paused:false,revision:2});
  await db.execute('UPDATE "fbmn_schema_receipts" SET sha256=\''+'0'.repeat(64)+'\'');
  await assert.rejects(()=>verifyExistingOrderSchema(db,plan));
  console.log('FBMN Order production handoff: exact profile/config, existing schema and compatible recovery PASS');
-}finally{db.close();rmSync(dir,{recursive:true,force:true});}
+}finally{if(server?.listening)await new Promise(resolve=>server.close(resolve));await prisma?.$disconnect();db.close();rmSync(dir,{recursive:true,force:true});}
