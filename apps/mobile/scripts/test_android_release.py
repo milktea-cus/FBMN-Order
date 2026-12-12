@@ -51,6 +51,35 @@ class AndroidReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.verify_admin_distribution_target(instance,platform,wrong)
 
+    def test_public_probe_identifies_release_client(self):
+        origin=release.CONTRACT["adminCommissioning"]["imageOrigin"]
+        with patch.object(release.OPENER,"open") as opened:
+            response=opened.return_value.__enter__.return_value
+            response.status=200
+            response.headers={}
+            response.read.return_value=b'{"ok":true}'
+            self.assertEqual(release.public_json(origin,"/health"),(200,{"ok":True},{}))
+            request=opened.call_args.args[0]
+            self.assertEqual(request.full_url,origin+"/health")
+            self.assertEqual(request.get_header("User-agent"),"FBMN-release/1.0")
+            self.assertEqual(request.get_header("Accept"),"application/json")
+
+    def test_release_worker_identifies_client_without_relaxing_auth(self):
+        origin=release.TARGETS["admin"][0]
+        with patch.multiple(release,CHANNEL="admin",ORIGIN=origin), \
+             patch.object(release.http.client,"HTTPSConnection") as connection, \
+             patch.object(release,"oidc",return_value="test-token") as oidc:
+            conn=connection.return_value
+            response=conn.getresponse.return_value
+            response.status=200
+            response.read.return_value=b'{"ok":true}'
+            self.assertEqual(release.request("GET","/internal/v1/verify","publish"),(200,{"ok":True}))
+            headers=conn.request.call_args.kwargs["headers"]
+            self.assertEqual(headers["User-Agent"],"FBMN-release/1.0")
+            self.assertEqual(headers["Authorization"],"Bearer test-token")
+            oidc.assert_called_once_with("publish")
+            conn.close.assert_called_once()
+
     def test_artifact_exact_producer(self):
         sha="a"*40
         run={"id":123,"head_sha":sha,"event":"issue_comment","head_branch":"main","path":".github/workflows/apk-release.yml","run_attempt":1,"repository":{"id":1487165614},"head_repository":{"id":1487165614}}

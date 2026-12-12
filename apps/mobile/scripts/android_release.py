@@ -20,6 +20,7 @@ SHA=sb.SHA
 MAX_APK=100*1024*1024
 MAX_ZIP=MAX_APK+2*1024*1024
 BUILD_TOOLS="36.0.0"
+RELEASE_USER_AGENT="FBMN-release/1.0"
 CHANNEL=MODE=ORIGIN=PACKAGE=ALIAS=EXPECTED_SIGNER=""
 PLAN=None
 
@@ -151,7 +152,7 @@ def read_plan():
 def public_json(origin,path,method="GET",body=None,headers=None):
     u=https_origin(origin)+path
     raw=None if body is None else json.dumps(body).encode()
-    req=urllib.request.Request(u,data=raw,headers={"Accept":"application/json",**(headers or {}),**({"Content-Type":"application/json"} if raw else {})},method=method)
+    req=urllib.request.Request(u,data=raw,headers={"Accept":"application/json","User-Agent":RELEASE_USER_AGENT,**(headers or {}),**({"Content-Type":"application/json"} if raw else {})},method=method)
     try:
         with OPENER.open(req,timeout=15) as response:
             b=response.read(65537);need(len(b)<=65536,"public_response_size")
@@ -184,7 +185,7 @@ def verify_runtime(p):
                  not any(str(f.get("filename","")).startswith("backend/") or str(f.get("previous_filename","")).startswith("backend/") for f in compare["files"]),
                  "live_backend_revision_mismatch")
         status,_,_=public_json(p["settings"]["FBMN_IMAGE_ORIGIN"],"/health")
-        need(status==200,"image_not_ready")
+        need(status==200,"image_not_ready_http_"+str(status))
     else:
         platform=load_json(ROOT/"config/platform.json")
         for key in ("resolverOrigin","relayOrigin"):
@@ -315,7 +316,7 @@ def request(method,path,mode=None,body=None,file=None,download=None,expected=(20
           (CHANNEL=="admin" and re.fullmatch(r"/(?:internal/v1/admin/releases/[1-9][0-9]*/(?:apk|promote|state)|v1/apps/admin/(?:latest|download/[1-9][0-9]*\.apk))",path)) or
           (CHANNEL=="customer-upload" and re.fullmatch(r"/internal/v1/customer-upload/bundles/[1-9][0-9]*/(?:aab|state)",path))),
          "invalid_path")
-    h={"Accept":"application/json","Accept-Encoding":"identity"}
+    h={"Accept":"application/json","Accept-Encoding":"identity","User-Agent":RELEASE_USER_AGENT}
     h.update(headers or {})
     if mode:
         h["Authorization"]="Bearer "+oidc(mode)
