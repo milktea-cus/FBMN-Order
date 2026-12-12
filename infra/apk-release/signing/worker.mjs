@@ -95,7 +95,8 @@ export function handler(config,auth=authorize){
  try{
   if(!policy)return error(503,'not_configured');
   const u=new URL(req.url),bucket=env.RELEASES,backup=env.SIGNING_BACKUP,ch=policy.channel;
-  const publicRead=ch==='admin'&&['publish','serve'].includes(policy.mode)&&['GET','HEAD'].includes(req.method)&&/^\/v1\/apps\/admin\/(?:latest|install\.apk|download\/\d+\.apk)$/.test(u.pathname);
+  const apkChannel=ch==='admin'||ch==='customer-app';
+  const publicRead=apkChannel&&['publish','serve'].includes(policy.mode)&&['GET','HEAD'].includes(req.method)&&new RegExp('^/v1/apps/'+ch+'/(?:latest|install\\.apk|download/\\d+\\.apk)$').test(u.pathname);
   if(u.origin!==policy.origin||(!publicRead&&u.search))return error(403,'wrong_origin');
   if(!await verifyBinding(bucket,policy,'release'))return error(503,'wrong_binding');
   if(req.method==='GET'&&u.pathname==='/health')return json({ok:true});
@@ -104,19 +105,45 @@ export function handler(config,auth=authorize){
   if(!await verifyBinding(backup,policy,'backup'))return error(503,'wrong_backup_binding');
   const verify=u.pathname==='/internal/v1/verify'&&req.method==='GET';
   const signing=u.pathname==='/internal/v1/'+ch+'/signing';
-  const publishing=ch==='admin'&&policy.mode==='publish'&&/^\/internal\/v1\/admin\/releases\/\d+\/(?:apk|promote|state)$/.test(u.pathname);
+  const customerSigning=ch==='customer-app'&&policy.mode==='publish'&&/^\/internal\/v1\/customer-app\/releases\/([1-9][0-9]*)\/signing$/.exec(u.pathname);
+  const publishing=apkChannel&&policy.mode==='publish'&&new RegExp('^/internal/v1/'+ch+'/releases/\\d+/(?:apk|promote|state)$').test(u.pathname);
   const bundle=ch==='customer-upload'&&policy.mode==='prepare'&&/^\/internal\/v1\/customer-upload\/bundles\/\d+\/(?:aab|state)$/.test(u.pathname);
-  if(!verify&&!signing&&!publishing&&!bundle)return error(404,'not_found');
+  if(!verify&&!signing&&!customerSigning&&!publishing&&!bundle)return error(404,'not_found');
   let reason='unauthorized';
   const claims=await auth(req,undefined,r=>{reason=r;},{policy,loadSnapshot:()=>readSnapshot(bucket)});
   if(!claimsAllowed(claims,policy))return json({error:'unauthorized',stage:reason},401);
   if(verify){
    await wrappingKey(env,policy);
+   // A pinned Customer signer may repair one absent replica on authorized
+   // publish readiness only. It can never bootstrap a replacement key.
+   if(ch==='customer-app'&&policy.mode==='publish'){
+    const restored=await loadSigning(bucket,env,ch,policy,true);
+    if(!restored)return error(503,'signing_missing');
+   }
    return json({ok:true,channel:ch,sourceSha:policy.sourceSha,mode:policy.mode,wrapKeysReady:true,
-   signerSha256:policy.mode==='bootstrap'?null:signerFingerprint(policy),
+   authorizedRunId:policy.authorizedRunId,signerSha256:policy.mode==='bootstrap'?null:signerFingerprint(policy),
    signingInitialized:!!await bucket.head(signingKey(ch)),backupInitialized:!!await backup.head(signingKey(ch))});
   }
+  if(customerSigning){
+   if(req.method!=='GET')return error(405,'method_not_allowed');
+   const v=Number(customerSigning[1]),candidate=req.headers.get('x-candidate-sha256')||'';
+   if(!Number.isSafeInteger(v)||v<1||v>2100000000||v%2!==0||!(/^[a-f0-9]{64}$/).test(candidate))return error(400,'invalid_candidate');
+   // Require a not-yet-staged candidate, and bind all signing requests in
+   // this exact run to one version and unsigned digest (create-only receipt).
+   const latest=await bucket.get(ch+'/latest.json');
+   if(latest){const m=await latest.json();if(!Number.isSafeInteger(m.versionCode)||v<=m.versionCode)return error(409,'non_monotonic_version');}
+   if(await bucket.head(ch+'/releases/'+v+'/fbmn-'+ch+'.apk')||await bucket.head(ch+'/releases/'+v+'/manifest.json'))return error(409,'already_staged');
+   const s=await loadSigning(bucket,env,ch,policy,false);
+   if(!s)return error(503,'signing_missing');
+   const key='_private/signing/authorizations/'+policy.authorizedRunId+'.json',receipt=JSON.stringify({versionCode:v,candidateSha256:candidate,sourceSha:policy.sourceSha});
+   if(!await bucket.put(key,receipt,{onlyIf:createOnly()})){
+    const old=await bucket.get(key);
+    if(!old||old.size!==enc.encode(receipt).length||await old.text()!==receipt)return error(409,'candidate_conflict');
+   }
+   return json(s);
+  }
   if(signing){
+   if(ch==='customer-app')return error(403,'candidate_required');
    if(req.method==='GET'){const s=await loadSigning(bucket,env,ch,policy,policy.mode==='bootstrap');return s?json(s):error(404,'signing_missing');}
    if(req.method==='PUT')return policy.mode==='bootstrap'?await initSigning(req,bucket,env,ch,policy):error(403,'bootstrap_disabled');
    return error(405,'method_not_allowed');
@@ -124,6 +151,12 @@ export function handler(config,auth=authorize){
   // No release write without matching, decryptable primary and backup keys.
   const restored=await loadSigning(bucket,env,ch,policy,false);
   if(!restored)return error(503,'signing_missing');
+  if(publishing&&ch==='customer-app'&&req.method==='PUT'){
+   const v=Number(u.pathname.split('/')[5]),candidate=req.headers.get('x-candidate-sha256')||'';
+   const receipt=JSON.stringify({versionCode:v,candidateSha256:candidate,sourceSha:policy.sourceSha});
+   const authRecord=await bucket.get('_private/signing/authorizations/'+policy.authorizedRunId+'.json');
+   if(!authRecord||authRecord.size!==enc.encode(receipt).length||await authRecord.text()!==receipt)return error(403,'candidate_not_authorized');
+  }
   return publishing?await adminRelease(req,bucket,claims,policy):await customerBundle(req,bucket,claims,policy);
  }catch{return error(500,'signing_operation_failed');}
  };

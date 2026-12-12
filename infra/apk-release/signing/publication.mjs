@@ -11,7 +11,7 @@ const validCode = n => Number.isSafeInteger(n) && n > 0 && n <= 2100000000;
 const apkKey = (ch,v) => ch+'/releases/'+v+'/fbmn-'+ch+'.apk';
 const historyKey = (ch,v) => ch+'/releases/'+v+'/manifest.json';
 export function validateManifest(m,ch,v,policy) {
-  return validPolicy(policy) && m && ch==='admin' && m.schema === 1 && m.app === ch && m.channel === ch &&
+  return validPolicy(policy) && m && ch===policy.channel && ['admin','customer-app'].includes(ch) && (ch!=='customer-app'||v%2===0) && m.schema === 1 && m.app === ch && m.channel === ch &&
     m.packageName === policy.applicationId && m.signerSha256 === signerFingerprint(policy) && validCode(v) && m.versionCode === v &&
     typeof m.versionName === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+(?:[-.][A-Za-z0-9.-]+)?$/.test(m.versionName) &&
     m.versionName.length <= 64 && validCode(m.minSupportedVersionCode) && m.minSupportedVersionCode <= v &&
@@ -163,22 +163,22 @@ async function promote(req,bucket,ch,v,claims,policy) {
 }
 
 export async function publicAdminRelease(req,bucket,policy){
- const m=/^\/v1\/apps\/(admin)\/(latest|install\.apk|download\/(\d+)\.apk)$/.exec(new URL(req.url).pathname);
- if(!m||!['GET','HEAD'].includes(req.method)||policy.channel!=='admin'||!['publish','serve'].includes(policy.mode))return error(404,'not_found');
+ const m=/^\/v1\/apps\/(admin|customer-app)\/(latest|install\.apk|download\/(\d+)\.apk)$/.exec(new URL(req.url).pathname);
+ if(!m||!['GET','HEAD'].includes(req.method)||m[1]!==policy.channel||!['publish','serve'].includes(policy.mode))return error(404,'not_found');
  const [,ch,op,ver]=m,current=await readLatest(bucket,ch,policy);
  if(!current)return error(404,'no_release');
  const latest=current.value;
- if(op==='latest')return req.method==='HEAD'?new Response(null,{headers:NO_STORE}):json({...cleanManifest(latest),downloadUrl:'/v1/apps/admin/download/'+latest.versionCode+'.apk'});
+ if(op==='latest')return req.method==='HEAD'?new Response(null,{headers:NO_STORE}):json({...cleanManifest(latest),downloadUrl:'/v1/apps/'+ch+'/download/'+latest.versionCode+'.apk'});
  if(ver&&ver!==String(latest.versionCode))return error(404,'version_not_current');
  const head=await bucket.head(latest.objectKey);
  if(!objectMatches(head,latest.size,latest.sha256))return error(503,'artifact_unavailable');
  return await download(req,bucket,latest.objectKey,head);
 }
 export async function adminRelease(req,bucket,claims,policy){
- const m=/^\/internal\/v1\/(admin)\/releases\/(\d+)\/(apk|promote|state)$/.exec(new URL(req.url).pathname);
- if(!m||policy.channel!=='admin'||policy.mode!=='publish')return error(404,'not_found');
+ const m=/^\/internal\/v1\/(admin|customer-app)\/releases\/(\d+)\/(apk|promote|state)$/.exec(new URL(req.url).pathname);
+ if(!m||m[1]!==policy.channel||policy.mode!=='publish')return error(404,'not_found');
  const [,ch,raw,action]=m,v=Number(raw);
- if(!validCode(v)||String(v)!==raw)return error(400,'invalid_version');
+ if(!validCode(v)||String(v)!==raw||(ch==='customer-app'&&v%2!==0))return error(400,'invalid_version');
  if(action==='state'&&req.method==='GET')return releaseState(req,bucket,ch,v,claims,policy);
  if(action==='apk'&&req.method==='PUT')return stage(req,bucket,ch,v,claims,policy);
  if(action==='apk'&&req.method==='GET'){

@@ -11,7 +11,7 @@
     },
     "distribution": "google-play",
     "playReleaseEnabled": false,
-    "signerSha256": null,
+    "signerSha256": "35d42ec9d2e7d0269c743f8ea8c0bdc27a7e15848ed53ad6b137c0d0e37585df",
     "firebaseProjectId": "fbmn-order",
     "firebaseAppId": "1:986157743107:android:f95ffcfb0515280c53e236",
     "resolverOrigin": "https://cfa7z25cak13yhu4ooruzsdw.sin.prisma.build",

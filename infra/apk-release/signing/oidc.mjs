@@ -37,7 +37,7 @@ export function claimsFailure(c, policy, now = Math.floor(Date.now()/1000)) {
     job_workflow_ref: !c.job_workflow_ref || c.job_workflow_ref === workflow,
     environment: c.environment === policy.environment,
     sha: c.sha === policy.sourceSha,
-    run_id: typeof c.run_id === 'string' && /^[0-9]+$/.test(c.run_id),
+    run_id: typeof c.run_id === 'string' && c.run_id === policy.authorizedRunId,
     time_type: Number.isInteger(c.exp) && Number.isInteger(c.nbf) && Number.isInteger(c.iat),
     expired: c.exp > now,
     not_before: c.nbf <= now + 30,

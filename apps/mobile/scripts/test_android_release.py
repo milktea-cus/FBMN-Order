@@ -51,6 +51,29 @@ class AndroidReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.verify_admin_distribution_target(instance,platform,wrong)
 
+    def test_customer_distribution_policy_only_accepts_known_signers(self):
+        platform=release.load_json(release.ROOT/"config/platform.json")
+        customer=platform["customer"]
+        self.assertNotEqual(customer["signerSha256"],customer["uploadSignerSha256"])
+        self.assertEqual(customer["signerSha256"],release.CONTRACT["signerFingerprints"]["customer-app"])
+        for missing in ((),("signerSha256",),("signerSha256","uploadSignerSha256")):
+            old=copy.deepcopy(platform)
+            for k in missing:old["customer"][k]=None
+            release.verify_customer_distribution_target(platform,{"target":old,"inventory":release.customer_inventory(old)})
+        wrong=copy.deepcopy(platform)
+        wrong["customer"]["resolverOrigin"]="https://wrong.example.com"
+        with self.assertRaises(ValueError):
+            release.verify_customer_distribution_target(platform,{"target":wrong,"inventory":release.customer_inventory(wrong)})
+        wrong=copy.deepcopy(platform)
+        wrong["customer"]["signerSha256"]=customer["uploadSignerSha256"]
+        with self.assertRaises(ValueError):
+            release.verify_customer_distribution_target(wrong,{"target":wrong,"inventory":release.customer_inventory(wrong)})
+    def test_customer_release_manifest(self):
+        with patch.multiple(release,CHANNEL="customer-app",PACKAGE="vn.fbmn.order"):
+            m=release.manifest_fields("0.1.20",28,release.CONTRACT["signerFingerprints"]["customer-app"],100,"a"*64)
+            self.assertEqual(m["objectKey"],"customer-app/releases/28/fbmn-customer-app.apk")
+            self.assertEqual(m["channel"],"customer-app")
+            self.assertEqual(m["packageName"],"vn.fbmn.order")
     def test_public_probe_identifies_release_client(self):
         origin=release.CONTRACT["adminCommissioning"]["imageOrigin"]
         with patch.object(release.OPENER,"open") as opened:

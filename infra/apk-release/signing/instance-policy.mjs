@@ -28,7 +28,7 @@ const targets=Object.freeze({
     "secretName": "FBMN_CUSTOMER_APP_WRAP_KEY"
   }
 });
-export const signerFingerprints=Object.freeze({"admin":"0f0fd963464a8c92f95d112009e5005e0cd41119d4476327761e088a04d5e177","customer-upload":"725bd199072050fceca64d231ca7cba250b7c6087aa663fa685652d587cf9741"});
+export const signerFingerprints=Object.freeze({"admin":"0f0fd963464a8c92f95d112009e5005e0cd41119d4476327761e088a04d5e177","customer-upload":"725bd199072050fceca64d231ca7cba250b7c6087aa663fa685652d587cf9741","customer-app":"35d42ec9d2e7d0269c743f8ea8c0bdc27a7e15848ed53ad6b137c0d0e37585df"});
 export const signerFingerprint=p=>signerFingerprints[p?.channel]??null;
 const repo=Object.freeze({"fullName":"milktea-cus/FBMN-Order","id":1487165614,"ownerId":301684921,"ownerType":"User","releaseActorId":301684921});
 const accountId='e29ec156139b3750d875a9c45ed477ec';
@@ -36,9 +36,11 @@ const exact=(v,keys)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.k
 export const INSTANCE_MARKER='_private/fbmn-instance.json';
 export function validPolicy(p){
  if(!p||!Object.hasOwn(targets,p.channel))return false;
- const t=targets[p.channel],fields=['schemaVersion','channel','repository','environment','accountId','sourceSha','mode',...Object.keys(t)];
+ const t=targets[p.channel],fields=['schemaVersion','channel','repository','environment','accountId','sourceSha','mode','authorizedRunId',...Object.keys(t)];
+ const active=['bootstrap','prepare','publish'].includes(p.mode);
+ if(active?(typeof p.authorizedRunId!=='string'||!(/^[1-9][0-9]{0,19}$/).test(p.authorizedRunId)):p.authorizedRunId!==null)return false;
  return exact(p,fields)&&p.schemaVersion===1&&p.accountId===accountId&&p.environment==='fbmn-instance-production'&&
- /^[a-f0-9]{40}$/.test(p.sourceSha??'')&&(p.channel==='admin'?['disabled','bootstrap','prepare','publish','serve']:p.channel==='customer-app'?['disabled','bootstrap']:['disabled','bootstrap','prepare']).includes(p.mode)&&
+ /^[a-f0-9]{40}$/.test(p.sourceSha??'')&&(p.channel==='admin'?['disabled','bootstrap','prepare','publish','serve']:p.channel==='customer-app'?['disabled','publish','serve']:['disabled','bootstrap','prepare']).includes(p.mode)&&
  exact(p.repository,Object.keys(repo))&&Object.entries(repo).every(([k,v])=>p.repository[k]===v)&&
  Object.entries(t).every(([k,v])=>p[k]===v);
 }
