@@ -23,8 +23,8 @@ class GlassSurface extends StatelessWidget {
   }
 }
 
-/// User-supplied reference artwork, cropped separately for each channel.
-/// Offline assets: authentication never waits for an image download.
+/// A clean Sales gradient; Customer retains its local reference artwork.
+/// Authentication never waits for an image download.
 class LoginBackdrop extends StatelessWidget {
   const LoginBackdrop({super.key, required this.admin});
   final bool admin;
@@ -38,9 +38,11 @@ class LoginBackdrop extends StatelessWidget {
       Stack(fit: StackFit.expand, children: [
         DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
           begin: Alignment.topCenter, end: Alignment.bottomCenter,
-          colors: [scheme.surface, scheme.primaryContainer, scheme.secondaryContainer],
+          colors: admin
+            ? [scheme.surface, Color.lerp(scheme.surface, scheme.primaryContainer, .65)!]
+            : [scheme.surface, scheme.primaryContainer, scheme.secondaryContainer],
         ))),
-        Positioned(left: 0, right: 0, bottom: 0, height: constraints.maxHeight * .58,
+        if (!admin) Positioned(left: 0, right: 0, bottom: 0, height: constraints.maxHeight * .58,
           child: ShaderMask(blendMode: BlendMode.dstIn,
             shaderCallback: (bounds) => const LinearGradient(
               begin: Alignment.topCenter, end: Alignment.bottomCenter,

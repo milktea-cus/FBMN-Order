@@ -282,7 +282,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
   Future<void> lookup()async{
     if(active!=null||busy||!memoryReady){return;}
     final code=nppCode(input.text,linkOrigin:widget.linkOrigin);
-    if(code==null){setState(()=>error='Mã hoặc link NPP không hợp lệ.');return;}
+    if(code==null){setState(()=>error='Mã nhà phân phối hoặc link mời không hợp lệ.');return;}
     final automatic=restoreSelection&&savedSelection?.code==code;
     final request=++serial;
     setState((){busy=true;candidate=null;error=null;});
@@ -387,10 +387,10 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
             crossAxisAlignment:CrossAxisAlignment.stretch,children:[
               const Center(child:TandoBrandLogo(admin:false,size:96)),
               const SizedBox(height:12),
-              const Text('Nhập mã NPP, dán link mời hoặc quét QR.'),
+              const Text('Nhập mã nhà phân phối, dán link mời hoặc quét QR.'),
               if(!memoryReady&&!busy)FilledButton(onPressed:restore,child:const Text('Thử lại')),
               TextField(controller:input,enabled:!busy&&memoryReady,maxLength:350,
-                decoration:const InputDecoration(labelText:'Mã hoặc link NPP'),onSubmitted:(_)=>lookup(),
+                decoration:const InputDecoration(labelText:'Mã nhà phân phối / link mời'),onSubmitted:(_)=>lookup(),
                 onChanged:(_){restoreSelection=false;if(candidate!=null||error!=null)setState((){candidate=null;error=null;});}),
               FilledButton(onPressed:busy||!memoryReady?null:lookup,child:const Text('Tra cứu NPP')),
               OutlinedButton.icon(onPressed:busy||!memoryReady?null:scan,icon:const Icon(Icons.qr_code_scanner),label:const Text('Quét QR')),

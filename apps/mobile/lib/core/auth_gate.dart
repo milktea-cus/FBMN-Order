@@ -757,7 +757,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       _Mode.reset => 'Đặt lại mật khẩu',
     };
     return Scaffold(
-      appBar: AppBar(title: Text(_title), backgroundColor: Colors.transparent,
+      appBar: AppBar(title: widget.admin ? null : Text(_title), backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent, elevation: 0, scrolledUnderElevation: 0,
         flexibleSpace: const GlassSurface(radius: 0), actions: [
         if(widget.onChangeNpp!=null)IconButton(tooltip:'Đổi NPP',onPressed:_busy?null:_changeNpp,icon:const Icon(Icons.swap_horiz)),
@@ -775,7 +775,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
             padding: EdgeInsets.all(compact ? 12 : 18),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (!compact) ...[
-              Center(child: widget.nppLogoKey!=null?CatalogImage(imageKey:widget.nppLogoKey,size:64):TandoBrandLogo(admin: widget.admin, size: 64)),
+              Center(child: widget.nppLogoKey!=null?CatalogImage(imageKey:widget.nppLogoKey,size:64):TandoBrandLogo(admin: widget.admin, size: widget.admin ? 72 : 64,
+                width: widget.admin ? 240 : null)),
               const SizedBox(height: 12),
             ],
             Text(_locked ? 'Kiểm tra phiên đăng nhập' : title,

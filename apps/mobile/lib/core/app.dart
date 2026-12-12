@@ -205,12 +205,15 @@ class _FoundationShellState extends State<_FoundationShell> {
         surfaceTintColor: Colors.transparent,
         elevation: 0, scrolledUnderElevation: 0,
         flexibleSpace: const GlassSurface(radius: 0),
+        automaticallyImplyLeading: !admin,
         leading: cartOpen ? IconButton(tooltip: 'Quay lại', icon: const Icon(Icons.arrow_back),
-          onPressed: () => setState(() => cartOpen = false)) : Padding(
+          onPressed: () => setState(() => cartOpen = false)) : admin ? null : Padding(
           padding: const EdgeInsets.all(8),
           child: widget.nppLogoKey!=null?CatalogImage(imageKey:widget.nppLogoKey,size:40):TandoBrandLogo(admin: admin, size: 40),
         ),
-        title: Text(cartOpen ? 'Giỏ hàng' : admin ? 'FBMN Sales' : widget.nppName??'FBMN Order', maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: admin && !cartOpen
+          ? const TandoBrandLogo(admin: true, size: 44, width: 176)
+          : Text(cartOpen ? 'Giỏ hàng' : widget.nppName??'FBMN Order', maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           NotificationBell(key: ValueKey(widget.account.id), api: widget.api, account: widget.account,
             token: widget.token, sessionError: widget.sessionError, openOrder: openNotifiedOrder),
