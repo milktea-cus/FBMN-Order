@@ -25,7 +25,7 @@ test('both exact isolated signer policies: cross-audience, SHA, repo, binding an
  assert.equal((await handler(b,async()=>claims(b))(req(b,'/health'),e)).status,503);
  assert.equal((await handler({...a,mode:'disabled'},async()=>claims(a))(req(a,'/internal/v1/admin/signing'),e)).status,403);
 });
-for(const ch of ['admin','customer-upload'])test(ch+' creates two encrypted immutable copies, recovers interruption and never publishes',async()=>{
+for(const ch of ['admin','customer-upload','customer-app'])test(ch+' creates two encrypted immutable copies, recovers interruption and never publishes',async()=>{
  const p=policy(ch),e=await env(p),h=handler(p,async()=>claims(p)),path='/internal/v1/'+ch+'/signing',key='_private/signing/'+ch+'.json',fixture={p12:'ZmFrZQ==',password:'c'.repeat(48),signerSha256:'b'.repeat(64)};
  assert.equal((await handler(p,async()=>null)(req(p,path,'PUT',fixture),e)).status,401);
  assert.equal((await h(req(p,path),e)).status,404);
@@ -43,6 +43,14 @@ for(const ch of ['admin','customer-upload'])test(ch+' creates two encrypted immu
  assert.equal((await h(req(p,path),other)).status,500);
 });
 
+test('Customer app signer is isolated from upload signer and bootstrap only until fingerprint pinned',async()=>{
+ const a=policy('customer-app'),b=policy('customer-upload');
+ assert.ok(validPolicy(a));assert.notEqual(a.bucket,b.bucket);
+ assert.notEqual(a.secretName,b.secretName);
+ assert.equal(claimsAllowed(claims(b),a),false);
+ for(const mode of ['prepare','publish','serve'])assert.equal(validPolicy({...a,mode}),false);
+ const e=await env(a);assert.equal((await handler({...a,mode:'disabled'},async()=>claims(a))(req(a,'/internal/v1/customer-app/signing'),e)).status,403);
+});
 test('prepared keys remain immutable and operation audiences cannot cross',async()=>{
  for(const ch of ['admin','customer-upload']){
   const boot=policy(ch),prep={...boot,mode:'prepare'},e=await env(boot),path='/internal/v1/'+ch+'/signing',fixture={p12:'ZmFrZQ==',password:'c'.repeat(48),signerSha256:signerFingerprints[ch]};
