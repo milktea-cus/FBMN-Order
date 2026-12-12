@@ -5,6 +5,9 @@ import {applyControlCommand,exact,integer,object,identifier} from "./control-com
 
 const local="local";
 const prefix="/v1/connector/";
+// Public shared Customer link pin, not a per-NPP code or credential.
+// Keep aligned with config/platform.json and the canonical Play release.
+export const customerLinkOrigin="https://cfa7z25cak13yhu4ooruzsdw.sin.prisma.build";
 const rotationAge=30*86400000;
 const invalid=()=>new Error("Invalid Control Connector configuration or response");
 export type Metadata=Record<string,string|number>;
@@ -193,7 +196,7 @@ export async function getCustomerInvitation(db:PrismaClient,c:ConnectorConfig,ow
   if(typeof code!=="string"||!/^[A-Z0-9][A-Z0-9_-]{2,47}$/.test(code)||
      typeof link!=="string"||link.length>320)throw invalid();
   const url=new URL(link);
-  if(!parseImageOrigin(url.origin)||link!==url.origin+"/npp/"+code)throw invalid();
+  if(url.origin!==customerLinkOrigin||link!==customerLinkOrigin+"/npp/"+code)throw invalid();
   return {code,link,revision:integer(invite.revision)};
 }
 async function enroll(db:PrismaClient,c:ConnectorConfig,s:ControlConnectorState,transport:typeof fetch,signal?:AbortSignal){
