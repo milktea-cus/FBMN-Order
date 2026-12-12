@@ -27,9 +27,43 @@ async function ready(check: () => Promise<void>): Promise<boolean> {
   }
 }
 
-export function createApi(check: () => Promise<void>, routes?: Routes, release?: ReleaseIdentity) {
+// Read-only readiness may retry once. Share unresolved reads across callers
+// even when a request's deadline expires.
+export function readinessFlight(check:()=>Promise<void>,wait=(ms:number)=>new Promise<void>(r=>setTimeout(r,ms))){
+  let active:Promise<void>|undefined;
+  return ()=>{
+    if(!active)active=Promise.resolve().then(check).catch(async()=>{await wait(150);await check();}).finally(()=>{active=undefined;});
+    return active;
+  };
+}
+async function maintenanceResult(run:()=>Promise<boolean>){
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  try{return await Promise.race([run(),new Promise<boolean>(r=>{timer=setTimeout(()=>r(false),42000);})]);}
+  catch{return false;}finally{if(timer)clearTimeout(timer);}
+}
+export function createApi(check: () => Promise<void>, routes?: Routes, release?: ReleaseIdentity,maintenance?:()=>Promise<boolean>) {
+  const checkOnce=readinessFlight(check);
+  let maintenanceWaiters=0;
   return createServer(async (req, res) => {
     const route = req.url?.split("?")[0];
+    // Public input-free wake signal, not a command or identity API.
+    // Actual Connector operations are independently authenticated.
+    // Recovery/commissioning never receive this callback.
+    if(route==="/maintenance/tick"&&maintenance){
+      if(req.url!==route){send(res,404,{error:"not_found"});return;}
+      if(req.method!=="POST"){res.setHeader("Allow","POST");send(res,405,{error:"method_not_allowed"});return;}
+      if(req.headers.authorization||req.headers.cookie||req.headers["transfer-encoding"]||
+        (req.headers["content-length"]!==undefined&&req.headers["content-length"]!=="0")){
+        send(res,400,{error:"invalid_request"});return;
+      }
+      if(maintenanceWaiters>=2){send(res,429,{status:"retry"});return;}
+      maintenanceWaiters++;
+      try{
+        const ok=await maintenanceResult(maintenance);
+        send(res,ok?200:503,{status:ok?"synced":"retry"});
+      }finally{maintenanceWaiters--;}
+      return;
+    }
     // Read-only deployment proof, separate from customer authentication.
     // Never return the issuer credential, public key, account or provider data.
     if (route === "/api/v1/release-check") {
@@ -66,7 +100,7 @@ export function createApi(check: () => Promise<void>, routes?: Routes, release?:
       send(res, 200, {status: "ok", service: "tando-api"});
       return;
     }
-    const ok = await ready(check);
+    const ok = await ready(checkOnce);
     send(res, ok ? 200 : 503, {status: ok ? "ready" : "not_ready"});
   });
 }
