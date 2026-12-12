@@ -358,12 +358,20 @@ void main() {
       expect(backdrop, findsOneWidget);
       expect(tester.widget<LoginBackdrop>(backdrop).admin, admin);
       final photo = find.descendant(of: backdrop, matching: find.byType(Image));
-      expect(photo, findsOneWidget);
-      expect((tester.widget<Image>(photo).image as AssetImage).assetName, LoginBackdrop.asset(admin));
-      final imageBytes = await rootBundle.load(LoginBackdrop.asset(admin));
-      expect(imageBytes.lengthInBytes, greaterThan(1000));
+      if (admin) {
+        expect(photo, findsNothing);
+      } else {
+        expect(photo, findsOneWidget);
+        expect((tester.widget<Image>(photo).image as AssetImage).assetName, LoginBackdrop.asset(admin));
+        final imageBytes = await rootBundle.load(LoginBackdrop.asset(admin));
+        expect(imageBytes.lengthInBytes, greaterThan(1000));
+      }
       expect(logo, findsOneWidget);
       expect((tester.widget<Image>(logo).image as AssetImage).assetName, expected);
+      if (admin) {
+        expect(tester.getSize(logo).width, greaterThanOrEqualTo(180));
+        expect(find.descendant(of: find.byType(AppBar), matching: find.text('FBMN Sales')), findsNothing);
+      }
       await login(tester);
       expect(find.byType(LoginBackdrop), findsNothing);
       expect(find.byType(NavigationBar), findsOneWidget);
@@ -371,6 +379,10 @@ void main() {
         findsOneWidget);
       expect(logo, findsOneWidget);
       expect((tester.widget<Image>(logo).image as AssetImage).assetName, expected);
+      if (admin) {
+        expect(tester.getSize(logo).width, greaterThanOrEqualTo(140));
+        expect(find.descendant(of: find.byType(AppBar), matching: find.text('FBMN Sales')), findsNothing);
+      }
     });
   }
 
