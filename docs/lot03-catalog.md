@@ -26,3 +26,5 @@ Không có dữ liệu thật, migration production hay release APK trong LOT 03
 Rollout an toàn: bản backend được test với cả hai schema đã pin và được promote trước DDL; trong giai đoạn trước migration chỉ đọc mặc định, không ghi mất thiết lập. Sau khi có cột mới, lưu công tắc bằng compare-and-set; form không đổi công tắc không gửi trường này. Nếu gián đoạn, tiếp tục chính bản tương thích hoặc bản sửa tiến tới cùng schema; không restore toàn DB từ backup để rollback deployment vì có thể mất đơn/ghi phát sinh sau backup.
 
 Đọc giá, biến thể, quy cách và công tắc từ cùng snapshot DB. Nếu Admin gặp xung đột công tắc, chỉ tải lại thiết lập hiện hành và giữ các nội dung đang chỉnh. Không tự ghi đè hoặc tự gửi lại thao tác đổi công tắc.
+
+Form Admin mới gửi phiên bản giá (hash giá gốc, giá từng biến thể và công tắc); thay đổi công tắc bắt buộc có phiên bản đó. Khi xung đột, tải lại giá/công tắc từ server và giữ các nội dung khác, yêu cầu người dùng kiểm tra rồi lưu. Không thay đổi schema hoặc giá thùng.

@@ -137,9 +137,18 @@ export function presentSummary(product:SummaryItem,admin:boolean,showUnitPrice=t
     priceVnd:admin||retailPrices.length?Number(product.priceVnd):null,minPriceVnd:min===null?null:Number(min),maxPriceVnd:max===null?null:Number(max),
     hasVariants:product.variants.length>0};
 }
+// The editing token covers stored base and override prices, not a calculated
+// carton/unit ratio. Legacy clients may omit it for existing edit operations;
+// changing the new display preference always requires the token.
+function priceRevision(product:Item,showUnitPrice:boolean){
+  return createHash("sha256").update(JSON.stringify([product.id,product.priceVnd.toString(),showUnitPrice,
+    [...product.variants].sort((a,b)=>a.id.localeCompare(b.id)).map(v=>[v.id,v.priceVnd?.toString()??null])
+  ])).digest("hex");
+}
 function present(product:Item,admin:boolean,detail:boolean,showUnitPrice=true) {
   const variants=admin?product.variants:product.variants.filter(v=>v.active);
   return {...presentSummary(product,admin,showUnitPrice),
+    ...(admin&&detail?{priceRevision:priceRevision(product,showUnitPrice)}:{}),
     ...(detail?{groupActive:product.group.active,galleryKeys:galleryView(product.galleryJson),description:product.details?.description??"",optionName1:product.details?.optionName1??null,
       optionName2:product.details?.optionName2??null,variants:variants.map(v=>({
         id:v.id,sku:v.sku,value1:v.value1,value2:v.value2,active:v.active,sortOrder:v.sortOrder,imageKey:publicImage(v.imageKey),galleryKeys:galleryView(v.galleryJson),
@@ -162,7 +171,7 @@ export function withCatalogPacks<T extends {id:string;retailOrderable:boolean;mi
 }
 
 function parseProduct(body:Record<string,unknown>, editing:boolean) {
-  keys(body,["groupId","sku","name","unit","priceVnd","active","description","optionName1","optionName2","variants","imageKey","galleryKeys","retailEnabled","showUnitPrice","expectedShowUnitPrice"]);
+  keys(body,["groupId","sku","name","unit","priceVnd","active","description","optionName1","optionName2","variants","imageKey","galleryKeys","retailEnabled","showUnitPrice","expectedShowUnitPrice","expectedPriceRevision"]);
   const optionName1=optionalField(body,"optionName1",40)??null;
   const optionName2=optionalField(body,"optionName2",40)??null;
   if(optionName2 && (!optionName1 || optionName1===optionName2)) throw new ApiError(400,"invalid_field");
@@ -181,8 +190,10 @@ function parseProduct(body:Record<string,unknown>, editing:boolean) {
   // the exact stored string, not pass it through the new-SKU normalizer.
   if(body.retailEnabled!==undefined&&typeof body.retailEnabled!=="boolean")throw new ApiError(400,"invalid_field");
   if(body.showUnitPrice!==undefined&&typeof body.showUnitPrice!=="boolean")throw new ApiError(400,"invalid_field");
+  if(body.expectedPriceRevision!==undefined&&(!editing||typeof body.expectedPriceRevision!=="string"||!/^[a-f0-9]{64}$/.test(body.expectedPriceRevision)))
+    throw new ApiError(400,"invalid_field");
   if(editing&&body.showUnitPrice!==undefined){
-    if(typeof body.expectedShowUnitPrice!=="boolean")throw new ApiError(400,"invalid_field");
+    if(typeof body.expectedShowUnitPrice!=="boolean"||body.expectedPriceRevision===undefined)throw new ApiError(400,"invalid_field");
   }else if(body.expectedShowUnitPrice!==undefined)throw new ApiError(400,"invalid_field");
   const product={groupId:id(body,"groupId"),sku:editing?field(body,"sku",65536,0,false):sku(body),name:field(body,"name",160),
     unit:field(body,"unit",40),priceVnd:price(body.priceVnd),active:active(body),imageKey:imageKey(body),retailEnabled:body.retailEnabled as boolean|undefined};
@@ -193,7 +204,7 @@ function parseProduct(body:Record<string,unknown>, editing:boolean) {
     throw new ApiError(400,"duplicate_variant");
   const galleryKeys=gallery(body);
   if((galleryKeys?.length??0)+variants.reduce((n,v)=>n+(v.galleryKeys?.length??0),0)>80)throw new ApiError(400,"invalid_image");
-  return {product,galleryKeys,showUnitPrice:body.showUnitPrice as boolean|undefined,expectedShowUnitPrice:body.expectedShowUnitPrice as boolean|undefined,details:{description:field(body,"description",1000,0),optionName1,optionName2},variants};
+  return {product,galleryKeys,showUnitPrice:body.showUnitPrice as boolean|undefined,expectedShowUnitPrice:body.expectedShowUnitPrice as boolean|undefined,expectedPriceRevision:body.expectedPriceRevision as string|undefined,details:{description:field(body,"description",1000,0),optionName1,optionName2},variants};
 }
 
 async function saveProduct(db:PrismaClient, productId:string|undefined, body:Record<string,unknown>, verify:typeof verifyImages,actor:Account) {
@@ -205,6 +216,10 @@ async function saveProduct(db:PrismaClient, productId:string|undefined, body:Rec
     const existing=productId?await tx.product.findUnique({where:{id:productId},include:includes}):null;
     if(productId&&!existing) throw new ApiError(404,"not_found");
     if(existing&&existing.sku!==data.product.sku) throw new ApiError(400,"sku_immutable");
+    if(existing&&data.expectedPriceRevision!==undefined){
+      const show=(await unitPriceVisibility(tx,[existing.id])).get(existing.id)??false;
+      if(priceRevision(existing,show)!==data.expectedPriceRevision)throw new ApiError(409,"product_changed");
+    }
     if(existing)await assertLegacyProductEdit(tx,existing,data.product,data.variants.length);
     const old=existing?.variants??[];
     for(const v of data.variants) {

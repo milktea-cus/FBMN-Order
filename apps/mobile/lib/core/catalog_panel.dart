@@ -701,6 +701,7 @@ class _ProductEditorState extends State<_ProductEditor> {
   late String? _imageKey = widget.product?['imageKey'] as String?;
   late final _gallery = (widget.product?['galleryKeys'] as List? ?? []).whereType<String>().toList();
   late bool _retailEnabled=widget.product?['retailEnabled']!=false;
+  late String? _expectedPriceRevision=widget.product?['priceRevision'] as String?;
   late bool _expectedShowUnitPrice=widget.product?['showUnitPrice']!=false;
   late bool _showUnitPrice=_expectedShowUnitPrice;
   bool get _notebook=>_groups.any((g)=>itemId(g)==_group&&g['line']=='NOTEBOOK');
@@ -783,6 +784,7 @@ class _ProductEditorState extends State<_ProductEditor> {
           'retailEnabled':!_notebook&&_retailEnabled,'galleryKeys':_gallery,
           if(existing==null||_showUnitPrice!=_expectedShowUnitPrice)'showUnitPrice':_showUnitPrice,
           if(existing!=null&&_showUnitPrice!=_expectedShowUnitPrice)'expectedShowUnitPrice':_expectedShowUnitPrice,
+          if(existing!=null&&_expectedPriceRevision!=null)'expectedPriceRevision':_expectedPriceRevision,
           'optionName1': variants.isEmpty ? null : _first.text.trim(),
           'optionName2': variants.isEmpty || !_two ? null : _second.text.trim(),
           'variants': variants,
@@ -795,16 +797,27 @@ class _ProductEditorState extends State<_ProductEditor> {
           refreshReads(widget.api,{ReadDomain.products});
           final reply=await widget.call('products/${itemId(existing)}');
           final latest=reply.data['product'];
-          if(latest is! Map||latest['id']!=itemId(existing)||latest['showUnitPrice'] is! bool){
+          if(latest is! Map||latest['id']!=itemId(existing)||latest['showUnitPrice'] is! bool||
+              latest['priceVnd'] is! int||latest['priceRevision'] is! String){
+            throw const AuthFailure('invalid_response');
+          }
+          final currentVariants=rows(latest['variants']??[]);
+          final overrides={for(final v in currentVariants)itemId(v):v['priceOverrideVnd']};
+          if(_variants.any((v)=>v.id!=null&&!overrides.containsKey(v.id))){
             throw const AuthFailure('invalid_response');
           }
           if(!mounted)return;
           setState((){
+            _expectedPriceRevision=latest['priceRevision'] as String;
             _expectedShowUnitPrice=latest['showUnitPrice'] as bool;
             _showUnitPrice=_expectedShowUnitPrice;
+            _price.text=asText(latest['priceVnd']);
+            for(final variant in _variants){
+              if(variant.id!=null){variant.price.text=asText(overrides[variant.id]);}
+            }
             _busy=false;
           });
-          tandoToast(context,'Thiết lập giá đã được cập nhật bởi người khác. Kiểm tra lại công tắc trước khi lưu. Các nội dung đang sửa vẫn được giữ.',error:true);
+          tandoToast(context,'Giá hoặc thiết lập giá đã thay đổi. Đã tải lại giá và công tắc; kiểm tra trước khi lưu. Nội dung khác vẫn được giữ.',error:true);
           return;
         }catch(refreshError){
           if(mounted){

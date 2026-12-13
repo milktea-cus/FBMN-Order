@@ -364,7 +364,7 @@ void main() {
     expect(find.byType(AlertDialog),findsNothing);
   });
 
-  testWidgets('visibility conflict reloads only the setting and keeps the edited product draft',(tester)async{
+  testWidgets('price conflict reloads current prices and setting while keeping unrelated draft edits',(tester)async{
     final api=VisibilityConflictFixture();
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:CatalogPanel(
       admin:true,api:api,token:'fixture.signed',sessionError:(_)=>fail('unexpected session failure')))));
@@ -386,10 +386,12 @@ void main() {
     expect(api.writes,hasLength(1));
     expect(api.writes.first['expectedShowUnitPrice'],true);
     expect(api.writes.first['showUnitPrice'],false);
+    expect(api.writes.first['expectedPriceRevision'],'a');
     expect(api.detailReads,2);
     expect(find.byType(AlertDialog),findsOneWidget);
     expect(tester.widget<TextField>(name).controller!.text,'Tên đang sửa');
     expect(tester.widget<SwitchListTile>(toggle).value,isFalse);
+    expect(tester.widget<TextField>(input('Giá mặc định (đ)')).controller!.text,'12000');
     // No automatic replay of a stale visibility change. The second save
     // preserves the latest setting and commits the user's other draft edits.
     await tester.ensureVisible(save);await tester.tap(save);await tester.pumpAndSettle();
@@ -397,6 +399,8 @@ void main() {
     expect(api.writes.last.containsKey('showUnitPrice'),isFalse);
     expect(api.writes.last.containsKey('expectedShowUnitPrice'),isFalse);
     expect(api.writes.last['name'],'Tên đang sửa');
+    expect(api.writes.last['priceVnd'],12000);
+    expect(api.writes.last['expectedPriceRevision'],'b');
     expect(find.byType(AlertDialog),findsNothing);
   });
 
@@ -541,14 +545,17 @@ class VisibilityConflictFixture implements AuthApi {
   @override
   Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token})async{
     expect(token,'fixture.signed');
-    if(path=='/api/v1/admin/catalog/groups')return const AuthReply({'groups':[
-      {'id':'g','name':'Vở','active':true,'line':'NOTEBOOK','sortOrder':0}
-    ]});
+    if(path=='/api/v1/admin/catalog/groups'){
+      return const AuthReply({'groups':[
+        {'id':'g','name':'Vở','active':true,'line':'NOTEBOOK','sortOrder':0}
+      ]});
+    }
     if(path=='/api/v1/admin/catalog/products/search')return const AuthReply({'products':[product],'nextOffset':null});
     if(path=='/api/v1/admin/catalog/products/p'){
       if(method=='GET'){
         detailReads++;
-        return AuthReply({'product':{...product,'showUnitPrice':detailReads==1}});
+        return AuthReply({'product':{...product,'showUnitPrice':detailReads==1,
+          'priceRevision':detailReads==1?'a':'b','priceVnd':detailReads==1?9800:12000}});
       }
       if(method=='PUT'){
         writes.add(Map.of(body!));

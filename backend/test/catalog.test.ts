@@ -364,19 +364,28 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
       retailEnabled:false,active:true,description:"",optionName1:"Chủ đề",optionName2:null,
       variants:imported.variants.map(v=>({id:v.id,sku:v.sku,value1:v.value1,value2:v.value2,priceOverrideVnd:null,active:true}))};
     const bookPath="/admin/catalog/products/"+imported.id;
+    const initialRevision=(await (await call(bookPath,"admin")).json()).product.priceRevision;
+    assert.match(initialRevision,/^[a-f0-9]{64}$/);
+    assert.equal(bookDetail.priceRevision,undefined);
     assert.equal((await call(bookPath,"admin","PUT",{...bookAdmin,showUnitPrice:"false"})).status,400);
-    assert.equal((await call(bookPath,"admin","PUT",{...bookAdmin,showUnitPrice:false,expectedShowUnitPrice:true})).status,200);
+    assert.equal((await call(bookPath,"admin","PUT",{...bookAdmin,showUnitPrice:false,expectedShowUnitPrice:true})).status,400);
+    assert.equal((await call(bookPath,"admin","PUT",{...bookAdmin,showUnitPrice:false,expectedShowUnitPrice:true,expectedPriceRevision:initialRevision})).status,200);
     const hiddenUnit=(await (await call("/catalog/products/"+imported.id,"customer")).json()).product;
     assert.equal(hiddenUnit.minUnitPriceVnd,null);assert.equal(hiddenUnit.maxUnitPriceVnd,null);
     assert.ok(hiddenUnit.variants.every((v:{unitPriceVnd:number|null})=>v.unitPriceVnd===null));
     assert.equal(hiddenUnit.packs.length,2);assert.equal(hiddenUnit.minPriceVnd,50000);
     assert.equal((await call(bookPath,"admin","PUT",bookAdmin)).status,200);
-    assert.equal((await (await call(bookPath,"admin")).json()).product.showUnitPrice,false);
-    assert.equal((await call(bookPath,"admin","PUT",{...bookAdmin,showUnitPrice:true,expectedShowUnitPrice:true})).status,409);
-    assert.equal((await (await call(bookPath,"admin")).json()).product.showUnitPrice,false);
-    // A hidden base price changes in the same write as visibility. Every
-    // catalog surface must use the new price, never the old hidden price.
-    assert.equal((await call(bookPath,"admin","PUT",{...bookAdmin,priceVnd:1250,showUnitPrice:true,expectedShowUnitPrice:false})).status,200);
+    const hiddenAdmin=(await (await call(bookPath,"admin")).json()).product;
+    assert.equal(hiddenAdmin.showUnitPrice,false);
+    assert.equal((await call(bookPath,"admin","PUT",{...bookAdmin,showUnitPrice:true,expectedShowUnitPrice:true,expectedPriceRevision:hiddenAdmin.priceRevision})).status,409);
+    // Another admin changes the hidden price without touching the switch.
+    assert.equal((await call(bookPath,"admin","PUT",{...bookAdmin,priceVnd:1250,expectedPriceRevision:hiddenAdmin.priceRevision})).status,200);
+    assert.equal((await call(bookPath,"admin","PUT",{...bookAdmin,showUnitPrice:true,expectedShowUnitPrice:false,expectedPriceRevision:hiddenAdmin.priceRevision})).status,409);
+    assert.equal((await call(bookPath,"admin","PUT",{...bookAdmin,expectedPriceRevision:hiddenAdmin.priceRevision})).status,409);
+    const latest=(await (await call(bookPath,"admin")).json()).product;
+    assert.equal(latest.priceVnd,1250);assert.equal(latest.showUnitPrice,false);
+    assert.notEqual(latest.priceRevision,hiddenAdmin.priceRevision);
+    assert.equal((await call(bookPath,"admin","PUT",{...bookAdmin,priceVnd:1250,showUnitPrice:true,expectedShowUnitPrice:false,expectedPriceRevision:latest.priceRevision})).status,200);
     const visibleAgain=(await (await call("/catalog/products/"+imported.id,"customer")).json()).product;
     assert.equal(visibleAgain.minUnitPriceVnd,1250);assert.equal(visibleAgain.retailOrderable,false);
     const visibleSearch=(await (await call("/catalog/products/search","customer","POST",{query:baseImport.groupCode,groupId:null,offset:0,productLine:"NOTEBOOK"})).json()).products;
