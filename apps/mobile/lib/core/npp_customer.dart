@@ -63,7 +63,7 @@ class NppRoute{
       !RegExp(r'^https://[a-z0-9.-]+(?:/[A-Za-z0-9_-]+)*$').hasMatch(issuer)||
       api==auth||revision is! int||revision<1||expires==null||!expires.isAfter(now)||
       expires.isAfter(now.add(const Duration(hours:24)))||
-      (logo!=null&&!CatalogImages.valid(logo))){throw const AuthFailure('invalid_npp_route');}
+      (logo!=null&&!validNppLogoKey(logo))){throw const AuthFailure('invalid_npp_route');}
     return NppRoute._(id:id,code:code,name:name,apiOrigin:api,authOrigin:auth,
       authIssuer:issuer,imageOrigin:image,revision:revision,expiresAt:expires,logoKey:logo as String?);
   }
@@ -397,9 +397,8 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
               if(busy)const LinearProgressIndicator(),
               if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
               if(candidate!=null)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(children:[
-                if(candidate!.logoKey!=null)CatalogImageScope(origin:candidate!.imageOrigin,
-                  child:CatalogImage(imageKey:candidate!.logoKey,size:80))
-                else const TandoBrandLogo(admin:false,size:80),
+                CatalogImageScope(origin:candidate!.imageOrigin,
+                  child:NppBrandLogo(logoKey:candidate!.logoKey,size:80)),
                 Text(candidate!.name,style:const TextStyle(fontWeight:FontWeight.bold,fontSize:20)),
                 Text('Mã: ${candidate!.code}'),
                 FilledButton(onPressed:busy?null:confirm,child:const Text('Xác nhận nhà phân phối')),

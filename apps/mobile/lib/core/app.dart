@@ -210,7 +210,7 @@ class _FoundationShellState extends State<_FoundationShell> {
         leading: cartOpen ? IconButton(tooltip: 'Quay lại', icon: const Icon(Icons.arrow_back),
           onPressed: () => setState(() => cartOpen = false)) : admin ? null : Padding(
           padding: const EdgeInsets.all(8),
-          child: widget.nppLogoKey!=null?CatalogImage(imageKey:widget.nppLogoKey,size:40):TandoBrandLogo(admin: admin, size: 40),
+          child: widget.nppLogoKey!=null?NppBrandLogo(logoKey:widget.nppLogoKey,size:40):TandoBrandLogo(admin: admin, size: 40),
         ),
         title: admin && !cartOpen
           ? const TandoBrandLogo(admin: true, size: 44, width: 176)

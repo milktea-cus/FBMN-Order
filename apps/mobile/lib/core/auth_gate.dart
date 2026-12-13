@@ -4,7 +4,6 @@ import 'ui_feedback.dart';
 import 'brand_logo.dart';
 import 'notification_panel.dart';
 import 'glass_surface.dart';
-import 'catalog_images.dart';
 import 'platform/auth_viewport_stub.dart'
     if (dart.library.js_interop) 'platform/auth_viewport_web.dart';
 
@@ -775,7 +774,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
             padding: EdgeInsets.all(compact ? 12 : 18),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (!compact) ...[
-              Center(child: widget.nppLogoKey!=null?CatalogImage(imageKey:widget.nppLogoKey,size:64):TandoBrandLogo(admin: widget.admin, size: widget.admin ? 72 : 64,
+              Center(child: widget.nppLogoKey!=null?NppBrandLogo(logoKey:widget.nppLogoKey,size:64):TandoBrandLogo(admin: widget.admin, size: widget.admin ? 72 : 64,
                 width: widget.admin ? 240 : null)),
               const SizedBox(height: 12),
             ],
