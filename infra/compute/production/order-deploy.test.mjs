@@ -75,7 +75,8 @@ test('interrupted candidate is retired on next authorized deploy, not on check',
  const opts={...f.opts,saveReceipt:async(stage)=>{f.calls.push('receipt:'+stage);},resume:async()=>assert.fail('must not resume')};
  await assert.rejects(()=>settleReceipt(f.sdk,record,{...opts,mode:'check'}),/order_recovery_required/);
  assert.deepEqual(f.calls,['deploy']);
- await settleReceipt(f.sdk,record,opts);
+ const out=await settleReceipt(f.sdk,record,opts);
+ assert.deepEqual(out,{restored:true,version:'cpv_old',sourceSha:prior});
  assert.deepEqual(f.calls,['deploy','stop:cpv_new','receipt:discarded']);
 });
 test('interrupted promotion accepts only the exact healthy live candidate then retires predecessor',async()=>{
@@ -139,4 +140,14 @@ test('accepted stopped successor restarts before retiring its still-running pred
  assert.deepEqual(f.calls,['deploy','promote']);
  await settleReceipt(f.sdk,record,opts);
  assert.deepEqual(f.calls,['deploy','promote','resume','stop:cpv_old']);
+});
+
+test('interrupted predecessor restoration with candidate already stopped ends recovery without redeploy',async()=>{
+ const f=fixture();const d=await f.opts.deploy();
+ await f.opts.stop(f.sdk,d.deploymentId,target.id,{expectedLive:'cpv_old'});
+ const record={stage:'candidate',predecessor:'cpv_old',previousSource:prior,candidate:d.deploymentId,source};
+ const opts={...f.opts,saveReceipt:async(stage)=>{f.calls.push('receipt:'+stage);},resume:async()=>assert.fail('must not resume')};
+ const settled=await settleReceipt(f.sdk,record,opts);
+ assert.deepEqual(settled,{restored:true,version:'cpv_old',sourceSha:prior});
+ assert.deepEqual(f.calls,['deploy','stop:cpv_new','receipt:discarded']);
 });

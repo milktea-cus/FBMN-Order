@@ -146,7 +146,13 @@ export async function settleReceipt(sdk,record,{mode,source,recheck,ancestry,pro
   if(nextStage==='accepted')await saveReceipt(nextStage,record);
   if(extra.status!=='stopped')await stop(sdk,other,target.id,{expectedLive:chosen});
   await inspectLive(sdk,chosen);
-  if(nextStage==='discarded')await saveReceipt(nextStage,record);
+  if(nextStage==='discarded'){
+   await saveReceipt(nextStage,record);
+   // A candidate-stage receipt with its predecessor selected can also be
+   // an interrupted restoration. Finish settlement only; never recreate
+   // the discarded candidate during that same recovery command.
+   return {restored:true,version:chosen,sourceSha:revision};
+  }
  }
  await inspectLive(sdk,chosen);
 }
