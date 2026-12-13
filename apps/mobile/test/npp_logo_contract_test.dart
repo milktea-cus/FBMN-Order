@@ -17,7 +17,7 @@ Map<String,dynamic> actualProfile(DateTime now, Object? logo)=> {
   'authIssuer':'https://ep-tiny-boat-bi1044kr.neonauth.c-5.ap-southeast-1.aws.neon.tech/neondb/auth',
   'imageOrigin':imageOrigin,'revision':1,
   'expiresAt':now.add(const Duration(hours:1)).toIso8601String(),
-  if(logo!=null)'logoKey':logo,
+  'logoKey': ?logo,
 };
 
 void main(){
