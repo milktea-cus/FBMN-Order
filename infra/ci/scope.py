@@ -32,6 +32,8 @@ def classify(paths):
                 selected.add("web")
         elif path.startswith("backend/"):
             selected.add("backend")
+        elif path.startswith("infra/compute/production/"):
+            selected.update(("backend", "policy"))
         elif path.startswith("infra/compute/"):
             if path.endswith(".py") or path in ("infra/compute/resume-order.mjs", "infra/compute/resume-order.test.mjs"):
                 selected.add("policy")

@@ -15,3 +15,10 @@ for entry in order-recovery order-business; do
 done
 bun "$out/.order-runtime-smoke.mjs"
 rm "$out/.order-runtime-smoke.mjs"
+
+# Candidate readiness uses the same compiled API adapter, with no business callback.
+shared="$(cd "$app/../infra/compute/production" && pwd)"
+cp "$shared/"{order-candidate-guard,order-stable-routing}.mjs "$out/"
+cp "$shared/order-candidate-smoke.mjs" "$out/.order-candidate-smoke.mjs"
+bun "$out/.order-candidate-smoke.mjs"
+rm "$out/.order-candidate-smoke.mjs"

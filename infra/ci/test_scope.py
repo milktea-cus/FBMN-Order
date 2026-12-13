@@ -13,6 +13,7 @@ class ScopeTests(unittest.TestCase):
 
     def test_policy_only(self):
         self.assertEqual(classify(["infra/compute/gate.py", ".github/workflows/ci.yml", ".github/workflows/apk-release.yml", "apps/mobile/scripts/check_release_approval.py"]), {"policy"})
+        self.assertEqual(classify(["infra/compute/production/order-deploy.mjs"]), {"backend", "policy"})
 
     def test_resume_implementation_always_runs_recovery_tests(self):
         for path in ("infra/compute/resume-order.mjs", "infra/compute/resume-order.test.mjs",

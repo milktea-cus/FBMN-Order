@@ -18,18 +18,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Checkout immutable shared first-schema runtime and provider SDK driver
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: milktea-cus/FBMN-Control
-          ref: b60c5048eb9f27b328796ace0fb3fcc841075154
-          path: shared-first-schema
-          persist-credentials: false
       - name: Verify independent protected policy and exact owner command
         env:
           GH_TOKEN: ${{ github.token }}
           FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}
-        run: python3 shared-first-schema/scripts/first-schema-policy.py
+        run: python3 infra/compute/production/first-schema-policy.py
   bootstrap:
     needs: authorize
     concurrency:
@@ -50,13 +43,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Checkout immutable shared first-schema runtime and provider SDK driver
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: milktea-cus/FBMN-Control
-          ref: b60c5048eb9f27b328796ace0fb3fcc841075154
-          path: shared-first-schema
-          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
@@ -67,12 +53,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}
-        run: python3 shared-first-schema/scripts/first-schema-policy.py
+        run: python3 infra/compute/production/first-schema-policy.py
       - name: Retrieve exact tested main CI archive and verify digest
         if: github.event.comment.body == format('/deploy fbmn api {0}', github.sha)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node shared-first-schema/scripts/fetch-first-schema-ci.mjs
+        run: node infra/compute/production/fetch-first-schema-ci.mjs
       - name: Deploy real API to exact existing service and verify live origin (business locked)
         if: github.event.comment.body == format('/deploy fbmn api {0}', github.sha)
         env:
@@ -82,7 +68,7 @@ jobs:
         if: startsWith(github.event.comment.body, format('/turso reconcile {0} ', github.sha))
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node shared-first-schema/scripts/prisma-first-schema-reconcile.mjs
+        run: node infra/compute/production/prisma-first-schema-reconcile.mjs
 
   resume-existing:
     if: github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.repository_id == '1487165614' && github.repository_owner_id == '301684921' && github.actor_id == '301684921' && github.event.issue.number == 2 && github.event.issue.state == 'open' && github.event.issue.pull_request == null && github.event.comment.body == format('/resume fbmn order {0} cpv_bshfnqdwe3vafvfu2owdkga7', github.sha)
@@ -104,13 +90,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Checkout immutable reviewed CI artifact reader
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: milktea-cus/FBMN-Control
-          ref: 098eea729fc34fbf8a0d949e2a1fd19f0c0b1d80
-          path: shared-first-schema
-          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
@@ -125,7 +104,7 @@ jobs:
       - name: Retrieve exact tested main CI archive and verify digest
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node --input-type=module -e 'import {fetchVerifiedApiArchive} from "./shared-first-schema/scripts/fetch-first-schema-ci.mjs"; await fetchVerifiedApiArchive(process.env,"fbmn-order")'
+        run: node --input-type=module -e 'import {fetchVerifiedApiArchive} from "./infra/compute/production/fetch-first-schema-ci.mjs"; await fetchVerifiedApiArchive(process.env,"fbmn-order")'
       - name: Resume exact retained Order version using repository OIDC
         env:
           GH_TOKEN: ${{ github.token }}

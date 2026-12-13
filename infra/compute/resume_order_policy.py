@@ -74,8 +74,10 @@ def authorize(env, event, get=api):
     need(compared.get("status") in ("ahead", "identical") and
          compared.get("merge_base_commit", {}).get("sha") == SOURCE and
          compared.get("total_commits", 10000) <= 250 and isinstance(files, list) and len(files) < 300 and
-         not any(str(f.get(k, "")).startswith("backend/") for f in files
-                 for k in ("filename", "previous_filename")), "source_ancestry")
+         not any(str(f.get(k, "")).startswith("backend/") and
+                 f.get(k) not in {"backend/scripts/first-schema.integration.mjs",
+                                  "backend/scripts/pack-order-runtime.sh"}
+                 for f in files for k in ("filename", "previous_filename")), "source_ancestry")
     return {"sha": sha, "version": VERSION, "source": SOURCE, "serviceId": SERVICE}
 
 if __name__ == "__main__":

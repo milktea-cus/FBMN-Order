@@ -75,6 +75,14 @@ class ResumeOrderPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(resume.ResumePolicyError, "^source_ancestry$"):
             self.authorize()
 
+    def test_retain_legacy_recovery_through_order_build_tool_relocation(self):
+        self.get.compared["files"] = [{"filename": "backend/scripts/first-schema.integration.mjs"},
+                                      {"filename": "backend/scripts/pack-order-runtime.sh"}]
+        self.assertEqual(self.authorize()["version"], resume.VERSION)
+        self.get.compared["files"].append({"filename": "backend/prisma/schema.prisma"})
+        with self.assertRaisesRegex(resume.ResumePolicyError, "^source_ancestry$"):
+            self.authorize()
+
     def test_reject_red_main(self):
         self.get.ci = "failure"
         with self.assertRaisesRegex(resume.ResumePolicyError, "^reviewed_main$"):

@@ -1,5 +1,7 @@
-// Resume only the already-promoted, schema-compatible Order deployment
-// recorded by successful rollout 49116557227. No DB or release mutations.
+// Resume only the exact accepted, schema-compatible Order deployment.
+// Legacy CLI remains pinned to successful rollout 49116557227.
+// An accepted receipt may permit its exact still-running predecessor until
+// stable readiness is restored. No DB, release or predecessor mutation here.
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -16,21 +18,30 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const value=(result,code)=>{need(result?.isOk(),code);return result.value;};
 const originOf=v=>typeof v==='string'?(v.startsWith('https://')?v:'https://'+v).replace(/\/$/,''):null;
 
-export async function resumeOrder(sdk,{recheck,probe,pause=sleep,emit=()=>{}}){
+export async function resumeOrder(sdk,{recheck,probe,pause=sleep,emit=()=>{},accepted=null}){
+ const selected=accepted===null?target:{...target,version:accepted.version,source:accepted.source};
+ const predecessor=accepted?.predecessor??null;
+ need(predecessor===null||typeof predecessor==='string'&&/^cpv_[a-z0-9]+$/.test(predecessor)&&predecessor!==selected.version,'version_identity_mismatch');
+ need(/^cpv_[a-z0-9]+$/.test(selected.version??'')&&/^[a-f0-9]{40}$/.test(selected.source??''),'version_identity_mismatch');
  async function inspect(){
-  const app=value(await sdk.showApp({appId:target.serviceId}),'service_read_failed');
-  need(app.id===target.serviceId&&app.projectId===target.projectId&&app.name===target.name&&app.region===target.region,
+  const app=value(await sdk.showApp({appId:selected.serviceId}),'service_read_failed');
+  need(app.id===selected.serviceId&&app.projectId===selected.projectId&&app.name===selected.name&&app.region===selected.region,
     'service_identity_mismatch');
-  need(app.latestDeploymentId==null||app.latestDeploymentId===target.version,'different_live_version');
-  need(app.appEndpointDomain==null||originOf(app.appEndpointDomain)===target.origin,'service_origin_mismatch');
-  const list=value(await sdk.listDeployments({appId:target.serviceId}),'history_read_failed');
+  need(app.latestDeploymentId==null||app.latestDeploymentId===selected.version,'different_live_version');
+  need(app.appEndpointDomain==null||originOf(app.appEndpointDomain)===selected.origin,'service_origin_mismatch');
+  const list=value(await sdk.listDeployments({appId:selected.serviceId}),'history_read_failed');
   need(Array.isArray(list)&&list.length<=1000&&new Set(list.map(v=>v.id)).size===list.length&&
-    list.some(v=>v.id===target.version)&&list.every(v=>v&&(v.serviceId==null||v.serviceId===target.serviceId)&&
-      (v.id===target.version||v.status==='stopped')),'unexpected_version_history');
-  const d=value(await sdk.showDeployment({deploymentId:target.version}),'version_read_failed');
-  need(d.id===target.version&&d.serviceId===target.serviceId,'version_identity_mismatch');
+    list.some(v=>v.id===selected.version)&&list.every(v=>v&&(v.serviceId==null||v.serviceId===selected.serviceId)&&
+      (v.id===selected.version||v.status==='stopped'||v.id===predecessor&&v.status==='running')),'unexpected_version_history');
+  if(predecessor!==null){
+   const previous=value(await sdk.showDeployment({deploymentId:predecessor}),'version_read_failed');
+   need(previous.id===predecessor&&previous.serviceId===selected.serviceId&&
+    ['running','stopped'].includes(previous.status)&&list.some(v=>v.id===predecessor&&v.status===previous.status),'version_identity_mismatch');
+  }
+  const d=value(await sdk.showDeployment({deploymentId:selected.version}),'version_read_failed');
+  need(d.id===selected.version&&d.serviceId===selected.serviceId,'version_identity_mismatch');
   const status=['running','stopped','starting','provisioning'].includes(d.status)?d.status:'other';
-  emit({status,attached:app.latestDeploymentId===target.version});
+  emit({status,attached:app.latestDeploymentId===selected.version});
   need(status!=='other','version_status_refused');
   return {app,status};
  }
@@ -39,7 +50,7 @@ export async function resumeOrder(sdk,{recheck,probe,pause=sleep,emit=()=>{}}){
  if(state.status==='stopped'){
   await recheck();
   state=await inspect();
-  if(state.status==='stopped')value(await sdk.startDeployment({deploymentId:target.version}),'version_start_failed');
+  if(state.status==='stopped')value(await sdk.startDeployment({deploymentId:selected.version}),'version_start_failed');
  }
  for(let i=0;i<40;i++){
   state=await inspect();
@@ -47,18 +58,18 @@ export async function resumeOrder(sdk,{recheck,probe,pause=sleep,emit=()=>{}}){
   if(i===39)throw Error('version_start_timeout');
   await pause(3000);
  }
- if(state.app.latestDeploymentId!==target.version){
+ if(state.app.latestDeploymentId!==selected.version){
   await recheck();
   state=await inspect();
   need(state.status==='running','version_not_running');
-  if(state.app.latestDeploymentId!==target.version)
-    value(await sdk.promote({appId:target.serviceId,deploymentId:target.version,timeoutSeconds:120,
+  if(state.app.latestDeploymentId!==selected.version)
+    value(await sdk.promote({appId:selected.serviceId,deploymentId:selected.version,timeoutSeconds:120,
       signal:AbortSignal.timeout(150000)}),'version_attach_failed');
  }
  for(let i=0;i<16;i++){
   state=await inspect();
-  if(state.status==='running'&&state.app.latestDeploymentId===target.version&&
-    originOf(state.app.appEndpointDomain)===target.origin&&await probe()){
+  if(state.status==='running'&&state.app.latestDeploymentId===selected.version&&
+    originOf(state.app.appEndpointDomain)===selected.origin&&await probe()){
    await recheck();return;
   }
   if(i<15)await pause(2000);
@@ -76,7 +87,7 @@ async function json(url,options,code){
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
  }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
-async function credential(env){
+export async function credential(env){
  const u=new URL(env.ACTIONS_ID_TOKEN_REQUEST_URL);
  need(u.protocol==='https:'&&u.hostname.endsWith('.actions.githubusercontent.com')&&!u.username&&!u.password&&!u.port&&
   env.ACTIONS_ID_TOKEN_REQUEST_TOKEN&&!env.PRISMA_SERVICE_TOKEN,'oidc_context');
