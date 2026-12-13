@@ -16,4 +16,4 @@ export async function handle(request,env,fetcher=globalThis.fetch){
   return reply(encoded);
  }catch{return reply("Forbidden",403);}
 }
-export default {fetch:handle};
+export default {fetch(request,env){return handle(request,env);}};
