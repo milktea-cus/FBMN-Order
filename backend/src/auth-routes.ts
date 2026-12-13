@@ -8,6 +8,7 @@ import { notificationRoutes } from "./notification-routes";
 import {webPushRoutes,type WebPushConfig} from "./web-push";
 import { crmRoutes } from "./crm-routes";
 import { contactRoutes } from "./contact-routes";
+import { nppBrandingRoutes } from "./npp-branding-routes";
 import { manualCustomerRoutes } from "./manual-customer-routes";
 import { zaloField, zaloNumbers, saveZalo } from "./customer-contacts";
 import { json, keys, field, optionalField } from "./request-fields";
@@ -64,6 +65,7 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
   const crm = crmRoutes(db, neon);
   const manualCustomers = manualCustomerRoutes(db, neon);
   const contact = contactRoutes(db, neon);
+  const branding = nppBrandingRoutes(db, neon, verify);
   const staff = staffRoutes(db,neon);
   return async (req: IncomingMessage, res: ServerResponse, send: Send): Promise<boolean> => {
     const route = req.url?.split("?")[0] ?? "";
@@ -73,6 +75,7 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
       await assertNppRunning(db);
     if (await staff(req,res,send)) return true;
     if (await home.route(req,res,send)) return true;
+    if (await branding(req,res,send)) return true;
     if (route === "/api/v1/admin/settings/contact" || route === "/api/v1/me/contact") return contact(req,res,send);
     if (route.startsWith("/api/v1/admin/customers/") && await manualCustomers(req,res,send)) return true;
     if (route.startsWith("/api/v1/admin/customers/") || route.startsWith("/api/v1/admin/reports/")) return crm(req,res,send);

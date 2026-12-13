@@ -62,6 +62,9 @@ class FakeApi implements AuthApi {
       if (token != 'test.signed') throw const AuthFailure('unauthorized', 401);
       return user;
     }
+    if (path == '/api/v1/me/npp-branding') {
+      return const AuthReply({'revision':0,'shortName':'','logoKey':null});
+    }
     if (path == '/api/v1/me/home') {
       return const AuthReply({'revision': null, 'serverTime': '2026-12-02T00:00:00.000Z',
         'refreshAfterSeconds': 15, 'nextChangeAt': null, 'blocks': [], 'heroSlideSeconds': 5,

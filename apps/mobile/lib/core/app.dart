@@ -14,6 +14,7 @@ import 'notification_panel.dart';
 import 'auth_api.dart';
 import 'auth_gate.dart';
 import 'brand_logo.dart';
+import 'npp_branding.dart';
 import 'catalog_panel.dart';
 import 'ordering_panel.dart';
 import 'update_gate.dart';
@@ -206,29 +207,28 @@ class _FoundationShellState extends State<_FoundationShell> {
         surfaceTintColor: Colors.transparent,
         elevation: 0, scrolledUnderElevation: 0,
         flexibleSpace: const GlassSurface(radius: 0),
-        automaticallyImplyLeading: !admin,
-        leading: cartOpen ? IconButton(tooltip: 'Quay lại', icon: const Icon(Icons.arrow_back),
-          onPressed: () => setState(() => cartOpen = false)) : admin ? null : Padding(
-          padding: const EdgeInsets.all(8),
-          child: widget.nppLogoKey!=null?NppBrandLogo(logoKey:widget.nppLogoKey,size:40):TandoBrandLogo(admin: admin, size: 40),
-        ),
-        title: admin && !cartOpen
+        automaticallyImplyLeading: false,
+        titleSpacing: admin ? 16 : 8,
+        title: admin
           ? const TandoBrandLogo(admin: true, size: 44, width: 176)
-          : Text(cartOpen ? 'Giỏ hàng' : widget.nppName??'FBMN Order', maxLines: 1, overflow: TextOverflow.ellipsis),
-        actions: [
+          : CustomerNppHeader(api:widget.api,token:widget.token,
+              fallbackName:widget.nppName,fallbackLogo:widget.nppLogoKey,
+              refreshSerial:cartOpen?5:selected,sessionError:widget.sessionError,
+              back:cartOpen?()=>setState(()=>cartOpen=false):null,
+              actions:[
+                NotificationBell(key: ValueKey(widget.account.id), api: widget.api, account: widget.account,
+                  token: widget.token, sessionError: widget.sessionError, openOrder: openNotifiedOrder),
+                ContactButton(api: widget.api, token: widget.token, sessionError: widget.sessionError),
+                if(widget.api is SessionManager)
+                  CartBadgeButton(session:widget.api as SessionManager,token:widget.token,
+                    sessionError:widget.sessionError,onPressed:cartOpen?null:openCart)
+                else IconButton(tooltip:'Giỏ hàng',icon:const Icon(Icons.shopping_cart_outlined),
+                  onPressed:cartOpen?null:openCart),
+              ]),
+        actions: admin ? [
           NotificationBell(key: ValueKey(widget.account.id), api: widget.api, account: widget.account,
             token: widget.token, sessionError: widget.sessionError, openOrder: openNotifiedOrder),
-          if (!admin) ...[
-            if(NppSwitchScope.of(context)!=null)IconButton(tooltip:'Đổi NPP',onPressed:NppSwitchScope.of(context),icon:const Icon(Icons.swap_horiz)),
-            ContactButton(api: widget.api, token: widget.token, sessionError: widget.sessionError),
-            if (widget.api is SessionManager)
-              CartBadgeButton(session: widget.api as SessionManager, token: widget.token,
-                sessionError: widget.sessionError, onPressed: cartOpen ? null : openCart)
-            else
-              IconButton(tooltip: 'Giỏ hàng', icon: const Icon(Icons.shopping_cart_outlined),
-                onPressed: cartOpen ? null : openCart),
-          ],
-        ],
+        ] : null,
       ),
       // The update gate owns its own overlay; retained pages always occupy
       // the same body, regardless of update checks, offers or downloads.
@@ -256,6 +256,11 @@ class _FoundationShellState extends State<_FoundationShell> {
                         subtitle:const Text('Mời, khóa và phân công khách hàng'),trailing:const Icon(Icons.chevron_right),
                         onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StaffManagementPanel(client:adminClient,sessionError:widget.sessionError))))),
                       Text('Thiết lập cửa hàng',style:Theme.of(context).textTheme.titleSmall),
+                      if(widget.account.adminRole=='OWNER') Card(child:ListTile(
+                        leading:const Icon(Icons.storefront_outlined),title:const Text('Nhận diện nhà phân phối'),
+                        subtitle:const Text('Logo và tên hiển thị trên app khách'),trailing:const Icon(Icons.chevron_right),
+                        onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>NppBrandingSettings(
+                          api:widget.api,token:widget.token,sessionError:widget.sessionError))))),
                       Card(child:ContactSettings(api:widget.api,token:widget.token,sessionError:widget.sessionError)),
                       Card(child:ListTile(leading:const Icon(Icons.dashboard_customize_outlined),
                         title:const Text('Nội dung trang chủ'),subtitle:const Text('Banner, khuyến mãi, popup'),
@@ -290,7 +295,8 @@ class _FoundationShellState extends State<_FoundationShell> {
                       openCart:openCart,initialOrderId:targetOrderId,orderSerial:orderSerial,
                       onOrderTargetConsumed:consumeOrderTarget),
                     AccountPanel(account:widget.account,token:widget.token,api:widget.api,
-                      logout:widget.logout,sessionError:widget.sessionError,checkUpdate:widget.checkUpdate),
+                      logout:widget.logout,sessionError:widget.sessionError,checkUpdate:widget.checkUpdate,
+                      nppName:widget.nppName,changeNpp:NppSwitchScope.of(context)),
                     CartPanel(client:ordering,sessionError:widget.sessionError,
                       openAccount:openAccount,openOrders:openOrders),
                   ]),
