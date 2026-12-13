@@ -65,8 +65,8 @@ test('pinned production entrypoint authorizes only Owner writes, verifies and se
   assert.equal(read.headers.get('cache-control'),'public, max-age=31536000, immutable');
   if(method==='GET')assert.deepEqual(new Uint8Array(await read.arrayBuffer()),png);
  }
- for(const [path,method] of [['/v1/images','GET'],['/v1/images/_private/signing/admin.json','GET'],[path,'DELETE'],[path+'?x=1','GET'],['/branding/private.png','GET']]){
-  assert.equal((await call(path,method)).status,404);
+ for(const [deniedPath,method] of [['/v1/images','GET'],['/v1/images/_private/signing/admin.json','GET'],[path,'DELETE'],[path+'?x=1','GET'],['/branding/private.png','GET']]){
+  assert.equal((await call(deniedPath,method)).status,404);
  }
  assert.equal(objects.size,1);
 });
