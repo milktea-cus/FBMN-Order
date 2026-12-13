@@ -20,7 +20,7 @@ jobs:
       actions: read
       checks: read
       pull-requests: read
-      issues: read
+      issues: write
       id-token: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -58,6 +58,6 @@ jobs:
           test -f "$dir/package-lock.json"
           test -d "$dir/node_modules/@prisma/compute-sdk"
           cp infra/compute/resume-order.mjs "$dir/"
-          cp infra/compute/production/{order-deploy,order-handoff-boot,order-handoff-probe,catalog-unit-price-schema,turso-order-provider}.mjs "$dir/"
+          cp infra/compute/production/{order-deploy,order-handoff-boot,order-handoff-probe,catalog-unit-price-schema,turso-order-provider,order-runtime-receipt}.mjs "$dir/"
           cp infra/compute/production/order-handoff-target.json "$dir/"
           bun "$dir/order-deploy.mjs"

@@ -17,6 +17,7 @@ import {schemaState,ensureCatalogUnitPriceSchema} from './catalog-unit-price-sch
 import {orderProvider} from './turso-order-provider.mjs';
 import {cliResult,rows,workspace,platformCliPath} from './prisma-inventory.mjs';
 import {verifyProject,verifyBranch} from './prisma-service-prepare.mjs';
+import {receiptStore} from './order-runtime-receipt.mjs';
 
 const pins=JSON.parse(readFileSync(new URL('./order-handoff-target.json',import.meta.url),'utf8'));
 export const target=Object.freeze({id:pins.serviceId,projectId:pins.projectId,name:'fbmn-order',region:'ap-southeast-1',origin:pins.origin});
@@ -68,7 +69,53 @@ export async function inspectLive(sdk,expected=null,other=null){
  need(d.id===live&&d.serviceId===target.id&&d.status==='running','order_live_not_running');
  return live;
 }
-export async function rollout(sdk,{source,mode,recheck,revision,ancestry,probe,inspectSchema,deploy,migrate,authorizeCleanup=async()=>{},stop=stopOwnedVersion,emit=()=>{}}){
+// Reconcile only a persisted SDK-owned candidate or its proven predecessor.
+// Never infer authority to stop/restart a version from its presence in history.
+export async function settleReceipt(sdk,record,{mode,source,recheck,ancestry,probe,saveReceipt,resume,stop=stopOwnedVersion}){
+ if(!record)return;
+ await recheck();
+ await ancestry(record.previousSource,source);
+ await ancestry(record.source,source);
+ const app=value(await sdk.showApp({appId:target.id}),'order_service_read');
+ need(app.id===target.id&&app.projectId===target.projectId&&app.name===target.name&&app.region===target.region,'order_service_identity');
+ const live=app.latestDeploymentId??null;
+ let chosen,revision,other,nextStage;
+ if(record.stage==='accepted'){
+  chosen=record.candidate;revision=record.source;other=record.predecessor;
+ }else if(record.stage==='discarded'){
+  chosen=record.predecessor;revision=record.previousSource;other=record.candidate;
+ }else{
+  need(live===record.predecessor||live===record.candidate,'order_recovery_ambiguous');
+  chosen=live;
+  const promoted=live===record.candidate;
+  revision=promoted?record.source:record.previousSource;
+  other=promoted?record.predecessor:record.candidate;
+  nextStage=promoted?'accepted':'discarded';
+ }
+ need(live===null||live===chosen,'order_recovery_ambiguous');
+ const selected=value(await sdk.showDeployment({deploymentId:chosen}),'order_version_read');
+ const extra=value(await sdk.showDeployment({deploymentId:other}),'order_version_read');
+ need(selected.id===chosen&&selected.serviceId===target.id&&extra.id===other&&extra.serviceId===target.id,'order_version_identity');
+ if(live===null||selected.status!=='running'){
+  need(mode==='deploy'&&record.stage!=='candidate'&&extra.status==='stopped','order_recovery_required');
+  await recheck();await resume({version:chosen,source:revision});
+ }
+ await inspectLive(sdk,chosen,other);
+ const access=await probe(target.origin,revision);
+ need(['running','paused'].includes(access),'order_access');
+ if(extra.status!=='stopped'||nextStage){
+  need(mode==='deploy','order_recovery_required');
+  await recheck();await inspectLive(sdk,chosen,other);
+  // When live is already the proven candidate, persist acceptance before
+  // predecessor retirement so an interrupted stop is retryable.
+  if(nextStage==='accepted')await saveReceipt(nextStage,record);
+  if(extra.status!=='stopped')await stop(sdk,other,target.id,{expectedLive:chosen});
+  await inspectLive(sdk,chosen);
+  if(nextStage==='discarded')await saveReceipt(nextStage,record);
+ }
+ await inspectLive(sdk,chosen);
+}
+export async function rollout(sdk,{source,mode,recheck,revision,ancestry,probe,inspectSchema,deploy,migrate,saveReceipt=async(_,entry)=>entry,authorizeCleanup=async()=>{},stop=stopOwnedVersion,emit=()=>{}}){
  need(sha(source)&&['check','deploy'].includes(mode),'order_command');
  await recheck();
  let live=await inspectLive(sdk);
@@ -93,8 +140,9 @@ export async function rollout(sdk,{source,mode,recheck,revision,ancestry,probe,i
    d.region===target.region&&d.promoted===false,'order_candidate_identity');
   const candidate=d.deploymentId;
   emit({stage:'candidate',version:candidate,sourceSha:source});
-  let promotionAttempted=false;
+  let promotionAttempted=false,record=null;
   try{
+   record=await saveReceipt('candidate',{predecessor:previous,previousSource:prior,candidate,source});
    await inspectLive(sdk,previous,candidate);
    const detail=value(await sdk.showDeployment({deploymentId:candidate}),'order_candidate_read');
    need(detail.id===candidate&&detail.serviceId===target.id&&detail.status!=='stopped','order_candidate_identity');
@@ -113,11 +161,13 @@ export async function rollout(sdk,{source,mode,recheck,revision,ancestry,probe,i
     need(await probe(target.origin,prior,access)===access,'order_access_changed');
     await stop(sdk,candidate,target.id,{expectedLive:previous});
     await inspectLive(sdk,previous);
+    if(record)await saveReceipt('discarded',record);
    }
    throw error;
   }
   live=candidate;
   await verifyLive(live,source,previous);
+  await saveReceipt('accepted',record);
   // The verified compatible runtime accepts both exact schemas. Retiring
   // its predecessor now allows safe same-SHA retries after a DDL failure.
   await stop(sdk,previous,target.id,{expectedLive:live});
@@ -162,8 +212,8 @@ async function main(env){
  need(equal(profile,JSON.parse(readFileSync(join(env.GITHUB_WORKSPACE,'backend/instance.public.json'),'utf8')))&&
   profile.instanceId===target.name&&profile.controlOrigin===pins.control&&profile.inventory?.tursoUrl===pins.database,'order_artifact');
  const ghHeaders={Authorization:'Bearer '+env.GH_TOKEN,Accept:'application/vnd.github+json'};
- async function gh(path){
-  const r=await fetch('https://api.github.com/repos/'+pins.repo+path,{headers:ghHeaders,redirect:'error',signal:AbortSignal.timeout(20000)});
+ async function gh(path,init={}){
+  const r=await fetch('https://api.github.com/repos/'+pins.repo+path,{...init,headers:{...ghHeaders,...(init.body?{'Content-Type':'application/json'}:{})},redirect:'error',signal:AbortSignal.timeout(20000)});
   need(r.ok,'order_github_read');return r.json();
  }
  const recheck=async()=>need((await gh('/git/ref/heads/main')).object?.sha===proof.sha,'main_advanced');
@@ -174,7 +224,7 @@ async function main(env){
  };
  const wanted=runtimeInputs(env);
  const provider=await orderProvider(env.FBMN_TURSO_PLATFORM_TOKEN);
- const {credential}=await import('./resume-order.mjs');
+ const {credential,resumeOrder}=await import('./resume-order.mjs');
  await recheck();
  const token=await credential(env);
  const {ComputeClient,PreBuilt}=await import('@prisma/compute-sdk');
@@ -189,8 +239,11 @@ async function main(env){
   const project=verifyProject(read(['project','list','--json'],'projects'),target.name);
   verifyBranch(read(['branch','list','--project',project,'--json'],'branches'),target.name);
   const services=rows(read(['service','list','--project',project,'--branch','main','--json'],'services'),'services');
-  need(services.length===1&&services[0].id===target.id&&services[0].name===target.name&&services[0].region===target.region&&
-   [target.origin,target.origin+'/'].includes(services[0].liveUrl)&&services[0].liveVersionId===await inspectLive(sdk),'order_service_inventory');
+  const currentApp=value(await sdk.showApp({appId:target.id}),'order_service_read');
+  need(currentApp.id===target.id&&currentApp.projectId===target.projectId&&currentApp.name===target.name&&currentApp.region===target.region&&
+   services.length===1&&services[0].id===target.id&&services[0].name===target.name&&services[0].region===target.region&&
+   (services[0].liveVersionId??null)===(currentApp.latestDeploymentId??null)&&
+   ([target.origin,target.origin+'/'].includes(services[0].liveUrl)||currentApp.latestDeploymentId==null&&services[0].liveUrl==null),'order_service_inventory');
   const vars=rows(read(['project','env','list','--project',project,'--role','production','--json'],'productionVariables'),'variables').map(v=>v.name??v.key);
   need(new Set(vars).size===vars.length&&['DATABASE_URL','TURSO_AUTH_TOKEN','NEON_AUTH_BASE_URL','RESEND_API_KEY','FBMN_ADMIN_FCM_SERVICE_ACCOUNT',...Object.keys(wanted)].every(k=>vars.includes(k))&&
    !vars.some(k=>/^(TANDO_|FBMN_CUSTOMER_FCM_|FBMN_RELAY_|FIREBASE_|GOOGLE_APPLICATION_CREDENTIALS$)/.test(k)),'order_runtime_variables');
@@ -215,12 +268,26 @@ async function main(env){
     access=r.status===401&&r.body?.error==='unauthorized'?'running':r.status===503&&r.body?.error==='npp_paused'?'paused':null;
    }
    need(['running','paused'].includes(access),'order_access_probe');
+   // A candidate's read-only server must not expose maintenance. Once
+   // stable routing moves, wait for the real business server to come up.
+   const stable=base===target.origin;
+   let routeOk=false;
+   if(stable)for(let i=0;i<20;i++){
+    try{
+     const route=await fetch(base+'/maintenance/tick',{method:'GET',redirect:'error',signal:AbortSignal.timeout(5000)});
+     routeOk=route.status===405&&route.headers.get('allow')?.toUpperCase()==='POST';await route.body?.cancel();
+     if(routeOk)break;
+    }catch{}
+    await new Promise(resolve=>setTimeout(resolve,2000));
+   }
    const result=await verifyOrderReadiness({base,mode:'business',key:wanted.FBMN_WEB_PUSH_EDGE_KEY,expectedRevision:source,expectedAccess:access});
-   console.log('FBMN Order readiness '+JSON.stringify({location:base===target.origin?'live':'candidate',...result}));
+   console.log('FBMN Order readiness '+JSON.stringify({location:stable?'live':'candidate',...result}));
    need(result.kind==='ready','order_readiness');
-   const route=await fetch(base+'/maintenance/tick',{method:'GET',redirect:'error',signal:AbortSignal.timeout(8000)});
-   const ok=route.status===405&&route.headers.get('allow')?.toUpperCase()==='POST';await route.body?.cancel();
-   need(ok,'order_maintenance_route');
+   if(!stable){
+    const route=await fetch(base+'/maintenance/tick',{method:'GET',redirect:'error',signal:AbortSignal.timeout(8000)});
+    routeOk=route.status===404;await route.body?.cancel();
+   }
+   need(routeOk,'order_maintenance_route');
    return access;
   };
   const deploy=async()=>{
@@ -236,7 +303,15 @@ async function main(env){
    need(repo.id===pins.repoId&&repo.owner?.id===301684921&&repo.default_branch==='main'&&
      permission.permission==='admin'&&permission.user?.id===301684921&&permission.user?.type==='User'&&issue.number===2&&issue.state==='open'&&!issue.pull_request,'order_cleanup_authorization');
   };
-  const receipt=await rollout(sdk,{source:proof.sha,mode:proof.mode,recheck,revision,ancestry,probe,inspectSchema,deploy,authorizeCleanup,
+  const store=await receiptStore(gh,{serviceId:target.id,currentRun:proof.runId,workflowSha:proof.sha});
+  const retained=await store.latest();
+  if(retained){
+   const state=await inspectSchema();
+   need(['current','previous'].includes(state),'order_schema');
+   await settleReceipt(sdk,retained,{mode:proof.mode,source:proof.sha,recheck,ancestry,probe,saveReceipt:store.save,
+    resume:accepted=>resumeOrder(sdk,{accepted,recheck,probe:async()=>{try{await probe(target.origin,accepted.source);return true;}catch{return false;}}})});
+  }
+  const receipt=await rollout(sdk,{source:proof.sha,mode:proof.mode,recheck,revision,ancestry,probe,inspectSchema,deploy,authorizeCleanup,saveReceipt:store.save,
    migrate:exactLive=>ensureCatalogUnitPriceSchema(plan,{provider,connect,runId:env.GITHUB_RUN_ID,recheck:exactLive}),
    emit:x=>console.log('FBMN Order deployment '+JSON.stringify(x))});
   console.log('FBMN Order '+(receipt.checkOnly?'read-only preflight passed ':'production rollout complete ')+JSON.stringify(receipt));

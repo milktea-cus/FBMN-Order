@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {target,rollout,candidateOrigin} from './order-deploy.mjs';
+import {target,rollout,candidateOrigin,settleReceipt} from './order-deploy.mjs';
 const prior='a'.repeat(40),source='b'.repeat(40),result=value=>({value,isOk:()=>true,isErr:()=>false});
 function fixture({schema='current',candidateFail=false,unknown=false}={}){
  let live='cpv_old',current=prior,state=schema;const versions={cpv_old:'running'},calls=[];
@@ -57,4 +57,40 @@ test('revoked cleanup authority never stops any version',async()=>{
  const f=fixture({candidateFail:true});f.opts.authorizeCleanup=async()=>{throw Error('order_cleanup_authorization');};
  await assert.rejects(()=>rollout(f.sdk,f.opts),/order_cleanup_authorization/);
  assert.deepEqual(f.calls,['deploy']);
+});
+
+test('receipt is retained before promotion and before retiring predecessor',async()=>{
+ const f=fixture();f.opts.saveReceipt=async(stage,entry)=>{f.calls.push('receipt:'+stage);return entry;};
+ await rollout(f.sdk,f.opts);
+ assert.deepEqual(f.calls,['deploy','receipt:candidate','promote','receipt:accepted','stop:cpv_old']);
+});
+test('failed candidate is durably discarded only after exact stop',async()=>{
+ const f=fixture({candidateFail:true});f.opts.saveReceipt=async(stage,entry)=>{f.calls.push('receipt:'+stage);return entry;};
+ await assert.rejects(()=>rollout(f.sdk,f.opts),/candidate_test_failed/);
+ assert.deepEqual(f.calls,['deploy','receipt:candidate','stop:cpv_new','receipt:discarded']);
+});
+test('interrupted candidate is retired on next authorized deploy, not on check',async()=>{
+ const f=fixture();const d=await f.opts.deploy();
+ const record={stage:'candidate',predecessor:'cpv_old',previousSource:prior,candidate:d.deploymentId,source};
+ const opts={...f.opts,saveReceipt:async(stage)=>{f.calls.push('receipt:'+stage);},resume:async()=>assert.fail('must not resume')};
+ await assert.rejects(()=>settleReceipt(f.sdk,record,{...opts,mode:'check'}),/order_recovery_required/);
+ assert.deepEqual(f.calls,['deploy']);
+ await settleReceipt(f.sdk,record,opts);
+ assert.deepEqual(f.calls,['deploy','stop:cpv_new','receipt:discarded']);
+});
+test('interrupted promotion accepts only the exact healthy live candidate then retires predecessor',async()=>{
+ const f=fixture();const d=await f.opts.deploy();await f.sdk.promote({deploymentId:d.deploymentId});
+ const record={stage:'candidate',predecessor:'cpv_old',previousSource:prior,candidate:d.deploymentId,source};
+ await settleReceipt(f.sdk,record,{...f.opts,saveReceipt:async(stage)=>{f.calls.push('receipt:'+stage);},resume:async()=>assert.fail('must not resume')});
+ assert.deepEqual(f.calls,['deploy','promote','receipt:accepted','stop:cpv_old']);
+});
+test('no live deployment is recovered only from an accepted exact receipt',async()=>{
+ const f=fixture();const d=await f.opts.deploy();await f.sdk.promote({deploymentId:d.deploymentId});await f.opts.stop(f.sdk,'cpv_old',target.id,{expectedLive:'cpv_new'});
+ const record={stage:'accepted',predecessor:'cpv_old',previousSource:prior,candidate:d.deploymentId,source};
+ const app=f.sdk.showApp;let detached=true;
+ f.sdk.showApp=async()=>{const x=await app();return detached?result({...x.value,latestDeploymentId:null}):x;};
+ const opts={...f.opts,saveReceipt:async()=>assert.fail('no receipt rewrite'),resume:async(accepted)=>{assert.deepEqual(accepted,{version:'cpv_new',source});detached=false;f.calls.push('resume');}};
+ await assert.rejects(()=>settleReceipt(f.sdk,{...record,stage:'candidate'},opts),/order_recovery_ambiguous/);
+ await settleReceipt(f.sdk,record,opts);
+ assert.deepEqual(f.calls,['deploy','promote','stop:cpv_old','resume']);
 });
