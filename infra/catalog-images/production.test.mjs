@@ -58,7 +58,7 @@ test('pinned production entrypoint authorizes only Owner writes, verifies and se
  assert.equal(objects.size,0);
  status=200;assert.equal((await upload({origin:target.pagesOrigin})).status,403);
  assert.equal(objects.size,0);assert.equal(calls,4);
- const saved=await upload();assert.equal(saved.status,201);
+ const saved=await upload();assert.equal(saved.status,201);assert.equal(calls,6);
  const {imageKey}=await saved.json();const path='/v1/images/'+imageKey;
  for(const method of ['HEAD','GET']){
   const read=await call(path,method,{origin:target.pagesOrigin});assert.equal(read.status,200);

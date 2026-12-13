@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { PrismaClient } from "@prisma/client";
-import { authenticatedAccount } from "./accounts";
+import { authenticatedAccount, type Account } from "./accounts";
+import { assertCurrentAdmin, assertNppRunning, requireOwner } from "./admin-access";
 import { priceProjection, supportsHiddenPrices, userPriceAccess } from "./price-access";
 import { ApiError, NeonAuth, checkOrigin, sessionToken } from "./neon-auth";
 import { json, keys } from "./request-fields";
@@ -81,28 +82,31 @@ export function homeRoutes(db:PrismaClient,neon:NeonAuth,options:Options={}){
       published:row.publishedJson?stored(row.publishedJson):null,publishedRevision:row.publishedRevision}:
       {revision:0,draft:emptyHome(),published:null,publishedRevision:null};
   }
-  async function saveDraft(revision:number,content:HomeContent,legacy:boolean){
+  async function saveDraft(revision:number,content:HomeContent,legacy:boolean,actor:Account){
+    return db.$transaction(async tx=>{
+      await assertNppRunning(tx);await requireOwner(tx,actor.id);await assertCurrentAdmin(tx,actor);
     // An older Admin APK does not send the new interval. Preserve the prior
     // draft's value under the same optimistic revision instead of resetting it.
     if(legacy&&revision>0){
-      const row=await db.homeContent.findUnique({where:{id:HOME}});
+      const row=await tx.homeContent.findUnique({where:{id:HOME}});
       if(!row||row.revision!==revision)return conflict();
       content={...content,popupSlideSeconds:stored(row.draftJson).popupSlideSeconds};
     }
     const draftJson=JSON.stringify(content);
     if(revision===0){
-      try{await db.homeContent.create({data:{id:HOME,revision:1,draftJson}});}
+      try{await tx.homeContent.create({data:{id:HOME,revision:1,draftJson}});}
       catch(e){
         if(e&&typeof e==="object"&&"code" in e&&e.code==="P2002")return conflict();
         throw e;
       }
     }else{
-      const updated=await db.homeContent.updateMany({where:{id:HOME,revision},data:{revision:{increment:1},draftJson}});
+      const updated=await tx.homeContent.updateMany({where:{id:HOME,revision},data:{revision:{increment:1},draftJson}});
       if(updated.count!==1)return conflict();
     }
     return {revision:revision+1,draft:content};
+    });
   }
-  async function publish(revision:number,clear:boolean){
+  async function publish(revision:number,clear:boolean,actor:Account){
     const row=await db.homeContent.findUnique({where:{id:HOME}});
     if(!row||row.revision!==revision)return conflict();
     if(!clear){
@@ -119,9 +123,14 @@ export function homeRoutes(db:PrismaClient,neon:NeonAuth,options:Options={}){
         throw new ApiError(400,"invalid_home_catalog_reference");
     }
     const next=revision+1;
-    const updated=await db.homeContent.updateMany({where:{id:HOME,revision},data:{revision:next,
-      publishedJson:clear?null:row.draftJson,publishedRevision:clear?null:next}});
-    if(updated.count!==1)return conflict();
+    // HEAD verification can take time. Recheck the live business/Owner
+    // permission inside the same transaction as the revision-fenced write.
+    await db.$transaction(async tx=>{
+      await assertNppRunning(tx);await requireOwner(tx,actor.id);await assertCurrentAdmin(tx,actor);
+      const updated=await tx.homeContent.updateMany({where:{id:HOME,revision},data:{revision:next,
+        publishedJson:clear?null:row.draftJson,publishedRevision:clear?null:next}});
+      if(updated.count!==1)return conflict();
+    });
     invalidate();
     return {revision:next,publishedRevision:clear?null:next,published:clear?null:stored(row.draftJson)};
   }
@@ -200,11 +209,11 @@ export function homeRoutes(db:PrismaClient,neon:NeonAuth,options:Options={}){
       const content=parseHome(body.content);
       if(homeImages(content).length>100)throw new ApiError(400,"too_many_home_images");
       const legacy=!("popupSlideSeconds" in (body.content as Record<string,unknown>));
-      send(res,200,await saveDraft(homeInteger(body.revision,0,2147483646),content,legacy));return true;
+      send(res,200,await saveDraft(homeInteger(body.revision,0,2147483646),content,legacy,user));return true;
     }
     if(admin&&path!==ADMIN&&req.method==="POST"){
       const body=await json(req);keys(body,["revision"]);
-      send(res,200,await publish(homeInteger(body.revision,1,2147483646),path===ADMIN+"/unpublish"));return true;
+      send(res,200,await publish(homeInteger(body.revision,1,2147483646),path===ADMIN+"/unpublish",user));return true;
     }
     if(path===CUSTOMER&&req.method==="GET"){
       const access=await userPriceAccess(db,user.id);

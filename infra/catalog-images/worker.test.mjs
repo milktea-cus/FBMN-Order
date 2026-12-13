@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {handler} from './worker.mjs';
 const jpeg=Uint8Array.from([255,216,255,224,0,2,255,217]);
-function setup(role='ADMIN',status=200,renewed,adminRole='OWNER',denial){
+function setup(role='ADMIN',status=200,renewed,adminRole='OWNER',denial,reply){
  const objects=new Map();
  const bucket={
    async put(key,bytes,opts){
@@ -20,7 +20,8 @@ function setup(role='ADMIN',status=200,renewed,adminRole='OWNER',denial){
    calls.push({url,init});
    assert.equal(url,'https://api.example.invalid/api/v1/admin/image-upload-session');
    assert.equal(init.redirect,'manual');
-   assert.equal(init.headers.Authorization,'Bearer admin.signed');
+   if(reply)return reply(calls.length,init);
+   assert.ok(['Bearer admin.signed',...(renewed?['Bearer '+renewed]:[])].includes(init.headers.Authorization));
    return Response.json(denial?{error:denial}:{user:{role,adminRole}},{status,headers:renewed===undefined?{}:{'x-tando-session':renewed}});
  });
  const call=(path,method='GET',body,headers={})=>app(new Request('https://images.invalid'+path,{method,headers,body}),{IMAGES:bucket,FBMN_API_ORIGIN:'https://api.example.invalid',FBMN_WEB_ORIGIN:'https://app.example.invalid'});
@@ -92,6 +93,30 @@ test('paused upload preserves only validated session renewal without writing R2'
   assert.equal(objects.size,0);
  }
 });
+test('body completion rechecks live access with rotated session before R2 put',async()=>{
+ for(const [status,code,replacement,expected] of [
+  [403,'account_unavailable',undefined,null],
+  [503,'npp_paused',undefined,'first.signed'],
+  [503,'npp_paused','second.signed','second.signed'],
+  [200,null,'second.signed','second.signed'],
+ ]){
+  const {upload,objects,calls}=setup('ADMIN',200,undefined,'OWNER',undefined,(number,init)=>{
+   if(number===1){
+    assert.equal(init.headers.Authorization,'Bearer admin.signed');
+    return Response.json({user:{role:'ADMIN',adminRole:'OWNER'}},{headers:{'x-tando-session':'first.signed'}});
+   }
+   assert.equal(number,2);assert.equal(init.headers.Authorization,'Bearer first.signed');
+   return Response.json(status===200?{user:{role:'ADMIN',adminRole:'OWNER'}}:{error:code},
+    {status,headers:replacement?{'x-tando-session':replacement}:{}});
+  });
+  const response=await upload();
+  assert.equal(response.status,status===200?201:status);
+  assert.equal(response.headers.get('x-tando-session'),expected);
+  assert.equal(calls.length,2);
+  assert.equal(objects.size,status===200?1:0);
+  if(code)assert.deepEqual(await response.json(),{error:code});
+ }
+});
 test('production PWA can decode public JPEGs without granting browser uploads',async()=>{
  const {upload,call,calls,objects}=setup();
  const saved=await upload();
@@ -112,7 +137,7 @@ test('production PWA can decode public JPEGs without granting browser uploads',a
  const rejected=await upload(jpeg,{origin});
  assert.equal(rejected.status,403);
  assert.equal(rejected.headers.get('access-control-allow-origin'),null);
- assert.equal(calls.length,1);
+ assert.equal(calls.length,2);
  assert.equal(objects.size,1);
  const health=await call('/health','GET',undefined,{origin});
  assert.equal(health.headers.get('access-control-allow-origin'),null);
