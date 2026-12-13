@@ -1,7 +1,7 @@
 import type {IncomingMessage,ServerResponse} from "node:http";
 import type {PrismaClient} from "@prisma/client";
 import {authenticatedAccount} from "./accounts";
-import {assertCurrentAdmin,assertNppRunning,requireOwner} from "./admin-access";
+import {assertCurrentAdmin,assertNppRunning} from "./admin-access";
 import {ApiError,NeonAuth,checkOrigin,native,sessionToken} from "./neon-auth";
 import {getCustomerInvitation,type ConnectorConfig} from "./control-connector";
 
@@ -16,19 +16,28 @@ export function customerInviteRoutes(db:PrismaClient,neon:NeonAuth,control?:Conn
     if(!native(req))throw new ApiError(403,"forbidden");
     const token=sessionToken(req);
     if(!token)throw new ApiError(401,"unauthorized");
-    const actor=await authenticatedAccount(db,neon,token,req,res,"ADMIN");
+    const actor=await authenticatedAccount(db,neon,token,req,res,"ADMIN_CHANNEL");
     const check=()=>db.$transaction(async tx=>{
-      await requireOwner(tx,actor.id);
       await assertCurrentAdmin(tx,actor);
       await assertNppRunning(tx);
+      // Staff read the same public NPP invitation, never an Owner credential.
+      // Derive the active Owner from this instance, not from request input.
+      const owner=await tx.adminGrant.findUnique({where:{ownerSlot:"OWNER"},include:{user:true}});
+      if(actor.adminRole==="OWNER"&&owner?.userId!==actor.id)throw new ApiError(403,"account_unavailable");
+      if(!owner||owner.role!=="OWNER"||!owner.user.active||owner.user.role!=="ADMIN")return null;
+      return {id:owner.userId,revision:owner.lockRevision};
     });
-    await check();
-    if(!control)throw new ApiError(503,"npp_route_unavailable");
+    const owner=await check();
+    if(!control||typeof control.inventory.displayName!=="string")throw new ApiError(503,"npp_route_unavailable");
+    const nppName=control.inventory.displayName;
+    if(!owner){send(res,200,{invite:null,nppName});return true;}
     let invite:Awaited<ReturnType<typeof getCustomerInvitation>>;
-    try{invite=await getCustomerInvitation(db,control,actor.id,transport);}
+    try{invite=await getCustomerInvitation(db,control,owner.id,transport);}
     catch{throw new ApiError(503,"npp_route_unavailable");}
-    // Recheck local grant/session and pause if either changed during the network call.
-    await check();
-    send(res,200,{invite});return true;
+    // Deny a revoked staff/session or pause. Never expose a response from
+    // a superseded Owner, even if the caller remains an active employee.
+    const current=await check();
+    if(!current||current.id!==owner.id||current.revision!==owner.revision)invite=null;
+    send(res,200,{invite,nppName});return true;
   };
 }

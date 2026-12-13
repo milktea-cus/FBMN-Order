@@ -1,10 +1,6 @@
 package vn.tando.tando
 
 import android.app.Activity
-import android.graphics.Bitmap
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.qrcode.QRCodeWriter
 import android.content.Intent
 import android.content.ClipData
 import androidx.core.content.FileProvider
@@ -21,6 +17,8 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var pending: MethodChannel.Result? = null
+    private val invitationExecutor = Executors.newSingleThreadExecutor()
+    private var invitationBusy = false
     private var toast: Toast? = null
     private var sharing = false
     private var bound = true
@@ -91,8 +89,8 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
                 }
                 "customerInviteQr", "shareCustomerInvite" -> {
                     val link = call.argument<String>("link")
-                    if (activity.packageName != BuildConfig.FBMN_ADMIN_APPLICATION_ID || link == null ||
-                        link.length > 320 || !Regex("^https://[a-z0-9.-]+/npp/[A-Z0-9][A-Z0-9_-]{2,47}$").matches(link)) {
+                    if (activity.packageName != BuildConfig.FBMN_ADMIN_APPLICATION_ID ||
+                        link == null || !CustomerInviteExport.validLink(link)) {
                         result.error("invalid_invite", null, null)
                     } else {
                         try {
@@ -104,20 +102,84 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
                                 activity.startActivity(Intent.createChooser(intent, "Mời khách hàng"))
                                 result.success(null)
                             } else {
-                                val matrix = QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, 512, 512,
-                                    mapOf(EncodeHintType.MARGIN to 4))
-                                val pixels = IntArray(matrix.width * matrix.height) { index ->
-                                    if (matrix[index % matrix.width, index / matrix.width]) android.graphics.Color.BLACK
-                                    else android.graphics.Color.WHITE
-                                }
-                                val bitmap = Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.ARGB_8888)
-                                try {
-                                    val bytes = ByteArrayOutputStream()
-                                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes))
-                                    result.success(bytes.toByteArray())
-                                } finally { bitmap.recycle() }
+                                result.success(CustomerInviteExport.preview(link))
                             }
                         } catch (_: Exception) { result.error("invite_unavailable", null, null) }
+                    }
+                }
+                "exportCustomerInvite" -> {
+                    val link = call.argument<String>("link")
+                    val name = call.argument<String>("nppName")
+                    val action = call.argument<String>("action")
+                    if (activity.packageName != BuildConfig.FBMN_ADMIN_APPLICATION_ID || invitationBusy ||
+                        link == null || !CustomerInviteExport.validLink(link) ||
+                        name == null || !CustomerInviteExport.validName(name) ||
+                        action !in setOf("saveQr", "shareQr", "printQr")) {
+                        result.error("invite_unavailable", null, null)
+                        return@setMethodCallHandler
+                    }
+                    val format = if (action == "printQr") "pdf" else "png"
+                    val mime = if (format == "pdf") "application/pdf" else "image/png"
+                    val app = activity.applicationContext
+                    invitationBusy = true
+                    try {
+                        invitationExecutor.execute {
+                            if (action == "shareQr") {
+                                val file = try { CustomerInviteExport.create(app, link, name, format) }
+                                catch (_: Exception) { null }
+                                catch (_: OutOfMemoryError) { null }
+                                main.post {
+                                    invitationBusy = false
+                                    if (file == null) {
+                                        result.error("invite_unavailable", null, null)
+                                    } else if (!bound || activity.isFinishing || activity.isDestroyed) {
+                                        file.parentFile?.deleteRecursively()
+                                        result.error("export_cancelled", null, null)
+                                    } else {
+                                        try {
+                                            val uri = FileProvider.getUriForFile(activity, activity.packageName + ".exports", file)
+                                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                                type = mime
+                                                putExtra(Intent.EXTRA_STREAM, uri)
+                                                clipData = ClipData.newRawUri("QR mời khách hàng", uri)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            activity.startActivity(Intent.createChooser(intent, "Chia sẻ ảnh QR"))
+                                            result.success(null)
+                                        } catch (_: Exception) {
+                                            file.parentFile?.deleteRecursively()
+                                            result.error("invite_unavailable", null, null)
+                                        }
+                                    }
+                                }
+                            } else {
+                                // Direct save has no retained-share quota or order-cache lock.
+                                var cleanupFailed = false
+                                val location = try { CustomerInviteExport.saveNew(app, link, name, format) }
+                                catch (_: CustomerInviteExport.SaveCleanupFailure) {
+                                    cleanupFailed = true
+                                    null
+                                }
+                                catch (_: Exception) { null }
+                                catch (_: OutOfMemoryError) { null }
+                                main.post {
+                                    invitationBusy = false
+                                    if (location != null) {
+                                        Toast.makeText(app, "Đã lưu: " + location, Toast.LENGTH_LONG).show()
+                                        result.success(null)
+                                    } else {
+                                        val message = if (cleanupFailed)
+                                            "Lưu QR thất bại; hệ thống chưa dọn được tệp tạm. Kiểm tra thư mục tải xuống."
+                                        else "Không thể lưu mã QR."
+                                        Toast.makeText(app, message, Toast.LENGTH_LONG).show()
+                                        result.error(if (cleanupFailed) "invite_cleanup_failed" else "invite_unavailable", null, null)
+                                    }
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                        invitationBusy = false
+                        result.error("invite_unavailable", null, null)
                     }
                 }
                 "shareOrder" -> {
@@ -233,7 +295,12 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
         finish(null, "file_cancelled")
         toast?.cancel()
         executor.shutdownNow()
+        // Let explicitly requested local saves finish using application context.
+        // Sharing still checks the current Activity before opening a chooser.
+        invitationExecutor.shutdown()
     }
 
-    companion object { private const val REQUEST = 8492 }
+    companion object {
+        private const val REQUEST = 8492
+    }
 }
