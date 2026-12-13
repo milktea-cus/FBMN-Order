@@ -64,6 +64,21 @@ void main(){
     expect(find.text('NPP Cũ'),findsNothing);
     expect(find.text('NPP Beta'),findsOneWidget);
   });
+  testWidgets('tab refresh during an in-flight read is coalesced and not lost',(tester)async{
+    final api=BrandingApi('NPP Mới')..pending=Completer<AuthReply>();
+    Widget page(int serial)=>MaterialApp(home:Scaffold(body:CustomerNppHeader(
+      api:api,token:'test.signed',actions:actions,refreshSerial:serial,sessionError:(_){})));
+    await tester.pumpWidget(page(0));await tester.pump();
+    expect(api.reads,1);
+    await tester.pumpWidget(page(1));await tester.pumpWidget(page(2));
+    expect(api.reads,1);
+    final old=api.pending!;api.pending=null;
+    old.complete(const AuthReply({'revision':1,'shortName':'NPP Cũ','logoKey':null}));
+    await tester.pumpAndSettle();
+    expect(api.reads,2);
+    expect(find.text('NPP Mới'),findsOneWidget);
+    expect(find.text('NPP Cũ'),findsNothing);
+  });
   testWidgets('owner editor shows live preview and saves a bounded name',(tester)async{
     final api=BrandingApi('NPP Alpha');
     await tester.pumpWidget(MaterialApp(home:NppBrandingSettings(api:api,token:'test.signed',sessionError:(_){})));

@@ -70,6 +70,15 @@ test("branding owner write, revision fence, staff and customer denial, customer 
     assert.deepEqual(reset.data,{revision:2,shortName:"",logoKey:null});
     assert.deepEqual((await call(customer,"customer")).data,reset.data);
   }finally{
-    server.close();await db.homeContent.deleteMany({where:{id:"npp-branding"}});await db.$disconnect();
+    server.close();
+    try{
+      await db.$transaction(async tx=>{
+        await tx.homeContent.deleteMany({where:{id:"npp-branding"}});
+        const users=await tx.user.findMany({where:{authSubject:{in:[prefix+"owner",prefix+"staff"]}},select:{id:true}});
+        const ids=users.map(user=>user.id);
+        await tx.adminGrant.deleteMany({where:{userId:{in:ids}}});
+        await tx.user.deleteMany({where:{id:{in:ids}}});
+      });
+    }finally{await db.$disconnect();}
   }
 });

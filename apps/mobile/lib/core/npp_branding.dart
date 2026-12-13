@@ -87,7 +87,7 @@ class CustomerNppHeader extends StatefulWidget{
 }
 class _CustomerNppHeaderState extends State<CustomerNppHeader> with WidgetsBindingObserver{
   NppBranding branding=NppBranding.empty;
-  bool reading=false,backgrounded=false;
+  bool reading=false,again=false,backgrounded=false;
   int generation=0;
   @override void initState(){
     super.initState();
@@ -97,7 +97,7 @@ class _CustomerNppHeaderState extends State<CustomerNppHeader> with WidgetsBindi
   @override void didUpdateWidget(CustomerNppHeader old){
     super.didUpdateWidget(old);
     if(!identical(old.api,widget.api)){
-      generation++;branding=NppBranding.empty;reading=false;
+      generation++;branding=NppBranding.empty;reading=false;again=false;
       unawaited(load());
     }else if(old.refreshSerial!=widget.refreshSerial){
       unawaited(load());
@@ -108,8 +108,9 @@ class _CustomerNppHeaderState extends State<CustomerNppHeader> with WidgetsBindi
     if(state==AppLifecycleState.resumed&&backgrounded){backgrounded=false;unawaited(load());}
   }
   Future<void> load()async{
-    if(!mounted||reading||backgrounded)return;
-    reading=true;final current=generation;
+    if(!mounted||backgrounded)return;
+    if(reading){again=true;return;}
+    reading=true;again=false;final current=generation;
     try{
       final reply=await widget.api.call('/api/v1/me/npp-branding',token:widget.token);
       final value=NppBranding.parse(reply.data);
@@ -118,7 +119,12 @@ class _CustomerNppHeaderState extends State<CustomerNppHeader> with WidgetsBindi
       // Older backend or temporary outage: retain the same-instance last good
       // branding (or safe fallback). Never borrow branding from another NPP.
       if(mounted&&current==generation&&e is AuthFailure&&e.invalidSession)widget.sessionError(e);
-    }finally{if(current==generation)reading=false;}
+    }finally{
+      if(mounted&&current==generation){
+        reading=false;
+        if(again&&!backgrounded)unawaited(load());
+      }
+    }
   }
   @override void dispose(){
     generation++;WidgetsBinding.instance.removeObserver(this);super.dispose();
