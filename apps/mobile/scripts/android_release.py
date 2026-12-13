@@ -289,8 +289,16 @@ def verify_candidate(apk):
     need(match and match.groups()==(PACKAGE,str(code),name) and minimum and int(minimum[1])>=23 and
          "application-debuggable" not in info and ("application-label:'"+label+"'") in info,"candidate_identity")
     permissions=run([tools()/"aapt","dump","permissions",apk]).decode("utf8")
-    need(("android.permission.REQUEST_INSTALL_PACKAGES" in permissions)==(CHANNEL=="admin") and
-         not re.search(r"ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|ACCESS_BACKGROUND_LOCATION",permissions),"candidate_permissions")
+    # Match the actual flavor manifest and Android CI contract. Customer
+    # uses a one-shot, user-requested foreground delivery location; only
+    # Admin may install its own APK update. Neither may track in background.
+    foreground=("android.permission.ACCESS_COARSE_LOCATION","android.permission.ACCESS_FINE_LOCATION")
+    requested=set(re.findall(r"(?m)^\s*uses-permission(?:-sdk-[0-9]+)?:\s+name='([^']+)'",permissions))
+    need(CHANNEL in ("admin","customer-app") and
+         ("android.permission.REQUEST_INSTALL_PACKAGES" in requested)==(CHANNEL=="admin") and
+         "android.permission.ACCESS_BACKGROUND_LOCATION" not in requested and
+         all((permission in requested)==(CHANNEL=="customer-app") for permission in foreground),
+         "candidate_permissions")
     if CHANNEL=="customer-app":
         target=re.search(r"(?m)^targetSdkVersion:'([0-9]+)'$",info)
         manifest=run([tools()/"aapt","dump","xmltree",apk,"AndroidManifest.xml"]).decode("utf8")

@@ -101,6 +101,42 @@ class AndroidReleaseTests(unittest.TestCase):
         wrong["customer"]["signerSha256"]=customer["uploadSignerSha256"]
         with self.assertRaises(ValueError):
             release.verify_customer_distribution_target(wrong,{"target":wrong,"inventory":release.customer_inventory(wrong)})
+    def test_release_apk_permission_contract(self):
+        # aapt dump permissions format from actual APKs. Exercise the same
+        # candidate verification used before and after production signing.
+        for channel,package,label in (("customer-app","vn.fbmn.order","FBMN Order"),
+                                      ("admin","vn.fbmn.sales","FBMN Sales")):
+            badging=(f"package: name='{package}' versionCode='28' versionName='0.1.20'\n"
+                     f"sdkVersion:'23'\ntargetSdkVersion:'36'\napplication-label:'{label}'\n").encode()
+            expected={"INTERNET","POST_NOTIFICATIONS"}
+            if channel=="customer-app":
+                expected.update(("ACCESS_COARSE_LOCATION","ACCESS_FINE_LOCATION"))
+            else:
+                expected.add("REQUEST_INSTALL_PACKAGES")
+            def verify(permissions):
+                output=("\n".join(f"uses-permission: name='android.permission.{p}'" for p in sorted(permissions))).encode()
+                responses=[badging,output]+([b"manifest without updater"] if channel=="customer-app" else [])
+                with release.tempfile.TemporaryDirectory() as tmp:
+                    apk=pathlib.Path(tmp)/"candidate.apk"
+                    apk.write_bytes(b"fixture")
+                    with patch.multiple(release,CHANNEL=channel,PACKAGE=package), \
+                         patch.object(release,"version",return_value=("0.1.20",28)), \
+                         patch.object(release,"tools",return_value=pathlib.Path("/tools")), \
+                         patch.object(release,"run",side_effect=responses):
+                        return release.verify_candidate(apk)
+            with self.subTest(channel=channel,permissions="expected"):
+                self.assertEqual(verify(expected),("0.1.20",28))
+            rejected=[expected|{"ACCESS_BACKGROUND_LOCATION"}]
+            if channel=="customer-app":
+                rejected.extend((expected|{"REQUEST_INSTALL_PACKAGES"},
+                                 expected-{"ACCESS_COARSE_LOCATION"},expected-{"ACCESS_FINE_LOCATION"}))
+            else:
+                rejected.extend((expected|{"ACCESS_FINE_LOCATION"},expected|{"ACCESS_COARSE_LOCATION"},
+                                 expected-{"REQUEST_INSTALL_PACKAGES"}))
+            for invalid in rejected:
+                with self.subTest(channel=channel,permissions=invalid),self.assertRaisesRegex(ValueError,"^candidate_permissions$"):
+                    verify(invalid)
+
     def test_customer_release_manifest(self):
         with patch.multiple(release,CHANNEL="customer-app",PACKAGE="vn.fbmn.order"):
             m=release.manifest_fields("0.1.20",28,release.CONTRACT["signerFingerprints"]["customer-app"],100,"a"*64)
