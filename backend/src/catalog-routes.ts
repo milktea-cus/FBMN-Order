@@ -7,6 +7,7 @@ import { priceProjection, requirePriceApproval, supportsHiddenPrices, userPriceA
 import { ApiError, NeonAuth, checkOrigin, sessionToken } from "./neon-auth";
 import { json, keys, field, optionalField } from "./request-fields";
 import {retailAllowed,allowedPackUnit,maxSalePrice} from "./sale-policy";
+import {unitPriceVisibility,setUnitPriceVisibility} from "./catalog-unit-price";
 import {assertCurrentAdmin,assertNppRunning} from "./admin-access";
 import {assertLegacyProductEdit,listPacks,stagePack,editPack,discardPack,hasPackSchema,catalogPacks,groupedSearchPageIds,loadPackLinks,packImage} from "./product-packs";
 
@@ -52,7 +53,7 @@ export const groupSelect = {id:true,name:true,code:true,line:true,active:true,so
 const includes = {details:true,variants:{orderBy:[{sortOrder:"asc"},{id:"asc"}]},group:{select:groupSelect}} satisfies Prisma.ProductInclude;
 type Item = Prisma.ProductGetPayload<{include:typeof includes}>;
 export const summarySelect={id:true,groupId:true,sku:true,name:true,unit:true,active:true,imageKey:true,priceVnd:true,
-  retailEnabled:true,showUnitPrice:true,group:{select:{name:true,code:true,line:true,active:true}},variants:{select:{active:true,priceVnd:true}}} satisfies Prisma.ProductSelect;
+  retailEnabled:true,group:{select:{name:true,code:true,line:true,active:true}},variants:{select:{active:true,priceVnd:true}}} satisfies Prisma.ProductSelect;
 type SummaryItem=Prisma.ProductGetPayload<{select:typeof summarySelect}>;
 const searchIndexSelect={...summarySelect,
   variants:{select:{id:true,active:true,priceVnd:true,sku:true,value1:true,value2:true,imageKey:true},
@@ -111,39 +112,39 @@ function variantRetail(product:SummaryItem,v:{active:boolean;priceVnd:bigint|nul
   return product.active&&product.group.active&&v.active&&retailAllowed(product,v.priceVnd??product.priceVnd);
 }
 // Reference prices are presentation-only. Never change the purchasable SKU/unit.
-function visibleUnitPrice(product:SummaryItem,variant?:{active:boolean;priceVnd:bigint|null}){
+function visibleUnitPrice(product:SummaryItem,showUnitPrice:boolean,variant?:{active:boolean;priceVnd:bigint|null}){
   const price=variant?.priceVnd??product.priceVnd;
   return product.active&&product.group.active&&(!variant||variant.active)&&
-    (retailAllowed(product,price)||(product.showUnitPrice&&price>0n&&price<=maxSalePrice));
+    (retailAllowed(product,price)||(showUnitPrice&&price>0n&&price<=maxSalePrice));
 }
-export function presentSummary(product:SummaryItem,admin:boolean) {
+export function presentSummary(product:SummaryItem,admin:boolean,showUnitPrice=true) {
   const active=product.active&&product.group.active;
   const retailPrices=product.variants.length?product.variants.filter(v=>variantRetail(product,v)).map(v=>v.priceVnd??product.priceVnd):
     active&&retailAllowed(product,product.priceVnd)?[product.priceVnd]:[];
   const prices=admin?(product.variants.length?product.variants.map(v=>v.priceVnd??product.priceVnd):[product.priceVnd]):retailPrices;
   const unitPrices=admin?prices:product.variants.length
-    ?product.variants.filter(v=>visibleUnitPrice(product,v)).map(v=>v.priceVnd??product.priceVnd)
-    :visibleUnitPrice(product)?[product.priceVnd]:[];
+    ?product.variants.filter(v=>visibleUnitPrice(product,showUnitPrice,v)).map(v=>v.priceVnd??product.priceVnd)
+    :visibleUnitPrice(product,showUnitPrice)?[product.priceVnd]:[];
   const minUnit=unitPrices.length?Number(unitPrices.reduce((a,b)=>a<b?a:b)):null;
   const maxUnit=unitPrices.length?Number(unitPrices.reduce((a,b)=>a>b?a:b)):null;
   const min=prices.length?prices.reduce((a,b)=>a<b?a:b):null;
   const max=prices.length?prices.reduce((a,b)=>a>b?a:b):null;
   return {id:product.id,groupId:product.groupId,groupName:product.group.name,groupCode:product.group.code,productLine:product.group.line,
     sku:product.sku,name:product.name,unit:product.unit,active:product.active,imageKey:publicImage(product.imageKey),
-    retailEnabled:product.retailEnabled,showUnitPrice:product.showUnitPrice,retailOrderable:retailPrices.length>0,
+    retailEnabled:product.retailEnabled,showUnitPrice,retailOrderable:retailPrices.length>0,
     minUnitPriceVnd:minUnit,maxUnitPriceVnd:maxUnit,
-    unitPriceVnd:admin||(!product.variants.length&&visibleUnitPrice(product))?Number(product.priceVnd):null,
+    unitPriceVnd:admin||(!product.variants.length&&visibleUnitPrice(product,showUnitPrice))?Number(product.priceVnd):null,
     priceVnd:admin||retailPrices.length?Number(product.priceVnd):null,minPriceVnd:min===null?null:Number(min),maxPriceVnd:max===null?null:Number(max),
     hasVariants:product.variants.length>0};
 }
-function present(product:Item,admin:boolean,detail:boolean) {
+function present(product:Item,admin:boolean,detail:boolean,showUnitPrice=true) {
   const variants=admin?product.variants:product.variants.filter(v=>v.active);
-  return {...presentSummary(product,admin),
+  return {...presentSummary(product,admin,showUnitPrice),
     ...(detail?{groupActive:product.group.active,galleryKeys:galleryView(product.galleryJson),description:product.details?.description??"",optionName1:product.details?.optionName1??null,
       optionName2:product.details?.optionName2??null,variants:variants.map(v=>({
         id:v.id,sku:v.sku,value1:v.value1,value2:v.value2,active:v.active,sortOrder:v.sortOrder,imageKey:publicImage(v.imageKey),galleryKeys:galleryView(v.galleryJson),
         retailOrderable:variantRetail(product,v),
-        unitPriceVnd:admin||visibleUnitPrice(product,v)?Number(v.priceVnd??product.priceVnd):null,
+        unitPriceVnd:admin||visibleUnitPrice(product,showUnitPrice,v)?Number(v.priceVnd??product.priceVnd):null,
         priceOverrideVnd:(admin||variantRetail(product,v))&&v.priceVnd!==null?Number(v.priceVnd):null,
         priceVnd:admin||variantRetail(product,v)?Number(v.priceVnd??product.priceVnd):null,
       }))}:{})};
@@ -161,7 +162,7 @@ export function withCatalogPacks<T extends {id:string;retailOrderable:boolean;mi
 }
 
 function parseProduct(body:Record<string,unknown>, editing:boolean) {
-  keys(body,["groupId","sku","name","unit","priceVnd","active","description","optionName1","optionName2","variants","imageKey","galleryKeys","retailEnabled","showUnitPrice"]);
+  keys(body,["groupId","sku","name","unit","priceVnd","active","description","optionName1","optionName2","variants","imageKey","galleryKeys","retailEnabled","showUnitPrice","expectedShowUnitPrice"]);
   const optionName1=optionalField(body,"optionName1",40)??null;
   const optionName2=optionalField(body,"optionName2",40)??null;
   if(optionName2 && (!optionName1 || optionName1===optionName2)) throw new ApiError(400,"invalid_field");
@@ -180,8 +181,11 @@ function parseProduct(body:Record<string,unknown>, editing:boolean) {
   // the exact stored string, not pass it through the new-SKU normalizer.
   if(body.retailEnabled!==undefined&&typeof body.retailEnabled!=="boolean")throw new ApiError(400,"invalid_field");
   if(body.showUnitPrice!==undefined&&typeof body.showUnitPrice!=="boolean")throw new ApiError(400,"invalid_field");
+  if(editing&&body.showUnitPrice!==undefined){
+    if(typeof body.expectedShowUnitPrice!=="boolean")throw new ApiError(400,"invalid_field");
+  }else if(body.expectedShowUnitPrice!==undefined)throw new ApiError(400,"invalid_field");
   const product={groupId:id(body,"groupId"),sku:editing?field(body,"sku",65536,0,false):sku(body),name:field(body,"name",160),
-    unit:field(body,"unit",40),priceVnd:price(body.priceVnd),active:active(body),imageKey:imageKey(body),retailEnabled:body.retailEnabled as boolean|undefined,showUnitPrice:body.showUnitPrice as boolean|undefined};
+    unit:field(body,"unit",40),priceVnd:price(body.priceVnd),active:active(body),imageKey:imageKey(body),retailEnabled:body.retailEnabled as boolean|undefined};
   const all=[product.sku,...variants.map(v=>v.sku)];
   if(new Set(all.map(canonicalSku)).size!==all.length) throw new ApiError(400,"duplicate_sku");
   if(new Set(variants.map(v=>JSON.stringify([v.value1.toLowerCase(),v.value2.toLowerCase()]))).size!==variants.length ||
@@ -189,7 +193,7 @@ function parseProduct(body:Record<string,unknown>, editing:boolean) {
     throw new ApiError(400,"duplicate_variant");
   const galleryKeys=gallery(body);
   if((galleryKeys?.length??0)+variants.reduce((n,v)=>n+(v.galleryKeys?.length??0),0)>80)throw new ApiError(400,"invalid_image");
-  return {product,galleryKeys,details:{description:field(body,"description",1000,0),optionName1,optionName2},variants};
+  return {product,galleryKeys,showUnitPrice:body.showUnitPrice as boolean|undefined,expectedShowUnitPrice:body.expectedShowUnitPrice as boolean|undefined,details:{description:field(body,"description",1000,0),optionName1,optionName2},variants};
 }
 
 async function saveProduct(db:PrismaClient, productId:string|undefined, body:Record<string,unknown>, verify:typeof verifyImages,actor:Account) {
@@ -230,6 +234,7 @@ async function saveProduct(db:PrismaClient, productId:string|undefined, body:Rec
     }
     const productData={...data.product,...(data.galleryKeys===undefined?{}:{galleryJson:JSON.stringify(data.galleryKeys)})};
     const saved=existing?await tx.product.update({where:{id:existing.id},data:productData}):await tx.product.create({data:productData});
+    if(data.showUnitPrice!==undefined)await setUnitPriceVisibility(tx,saved.id,data.showUnitPrice,data.expectedShowUnitPrice);
     await tx.productDetails.upsert({where:{productId:saved.id},create:{productId:saved.id,...data.details},update:data.details});
     for(const variant of data.variants) {
       const {id:variantId,galleryKeys,...rest}=variant;
@@ -237,7 +242,8 @@ async function saveProduct(db:PrismaClient, productId:string|undefined, body:Rec
       if(variantId) await tx.productVariant.update({where:{id:variantId},data:v});
       else await tx.productVariant.create({data:{productId:saved.id,...v}});
     }
-    return tx.product.findUniqueOrThrow({where:{id:saved.id},include:includes});
+    const product=await tx.product.findUniqueOrThrow({where:{id:saved.id},include:includes});
+    return {product,showUnitPrice:(await unitPriceVisibility(tx,[saved.id])).get(saved.id)??false};
   });
 }
 // Preview and apply use the same canonical-code lookup across products and
@@ -514,20 +520,22 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
       });
       const ids=candidates.slice(0,searchIndexPageSize).map(p=>p.id);
       const packs=await catalogPacks(db,ids,schema);
+      const unitVisibility=await unitPriceVisibility(db,ids);
       const links=admin&&schema?await loadPackLinks(db,ids):new Map();
       const products:Record<string,unknown>[]=[];
       let bytes=256;
       for(const p of candidates.slice(0,searchIndexPageSize)){
-        const sellable=withCatalogPacks(presentSummary(p,false),packs);
+        const showUnitPrice=unitVisibility.get(p.id)??false;
+        const sellable=withCatalogPacks(presentSummary(p,false,showUnitPrice),packs);
         const link=links.get(p.id);
-        const item={...withCatalogPacks(presentSummary(p,admin),packs,admin),groupActive:p.group.active,
+        const item={...withCatalogPacks(presentSummary(p,admin,showUnitPrice),packs,admin),groupActive:p.group.active,
           ...(link?{packBaseProductId:link.baseProductId,imageKey:publicImage(packImage(link))}:{}),
           sellableMinPriceVnd:sellable.minPriceVnd,sellableMaxPriceVnd:sellable.maxPriceVnd,sellableAvailable:sellable.sellableAvailable&&!link,
           searchVariants:(admin?p.variants:p.variants.filter(v=>v.active)).map(v=>({
             id:v.id,sku:v.sku,value1:v.value1,value2:v.value2,active:v.active,
             retailOrderable:variantRetail(p,v),imageKey:publicImage(v.imageKey),
             priceVnd:admin||variantRetail(p,v)?Number(v.priceVnd??p.priceVnd):null,
-            unitPriceVnd:admin||visibleUnitPrice(p,v)?Number(v.priceVnd??p.priceVnd):null,
+            unitPriceVnd:admin||visibleUnitPrice(p,showUnitPrice,v)?Number(v.priceVnd??p.priceVnd):null,
           }))};
         const size=Buffer.byteLength(JSON.stringify(item),"utf8")+1;
         if(bytes+size>searchIndexBudget) break;
@@ -557,12 +565,13 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
         select:summarySelect,orderBy:[{name:"asc"},{id:"asc"}],skip:offset,take:31});
       const ids=candidates.slice(0,30).map(p=>p.id);
       const packs=await catalogPacks(db,ids,schema);
+      const unitVisibility=await unitPriceVisibility(db,ids);
       const links=admin&&!selling&&schema?await loadPackLinks(db,ids):new Map();
       const products:Record<string,unknown>[]=[];
       let bytes=256;
       for(const p of candidates.slice(0,30)){
         const link=links.get(p.id);
-        const item={...withCatalogPacks(presentSummary(p,!selling),packs,!selling),
+        const item={...withCatalogPacks(presentSummary(p,!selling,unitVisibility.get(p.id)??false),packs,!selling),
           ...(link?{packBaseProductId:link.baseProductId,imageKey:publicImage(packImage(link))}:{})};
         const size=Buffer.byteLength(JSON.stringify(item),"utf8")+1;
         if(bytes+size>searchIndexBudget)break;
@@ -578,12 +587,13 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
       // Direct it to the base management screen instead of the legacy editor.
       const pack=admin&&schema?(await loadPackLinks(db,[product.id])).get(product.id):undefined;
       const packs=await catalogPacks(db,[product.id],schema);
-      const projected=withCatalogPacks(present(product,admin,true),packs,admin);
+      const showUnitPrice=(await unitPriceVisibility(db,[product.id])).get(product.id)??false;
+      const projected=withCatalogPacks(present(product,admin,true,showUnitPrice),packs,admin);
       if(!admin&&!projected.sellableAvailable)throw new ApiError(404,"not_found");
       send(res,200,{product:{...projected,...(pack?{packBaseProductId:pack.baseProductId,imageKey:publicImage(packImage(pack))}:{})}});
     } else {
       const saved=await saveProduct(db,productId,await json(req,65536),verify,user);
-      send(res,productId?200:201,{product:present(saved,true,true)});
+      send(res,productId?200:201,{product:present(saved.product,true,true,saved.showUnitPrice)});
     }
     if(method!=="GET"&&path!=="products/search"&&!searchIndex)onChange();
     return true;

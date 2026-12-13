@@ -26,9 +26,11 @@ export function orderPlan(raw){
 export async function verifyExistingOrderSchema(client,raw){
  const plan=orderPlan(raw),tx=await client.transaction('read');
  try{
-  if(!same(canonical((await tx.execute(schemaQuery)).rows),plan.schema))throw fail();
+  const schema=canonical((await tx.execute(schemaQuery)).rows);
   const receipts=(await tx.execute('SELECT migration,sha256 FROM "fbmn_schema_receipts" ORDER BY migration')).rows.map(({migration,sha256})=>({migration,sha256}));
-  if(!same(receipts,plan.receipts))throw fail();
+  const previous=previousOrderPricePlan(plan);
+  if(!(same(schema,plan.schema)&&same(receipts,plan.receipts))&&
+     !(same(schema,previous.schema)&&same(receipts,previous.receipts)))throw fail();
   const rows=(await tx.execute('SELECT id,paused,revision FROM "npp_access_state"')).rows;
   if(rows.length!==1||rows[0].id!=='local'||rows[0].paused==null||![0,1].includes(Number(rows[0].paused))||
     rows[0].revision==null||!Number.isSafeInteger(Number(rows[0].revision))||Number(rows[0].revision)<1||

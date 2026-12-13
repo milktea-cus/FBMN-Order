@@ -275,7 +275,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Xem thêm'), 200,
       scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)));
-    await tester.tap(find.text('Xem thêm'));
+    await tester.ensureVisible(find.text('Xem thêm'));
+    await tester.pumpAndSettle();
+    expect(find.text('Xem thêm').hitTestable(),findsOneWidget);
+    await tester.tap(find.text('Xem thêm').hitTestable());
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Sản phẩm trang hai'), 200,
       scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)));

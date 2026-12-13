@@ -7,6 +7,7 @@ import { ApiError, NeonAuth, checkOrigin, sessionToken } from "./neon-auth";
 import { json, keys } from "./request-fields";
 import { presentSummary, summarySelect, retailVisible, withCatalogPacks, verifyImages, groupSelect } from "./catalog-routes";
 import {catalogPacks,hasPackSchema} from "./product-packs";
+import {unitPriceVisibility} from "./catalog-unit-price";
 import { activeAt, catalogIds, emptyHome, enabledBlock, homeId, homeImages, homeInteger, parseHome, visibleAction, type HomeContent } from "./home-content";
 
 type Send=(res:ServerResponse,status:number,data:Record<string,unknown>)=>void;
@@ -46,10 +47,11 @@ export function homeRoutes(db:PrismaClient,neon:NeonAuth,options:Options={}){
         select:groupSelect}):[],
     ]);
     const packs=await catalogPacks(db,products.map(p=>p.id),schema);
+    const unitVisibility=await unitPriceVisibility(db,products.map(p=>p.id));
     // The home payload only needs prices by selling unit; avoid multiplying
     // its bounded payload by every variant/pack identity.
     const summaries=products.flatMap(p=>{
-      const summary=withCatalogPacks(presentSummary(p,false),packs);
+      const summary=withCatalogPacks(presentSummary(p,false,unitVisibility.get(p.id)??false),packs);
       if(!summary.sellableAvailable)return [];
       const packPrices:Record<string,{min:number,max:number}>={};
       for(const pack of summary.packs??[]){
