@@ -82,6 +82,8 @@ jobs:
       - name: Check release gates and scoped CI without Android SDK
         run: |
           (cd infra/compute && python3 -m unittest test_gate test_turso_gate test_smoke test_compatible_release)
+          node --test infra/compute/resume-order.test.mjs
+          python3 -m py_compile infra/compute/resume_order_policy.py
           (cd infra/customer-web && python3 -m unittest discover -s . -p 'test_production*.py')
           (cd apps/mobile/scripts && python3 -m unittest test_release_approval)
   backend:
