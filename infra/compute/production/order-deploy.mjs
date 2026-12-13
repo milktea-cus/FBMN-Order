@@ -83,7 +83,7 @@ export async function rollout(sdk,{source,mode,recheck,revision,ancestry,probe,i
  if(mode==='check')return {version:live,sourceSha:prior,schema:state,checkOnly:true};
  async function verifyLive(id,rev,other=null){
   await recheck();await inspectLive(sdk,id,other);
-  need(await probe(target.origin,rev)===access,'order_access_changed');
+  need(await probe(target.origin,rev,access)===access,'order_access_changed');
  }
  if(prior!==source){
   await verifyLive(previous,prior);
@@ -98,7 +98,7 @@ export async function rollout(sdk,{source,mode,recheck,revision,ancestry,probe,i
    await inspectLive(sdk,previous,candidate);
    const detail=value(await sdk.showDeployment({deploymentId:candidate}),'order_candidate_read');
    need(detail.id===candidate&&detail.serviceId===target.id&&detail.status!=='stopped','order_candidate_identity');
-   need(await probe(candidateOrigin(detail.previewDomain),source)===access,'order_candidate_access');
+   need(await probe(candidateOrigin(detail.previewDomain),source,access)===access,'order_candidate_access');
    await verifyLive(previous,prior,candidate);
    promotionAttempted=true;
    value(await sdk.promote({appId:target.id,deploymentId:candidate,timeoutSeconds:120,signal:AbortSignal.timeout(150000)}),'order_promotion_unknown');
@@ -203,11 +203,14 @@ async function main(env){
    need(r.status===200&&sha(r.headers.get('x-tando-revision')),'order_live_revision');
    return r.headers.get('x-tando-revision');
   };
-  const probe=async(base,source)=>{
+  const probe=async(base,source,expectedAccess)=>{
    need(base===target.origin||candidateOrigin(base)===base,'order_probe_target');
-   const r=await readSmall(base+'/api/v1/me',{headers:{Accept:'application/json','X-Tando-Client':'android'}});
-   const access=r.status===401&&r.body?.error==='unauthorized'?'running':r.status===503&&r.body?.error==='npp_paused'?'paused':null;
-   need(access,'order_access_probe');
+   let access=expectedAccess;
+   if(access===undefined){
+    const r=await readSmall(base+'/api/v1/me',{headers:{Accept:'application/json','X-Tando-Client':'android'}});
+    access=r.status===401&&r.body?.error==='unauthorized'?'running':r.status===503&&r.body?.error==='npp_paused'?'paused':null;
+   }
+   need(['running','paused'].includes(access),'order_access_probe');
    const result=await verifyOrderReadiness({base,mode:'business',key:wanted.FBMN_WEB_PUSH_EDGE_KEY,expectedRevision:source,expectedAccess:access});
    console.log('FBMN Order readiness '+JSON.stringify({location:base===target.origin?'live':'candidate',...result}));
    need(result.kind==='ready','order_readiness');

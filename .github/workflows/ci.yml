@@ -72,11 +72,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
       - name: Check release gates and scoped CI without Android SDK
         run: |
           (cd infra/compute && python3 -m unittest test_gate test_turso_gate test_smoke test_compatible_release)
-          node --test infra/compute/resume-order.test.mjs
-          python3 -m py_compile infra/compute/resume_order_policy.py
+          node --test infra/compute/resume-order.test.mjs infra/compute/production/*.test.mjs
+          python3 -m py_compile infra/compute/resume_order_policy.py infra/compute/order_deploy_policy.py infra/compute/production/first-schema-policy.py
           (cd infra/customer-web && python3 -m unittest discover -s . -p 'test_production*.py')
           (cd apps/mobile/scripts && python3 -m unittest test_release_approval)
   backend:
