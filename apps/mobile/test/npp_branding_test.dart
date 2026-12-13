@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tando/core/auth_api.dart';
 import 'package:tando/core/npp_branding.dart';
 import 'package:tando/core/brand_logo.dart';
+import 'package:tando/core/catalog_images.dart';
 
 class BrandingApi implements AuthApi{
   BrandingApi(this.name);
@@ -45,6 +46,20 @@ void main(){
       expect(find.byType(TandoBrandLogo),findsOneWidget);
     });
   }
+  testWidgets('unconfigured customer preserves trusted Resolver brand logo',(tester)async{
+    final api=BrandingApi('')..revision=0;
+    const origin='https://images.example.invalid',key='branding/fbmn-transparent-logo.webp';
+    await tester.pumpWidget(MaterialApp(home:CatalogImageScope(origin:origin,child:Scaffold(
+      body:CustomerNppHeader(api:api,token:'test.signed',fallbackName:'NPP A',fallbackLogo:key,
+        actions:actions,refreshSerial:0,sessionError:(_){})))));
+    expect(find.byType(NppBrandLogo),findsOneWidget);
+    expect(tester.widget<NppBrandLogo>(find.byType(NppBrandLogo)).logoKey,key);
+    expect(find.byKey(const ValueKey('npp-brand-logo')),findsOneWidget);
+    final image=tester.widget<Image>(find.byKey(const ValueKey('npp-brand-logo')));
+    expect((image.image as NetworkImage).url,'$origin/$key');
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('customer re-reads on tab navigation and does not retain branding across API switch',(tester)async{
     final a=BrandingApi('NPP Alpha'),b=BrandingApi('NPP Beta');
     Widget page(BrandingApi api,int serial)=>MaterialApp(home:Scaffold(body:CustomerNppHeader(

@@ -38,7 +38,9 @@ class NppHeaderIdentity extends StatelessWidget {
   @override
   Widget build(BuildContext context)=>Semantics(label:name,child:Row(children:[
     SizedBox(width:34,height:34,child:ClipRRect(borderRadius:BorderRadius.circular(5),
-      child:CatalogImages.valid(logoKey)?CatalogImage(imageKey:logoKey,size:34):
+      child:logoKey=='branding/fbmn-transparent-logo.webp'
+        ?NppBrandLogo(logoKey:logoKey,size:34)
+        :CatalogImages.valid(logoKey)?CatalogImage(imageKey:logoKey,size:34):
         ColoredBox(color:Theme.of(context).colorScheme.primaryContainer,
           child:const Icon(Icons.storefront_outlined,size:21)))),
     const SizedBox(width:4),

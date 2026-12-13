@@ -18,7 +18,7 @@ function setup(role='ADMIN',status=200,renewed,adminRole='OWNER'){
  const calls=[];
  const app=handler(async(url,init)=>{
    calls.push({url,init});
-   assert.equal(url,'https://api.example.invalid/api/v1/admin/session');
+   assert.equal(url,'https://api.example.invalid/api/v1/admin/image-upload-session');
    assert.equal(init.redirect,'manual');
    assert.equal(init.headers.Authorization,'Bearer admin.signed');
    return Response.json({user:{role,adminRole}},{status,headers:renewed===undefined?{}:{'x-tando-session':renewed}});

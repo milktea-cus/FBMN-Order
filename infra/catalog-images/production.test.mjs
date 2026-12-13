@@ -39,9 +39,9 @@ test('pinned production entrypoint authorizes only Owner writes, verifies and se
  const objects=new Map();
  let role='OWNER',status=200,calls=0;
  const app=productionHandler(async(url,init)=>{
-  calls++;assert.equal(url,target.apiOrigin+'/api/v1/admin/session');
+  calls++;assert.equal(url,target.apiOrigin+'/api/v1/admin/image-upload-session');
   assert.equal(init.headers.Authorization,'Bearer fixture.signed');assert.equal(init.redirect,'manual');
-  return Response.json({user:{role:role==='CUSTOMER'?'CUSTOMER':'ADMIN',adminRole:role}},{status});
+  return Response.json(status===503?{error:'npp_paused'}:{user:{role:role==='CUSTOMER'?'CUSTOMER':'ADMIN',adminRole:role}},{status});
  });
  const env={IMAGES:{async put(key,bytes,opts){
   assert.match(key,/^catalog\/[a-f0-9-]+\.png$/);assert.equal(opts.onlyIf.etagDoesNotMatch,'*');
@@ -53,7 +53,9 @@ test('pinned production entrypoint authorizes only Owner writes, verifies and se
  for(const denied of ['STAFF','CUSTOMER','UNKNOWN']){
   role=denied;assert.equal((await upload()).status,403);
  }
- role='OWNER';status=503;assert.equal((await upload()).status,503);
+ role='OWNER';status=503;
+ const paused=await upload();assert.equal(paused.status,503);assert.deepEqual(await paused.json(),{error:'npp_paused'});
+ assert.equal(objects.size,0);
  status=200;assert.equal((await upload({origin:target.pagesOrigin})).status,403);
  assert.equal(objects.size,0);assert.equal(calls,4);
  const saved=await upload();assert.equal(saved.status,201);

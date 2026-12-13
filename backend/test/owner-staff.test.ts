@@ -52,6 +52,8 @@ test("LOT 02 verified owner, staff isolation, transfer, immutable sales, notific
     await new Promise(resolve=>setTimeout(resolve,5));
     let ownerToken=issue("owner");
     assert.equal((await call("admin/session",ownerToken)).data.user.adminRole,"OWNER");
+    assert.equal((await call("admin/image-upload-session",ownerToken)).data.user.adminRole,"OWNER");
+    assert.equal((await call("admin/image-upload-session","invalid.signed")).status,401);
     assert.equal((await call("admin/session",issue("legacy"))).status,403);
     const aToken=issue("staff-a"),bToken=issue("staff-b");
     assert.equal((await call("admin/staff/invite",ownerToken,{email:email("staff-a")})).status,200);
@@ -63,6 +65,7 @@ test("LOT 02 verified owner, staff isolation, transfer, immutable sales, notific
     const a=(await call("admin/session",aToken)).data.user;
     const b=(await call("admin/session",bToken)).data.user;
     assert.equal(a.adminRole,"STAFF");assert.equal(b.adminRole,"STAFF");
+    assert.equal((await call("admin/image-upload-session",aToken)).data.user.adminRole,"STAFF");
     assert.equal((await call("admin/staff",aToken)).status,403);
     const c=await db.customer.create({data:{name:prefix+" customer"}});
     const unassigned=await db.customer.create({data:{name:prefix+" unassigned"}});
@@ -152,6 +155,8 @@ test("LOT 02 verified owner, staff isolation, transfer, immutable sales, notific
     const paused=await setNppPaused(db,true,"control-test",state.revision);
     assert.equal((await call("admin/orders",bToken)).status,503);
     assert.equal((await call("admin/session",ownerToken)).status,200);
+    assert.deepEqual(await call("admin/image-upload-session",ownerToken),{status:503,data:{error:"npp_paused"}});
+    assert.equal((await call("admin/image-upload-session",bToken)).status,503);
     assert.equal((await call("admin/session",bToken)).status,503);
     assert.equal((await call("auth/admin-login",ownerToken,signIn("owner"))).status,200);
     assert.equal((await call("auth/admin-login",bToken,signIn("staff-b"))).status,503);

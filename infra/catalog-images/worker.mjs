@@ -47,7 +47,7 @@ async function admin(req,transport,api) {
   if (!auth.startsWith('Bearer ') || !TOKEN.test(auth.slice(7))) return {status:401,code:'unauthorized'};
   if(req.headers.has('origin') || req.headers.has('cookie')) return {status:403,code:'forbidden'};
   try {
-    const res=await transport(api+'/api/v1/admin/session',{method:'GET',headers:{
+    const res=await transport(api+'/api/v1/admin/image-upload-session',{method:'GET',headers:{
       Authorization:auth,'X-Tando-Client':'android',Accept:'application/json',
     },redirect:'manual',signal:AbortSignal.timeout(10000)});
     if(res.status===401 || res.status===403) {
@@ -58,6 +58,11 @@ async function admin(req,transport,api) {
         if(res.status===403 && ['wrong_role','account_unavailable','email_not_verified'].includes(data?.error)) code=data.error;
       } catch { /* retain the safe status */ }
       return {status:res.status,code};
+    }
+    if(res.status===503){
+      let code='auth_unavailable';
+      try{if((await res.json())?.error==='npp_paused')code='npp_paused';}catch{}
+      return {status:503,code};
     }
     if(res.status!==200 || res.redirected) {await res.body?.cancel();return {status:503,code:'auth_unavailable'};}
     const data=await res.json();

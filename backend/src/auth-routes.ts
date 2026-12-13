@@ -13,7 +13,7 @@ import { manualCustomerRoutes } from "./manual-customer-routes";
 import { zaloField, zaloNumbers, saveZalo } from "./customer-contacts";
 import { json, keys, field, optionalField } from "./request-fields";
 import { accountFor, authenticatedAccount, publicAccount } from "./accounts";
-import { assertNppRunning, requireOwner, ownerEmailReserved } from "./admin-access";
+import { assertCurrentAdmin, assertNppRunning, requireOwner, ownerEmailReserved } from "./admin-access";
 import { claimControlOwner } from "./control-commands";
 import { staffRoutes } from "./staff-routes";
 import { publicSessionAccount } from "./price-access";
@@ -90,7 +90,8 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
     const auth = route.startsWith("/api/v1/auth/") ? route.slice("/api/v1/auth/".length) : "";
     const addressId = /^\/api\/v1\/me\/addresses\/([A-Za-z0-9_-]{1,100})$/.exec(route)?.[1];
     const isMe = ["/api/v1/me", "/api/v1/me/profile", "/api/v1/me/addresses", "/api/v1/me/invoice", "/api/v1/me/address-locations"].includes(route) || !!addressId;
-    const isAdmin = route === "/api/v1/admin/session";
+    const imageUpload = route === "/api/v1/admin/image-upload-session";
+    const isAdmin = route === "/api/v1/admin/session" || imageUpload;
     if (!authPaths.has(auth) && !isMe && !isAdmin) return false;
     checkOrigin(req, neon.config.origin);
     const method = req.method ?? "";
@@ -202,6 +203,12 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
       const account = await traceAuth(isAdmin ? "admin_session" : "customer_session",
         native(req) ? "android" : "browser", async step => {
           const user = await authenticatedAccount(db, neon, token, req, res, role, step);
+          // Image writes must not borrow the pause-exempt recovery session.
+          // The Worker still rejects STAFF and preserves session renewal.
+          if (imageUpload) await db.$transaction(async tx=>{
+            await assertNppRunning(tx);
+            await assertCurrentAdmin(tx,user);
+          });
           return isAdmin ? publicAccount(user) :
             await step("local_account", () => publicSessionAccount(db,user));
         });
