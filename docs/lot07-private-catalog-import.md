@@ -11,7 +11,7 @@ The first batch is notebook-only, carton-only, no image references; each pack
 price must equal its base/variant price times its confirmed carton quantity.
 The operator provides the SHA-256 of the **uncompressed** JSON in the command.
 The payload can be supplied privately via protected environment secret
-FBMN_CATALOG_PAYLOAD, or the exact-run OIDC input service.
+FBMN_CATALOG_PAYLOAD, or the exact-run OIDC input service. Deploy only reviewed infra/catalog-import modules at fbmn-catalog-input; bind the private payload as a secret, exact authorized run ID, main SHA, payload digest, and expiry in the policy. Disable/delete the temporary input service after the job; no public or preview data route. The existing APK/image workers are not modified.
 
 Run only from Issue #2 as the current repository owner on reviewed green main:
 - /catalog check <main SHA> <payload SHA256> — read-only schema and conflict check.
@@ -23,7 +23,7 @@ Run only from Issue #2 as the current repository owner on reviewed green main:
 The protected environment needs an existing Turso platform credential with
 access to read the exact fbmn-order database, create a recovery copy in its group,
 and mint short-lived scoped database tokens. Use FBMN_TURSO_PLATFORM_TOKEN
-(or existing TURSO_MIGRATION_TOKEN only if it is a suitable platform token).
+in the protected environment. Do not reuse a legacy secret.
 A database JWT alone is insufficient to create a provider backup. Never copy
 the Tân Đô credential into this environment. No credential value is logged.
 

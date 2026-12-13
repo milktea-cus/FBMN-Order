@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {gzipSync} from "node:zlib";
 import {createClient} from "@libsql/client";
+import {mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import {baselinePlan,initializeEmptyBaseline} from "./fbmn-baseline.mjs";
 import {decodePayload,desired,readCatalog,catalogDigest,operate,provider} from "./fbmn-catalog-import.mjs";
 
@@ -10,14 +13,14 @@ const plan=baselinePlan();
 const row={line:"NOTEBOOK",groupCode:"FTEST",groupName:"Test",sku:"FBMN-TEST",name:"Test notebook",unit:"Quyển",priceVnd:"1200",retailEnabled:"0",active:"1",theme:"Theme A",themeSku:"BASE-001",themePriceVnd:"",themeActive:"1",packSku:"001",packUnit:"Thùng",unitsPerCarton:"100",packPriceVnd:"120000",packActive:"1",imageKey:"",galleryKeys:"",themeImageKey:"",themeGalleryKeys:"",description:"Test"};
 const payload={format:1,effectiveDate:"2027-01-01",rows:[row,{...row,theme:"Theme B",themeSku:"BASE-002",packSku:"002"}]};
 const now=new Date("2027-01-02T00:00:00+07:00");
-const local=async()=>{const db=createClient({url:"file::memory:"});await initializeEmptyBaseline(db,plan);return db;};
+const local=async()=>{const dir=mkdtempSync(join(tmpdir(),"fbmn-cat-test-"));const db=createClient({url:"file:"+join(dir,"db.sqlite")});try{await initializeEmptyBaseline(db,plan);return {db,close:()=>{db.close();rmSync(dir,{recursive:true,force:true});}};}catch(e){db.close();rmSync(dir,{recursive:true,force:true});throw e;}};
 test("private payload format and digest",()=>{
  const raw=JSON.stringify(payload),digest=createHash("sha256").update(raw).digest("hex"),encoded=gzipSync(raw).toString("base64");
  assert.deepEqual(decodePayload(encoded,digest),payload);
  assert.throws(()=>decodePayload(encoded,"0".repeat(64)),/payload_digest/);
 });
 test("stage creates proper links, publish only after effective date, repeat is idempotent",async()=>{
- const db=await local();
+ const {db,close}=await local();
  try{
   const before=await readCatalog(db,plan);
   const staged=await operate(db,payload,"stage",plan,{expectedCatalogDigest:catalogDigest(before),now:new Date("2026-12-13")});
@@ -34,10 +37,10 @@ test("stage creates proper links, publish only after effective date, repeat is i
   assert.equal(published.activate,2);snap=await readCatalog(db,plan);
   assert.equal(snap.products.find(p=>p.sku==="001").active,1);
   assert.equal(snap.product_packs[0].unitsPerCarton,100);
- }finally{db.close();}
+ }finally{close();}
 });
 test("invalid data, duplicate source, wrong backup and edited existing data fail closed",async()=>{
- const db=await local();
+ const {db,close}=await local();
  try{
   let before=await readCatalog(db,plan);
   for(const r of [{...row,packPriceVnd:"119999"},{...row,retailEnabled:"1"},{...row,net:"900"},{...row,themeImageKey:"catalog/anything.jpg"}]){
@@ -51,7 +54,7 @@ test("invalid data, duplicate source, wrong backup and edited existing data fail
   before=await readCatalog(db,plan);
   await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(before),now}),/existing_conflict/);
   assert.equal((await readCatalog(db,plan)).products.find(p=>p.sku==="001").active,0);
- }finally{db.close();}
+ }finally{close();}
 });
 test("provider pins host and backup source and refuses mismatched target",async()=>{
  const calls=[];

@@ -48,6 +48,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}
-          FBMN_TURSO_PLATFORM_TOKEN: ${{ secrets.FBMN_TURSO_PLATFORM_TOKEN || secrets.TURSO_MIGRATION_TOKEN }}
+          FBMN_TURSO_PLATFORM_TOKEN: ${{ secrets.FBMN_TURSO_PLATFORM_TOKEN }}
           FBMN_CATALOG_PAYLOAD: ${{ secrets.FBMN_CATALOG_PAYLOAD }}
         run: node --experimental-sqlite scripts/fbmn-catalog-import.mjs
