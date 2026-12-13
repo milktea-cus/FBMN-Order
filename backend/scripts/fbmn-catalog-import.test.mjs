@@ -1,0 +1,110 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {gzipSync} from "node:zlib";
+import {createClient} from "@libsql/client";
+import {mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {baselinePlan,initializeEmptyBaseline} from "./fbmn-baseline.mjs";
+import {decodePayload,desired,readCatalog,catalogDigest,operate,provider,readToken} from "./fbmn-catalog-import.mjs";
+
+const plan=baselinePlan();
+const row={line:"NOTEBOOK",groupCode:"FTEST",groupName:"Test",sku:"FBMN-TEST",name:"Test notebook",unit:"Quyển",priceVnd:"1200",retailEnabled:"0",active:"1",theme:"Theme A",themeSku:"BASE-001",themePriceVnd:"",themeActive:"1",packSku:"001",packUnit:"Thùng",unitsPerCarton:"100",packPriceVnd:"120000",packActive:"1",imageKey:"",galleryKeys:"",themeImageKey:"",themeGalleryKeys:"",description:"Test"};
+const payload={format:1,effectiveDate:"2027-01-01",rows:[row,{...row,theme:"Theme B",themeSku:"BASE-002",packSku:"002"}]};
+const now=new Date("2027-01-02T00:00:00+07:00");
+const local=async()=>{const dir=mkdtempSync(join(tmpdir(),"fbmn-cat-test-"));const db=createClient({url:"file:"+join(dir,"db.sqlite")});try{await initializeEmptyBaseline(db,plan);await db.execute("UPDATE npp_access_state SET paused=0,revision=revision+1 WHERE id='local'");return {db,close:()=>{db.close();rmSync(dir,{recursive:true,force:true});}};}catch(e){db.close();rmSync(dir,{recursive:true,force:true});throw e;}};
+test("check credential accepts only an explicit read-only database JWT",()=>{
+ const jwt=claims=>Buffer.from(JSON.stringify({alg:"EdDSA"})).toString("base64url")+"."+Buffer.from(JSON.stringify(claims)).toString("base64url")+".fixture";
+ const ro=jwt({a:"ro",exp:2000000000});
+ assert.equal(readToken(ro),ro);
+ for(const token of [undefined,"","turso_pat_fixture1234567890",jwt({a:"rw"}),jwt({}),jwt({a:"ro",p:{rw:true}}),jwt({a:"ro",permissions:{write:true}}),jwt({a:"ro",access:"full-access"}),"a.eA.b"]){
+  assert.throws(()=>readToken(token),/read_token_missing_or_invalid/);
+ }
+});
+test("private payload format and digest",()=>{
+ const raw=JSON.stringify(payload),digest=createHash("sha256").update(raw).digest("hex"),encoded=gzipSync(raw).toString("base64");
+ assert.deepEqual(decodePayload(encoded,digest),payload);
+ assert.throws(()=>decodePayload(encoded,"0".repeat(64)),/payload_digest/);
+});
+test("check is read-only, publish only on effective date, exact retry never changes data",async()=>{
+ const {db,close}=await local();
+ try{
+  const before=await readCatalog(db,plan);
+  assert.equal(desired(payload,before,"check").cartons,2);
+  assert.deepEqual(await readCatalog(db,plan),before);
+  await assert.rejects(operate(db,payload,"stage",plan,{expectedCatalogDigest:catalogDigest(before),now}),/invalid_mode/);
+  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(before),now:new Date("2026-12-31T23:59:59+07:00")}),/before_effective_date/);
+  assert.deepEqual(await readCatalog(db,plan),before);
+  const published=await operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(before),now:new Date("2027-01-01T00:00:00+07:00")});
+  assert.equal(published.cartons,2);
+  const snap=await readCatalog(db,plan);
+  assert.equal(snap.products.length,3);assert.equal(snap.product_variants.length,2);assert.equal(snap.product_packs.length,2);
+  const parent=snap.products.find(p=>p.sku==="FBMN-TEST");
+  assert.equal(parent.retailEnabled,0);
+  for(const [cartonSku,themeSku] of [["001","BASE-001"],["002","BASE-002"]]){
+   const carton=snap.products.find(p=>p.sku===cartonSku),variant=snap.product_variants.find(p=>p.sku===themeSku);
+   assert.equal(carton.active,1);assert.equal(carton.priceVnd,120000);
+   const link=snap.product_packs.find(p=>p.cartonProductId===carton.id);
+   assert.equal(link.baseVariantId,variant.id);assert.equal(link.baseProductId,parent.id);assert.equal(link.unitsPerCarton,100);
+  }
+  const repeated=await operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(snap),now});
+  assert.equal(repeated.newRows,0);assert.deepEqual(await readCatalog(db,plan),snap);
+  await db.execute("UPDATE products SET active=0 WHERE sku='001'");
+  const stopped=await readCatalog(db,plan);
+  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(stopped),now}),/existing_conflict/);
+  assert.deepEqual(await readCatalog(db,plan),stopped);
+ }finally{close();}
+});
+test("invalid data, duplicate source, wrong backup and edited existing data fail closed",async()=>{
+ const {db,close}=await local();
+ try{
+  let before=await readCatalog(db,plan);
+  for(const r of [{...row,packPriceVnd:"119999"},{...row,retailEnabled:"1"},{...row,net:"900"},{...row,themeImageKey:"catalog/anything.jpg"}]){
+   assert.throws(()=>desired({rows:[r]},before,"publish"),/payload_/);
+  }
+  assert.throws(()=>desired({rows:[row,row]},before,"publish"),/payload_duplicate_sku/);
+  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:"0".repeat(64),now}),/catalog_changed_since_backup/);
+  assert.equal((await readCatalog(db,plan)).products.length,0);
+  await operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(before),now});
+  await db.execute("UPDATE products SET priceVnd=123 WHERE sku='001'");
+  before=await readCatalog(db,plan);
+  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(before),now}),/existing_conflict/);
+  assert.equal((await readCatalog(db,plan)).products.find(p=>p.sku==="001").priceVnd,123);
+ }finally{close();}
+});
+test("Control pause blocks publication and lifecycle revision invalidates a stale backup",async()=>{
+ const {db,close}=await local();
+ try{
+  const running=await readCatalog(db,plan);
+  await db.execute("UPDATE npp_access_state SET paused=1,revision=revision+1 WHERE id='local'");
+  const paused=await readCatalog(db,plan);
+  assert.equal(paused.nppAccess.paused,1);
+  assert.equal(desired(payload,paused,"check").cartons,2);
+  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(paused),now}),/npp_paused/);
+  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(running),now}),/npp_paused/);
+  assert.deepEqual(await readCatalog(db,plan),paused);
+  await db.execute("UPDATE npp_access_state SET paused=0,revision=revision+1 WHERE id='local'");
+  const resumed=await readCatalog(db,plan);
+  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(running),now}),/catalog_changed_since_backup/);
+  assert.deepEqual(await readCatalog(db,plan),resumed);
+  const receipt=await operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(resumed),now});
+  assert.equal(receipt.cartons,2);
+  await db.execute("UPDATE npp_access_state SET paused=1,revision=revision+1 WHERE id='local'");
+  const stopped=await readCatalog(db,plan);
+  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(stopped),now}),/npp_paused/);
+  assert.deepEqual(await readCatalog(db,plan),stopped);
+ }finally{close();}
+});
+test("provider pins host and backup source and refuses mismatched target",async()=>{
+ const calls=[];
+ const mock=async(url,init)=>{calls.push([url,init.method,init.body]);const name=url.split("/").pop();
+  return new Response(JSON.stringify(init.method==="POST"?{database:{Name:"backup"}}:{database:{Name:name,Hostname:name+"-milktea.aws-ap-southeast-1.turso.io",group:"primary"}}),{status:200});
+ };
+ const p=await provider("mock",mock);
+ const source=await p.info("fbmn-order");
+ await p.backup("fbmn-order-cat-backup-1",source);
+ assert.deepEqual(JSON.parse(calls[1][2]).seed,{type:"database",name:"fbmn-order"});
+ const bad=await provider("mock",async()=>new Response(JSON.stringify({database:{Name:"fbmn-order",Hostname:"wrong",group:"primary"}})));
+ await assert.rejects(bad.info("fbmn-order"),/provider_target_mismatch/);
+});
