@@ -94,3 +94,31 @@ test('no live deployment is recovered only from an accepted exact receipt',async
  await settleReceipt(f.sdk,record,opts);
  assert.deepEqual(f.calls,['deploy','promote','stop:cpv_old','resume']);
 });
+
+test('known failed promotion can restore only its verified running predecessor on a fresh deploy',async()=>{
+ const f=fixture();const d=await f.opts.deploy();await f.sdk.promote({deploymentId:d.deploymentId});
+ const record={stage:'candidate',predecessor:'cpv_old',previousSource:prior,candidate:d.deploymentId,source};
+ const promote=f.sdk.promote;let restored=false;
+ f.sdk.promote=async({deploymentId})=>{if(deploymentId==='cpv_old'){restored=true;return promote({deploymentId});}assert.fail('must not promote the bad candidate again');};
+ const opts={...f.opts,probe:async(base,rev,expected,business)=>{
+  if(base===target.origin&&rev===source)throw Error('order_readiness');
+  assert.equal(rev,prior);
+  if(base!==target.origin)assert.equal(business,true);else assert.equal(restored,true);
+  return 'running';
+ },saveReceipt:async(stage)=>{f.calls.push('receipt:'+stage);},resume:async()=>assert.fail('must not restart')};
+ await assert.rejects(()=>settleReceipt(f.sdk,record,{...opts,mode:'check'}),/order_readiness/);
+ assert.deepEqual(f.calls,['deploy','promote']);
+ const out=await settleReceipt(f.sdk,record,opts);
+ assert.deepEqual(out,{restored:true,version:'cpv_old',sourceSha:prior});
+ assert.deepEqual(f.calls,['deploy','promote','promote','stop:cpv_new','receipt:discarded']);
+});
+test('failed accepted version or unverified predecessor never triggers rollback',async()=>{
+ for(const stage of ['accepted','candidate']){
+  const f=fixture();const d=await f.opts.deploy();await f.sdk.promote({deploymentId:d.deploymentId});
+  const record={stage,predecessor:'cpv_old',previousSource:prior,candidate:d.deploymentId,source};
+  const opts={...f.opts,probe:async()=>{throw Error('order_readiness');},
+   saveReceipt:async()=>assert.fail('must not write receipt'),resume:async()=>assert.fail('must not restart')};
+  await assert.rejects(()=>settleReceipt(f.sdk,record,opts),/order_readiness/);
+  assert.deepEqual(f.calls,['deploy','promote']);
+ }
+});

@@ -71,7 +71,7 @@ export async function inspectLive(sdk,expected=null,other=null){
 }
 // Reconcile only a persisted SDK-owned candidate or its proven predecessor.
 // Never infer authority to stop/restart a version from its presence in history.
-export async function settleReceipt(sdk,record,{mode,source,recheck,ancestry,probe,saveReceipt,resume,stop=stopOwnedVersion}){
+export async function settleReceipt(sdk,record,{mode,source,recheck,ancestry,probe,inspectSchema,saveReceipt,resume,stop=stopOwnedVersion}){
  if(!record)return;
  await recheck();
  await ancestry(record.previousSource,source);
@@ -101,8 +101,38 @@ export async function settleReceipt(sdk,record,{mode,source,recheck,ancestry,pro
   await recheck();await resume({version:chosen,source:revision});
  }
  await inspectLive(sdk,chosen,other);
- const access=await probe(target.origin,revision);
- need(['running','paused'].includes(access),'order_access');
+ let access;
+ try{
+  access=await probe(target.origin,revision);
+  need(['running','paused'].includes(access),'order_access');
+ }catch(error){
+  // A fresh authorized deploy may recover a failed, selected candidate
+  // only while its exact predecessor is still healthy and running.
+  // Acceptance is recorded before any migration. Never roll back an
+  // accepted deployment, unknown version, or ambiguous provider selection.
+  if(mode!=='deploy'||record.stage!=='candidate'||live!==record.candidate||
+     extra.status!=='running'||typeof inspectSchema!=='function')throw error;
+  const schema=await inspectSchema();
+  need(['current','previous'].includes(schema),'order_recovery_schema');
+  await recheck();await inspectLive(sdk,record.candidate,record.predecessor);
+  const previous=value(await sdk.showDeployment({deploymentId:record.predecessor}),'order_version_read');
+  need(previous.id===record.predecessor&&previous.serviceId===target.id&&previous.status==='running','order_recovery_predecessor');
+  const previousOrigin=candidateOrigin(previous.previewDomain);
+  const previousAccess=await probe(previousOrigin,record.previousSource,undefined,true);
+  need(['running','paused'].includes(previousAccess),'order_recovery_predecessor');
+  await recheck();await inspectLive(sdk,record.candidate,record.predecessor);
+  need(await inspectSchema()===schema,'order_recovery_schema');
+  await recheck();
+  value(await sdk.promote({appId:target.id,deploymentId:record.predecessor,timeoutSeconds:120,signal:AbortSignal.timeout(150000)}),'order_recovery_promotion_unknown');
+  await inspectLive(sdk,record.predecessor,record.candidate);
+  need(await probe(target.origin,record.previousSource,previousAccess)===previousAccess,'order_recovery_predecessor');
+  await recheck();await inspectLive(sdk,record.predecessor,record.candidate);
+  need(await inspectSchema()===schema,'order_recovery_schema');
+  await stop(sdk,record.candidate,target.id,{expectedLive:record.predecessor});
+  await inspectLive(sdk,record.predecessor);
+  await saveReceipt('discarded',record);
+  return {restored:true,version:record.predecessor,sourceSha:record.previousSource};
+ }
  if(extra.status!=='stopped'||nextStage){
   need(mode==='deploy','order_recovery_required');
   await recheck();await inspectLive(sdk,chosen,other);
@@ -260,7 +290,7 @@ async function main(env){
    need(r.status===200&&sha(r.headers.get('x-tando-revision')),'order_live_revision');
    return r.headers.get('x-tando-revision');
   };
-  const probe=async(base,source,expectedAccess)=>{
+  const probe=async(base,source,expectedAccess,business=base===target.origin)=>{
    need(base===target.origin||candidateOrigin(base)===base,'order_probe_target');
    let access=expectedAccess;
    if(access===undefined){
@@ -272,7 +302,7 @@ async function main(env){
    // stable routing moves, wait for the real business server to come up.
    const stable=base===target.origin;
    let routeOk=false;
-   if(stable)for(let i=0;i<20;i++){
+   if(business)for(let i=0;i<20;i++){
     try{
      const route=await fetch(base+'/maintenance/tick',{method:'GET',redirect:'error',signal:AbortSignal.timeout(5000)});
      routeOk=route.status===405&&route.headers.get('allow')?.toUpperCase()==='POST';await route.body?.cancel();
@@ -283,7 +313,7 @@ async function main(env){
    const result=await verifyOrderReadiness({base,mode:'business',key:wanted.FBMN_WEB_PUSH_EDGE_KEY,expectedRevision:source,expectedAccess:access});
    console.log('FBMN Order readiness '+JSON.stringify({location:stable?'live':'candidate',...result}));
    need(result.kind==='ready','order_readiness');
-   if(!stable){
+   if(!business){
     const route=await fetch(base+'/maintenance/tick',{method:'GET',redirect:'error',signal:AbortSignal.timeout(8000)});
     routeOk=route.status===404;await route.body?.cancel();
    }
@@ -308,8 +338,12 @@ async function main(env){
   if(retained){
    const state=await inspectSchema();
    need(['current','previous'].includes(state),'order_schema');
-   await settleReceipt(sdk,retained,{mode:proof.mode,source:proof.sha,recheck,ancestry,probe,saveReceipt:store.save,
+   const settled=await settleReceipt(sdk,retained,{mode:proof.mode,source:proof.sha,recheck,ancestry,probe,inspectSchema,saveReceipt:store.save,
     resume:accepted=>resumeOrder(sdk,{accepted,recheck,probe:async()=>{try{await probe(target.origin,accepted.source);return true;}catch{return false;}}})});
+   if(settled?.restored){
+    console.log('FBMN Order verified predecessor restored '+JSON.stringify(settled));
+    throw Error('order_candidate_restored');
+   }
   }
   const receipt=await rollout(sdk,{source:proof.sha,mode:proof.mode,recheck,revision,ancestry,probe,inspectSchema,deploy,authorizeCleanup,saveReceipt:store.save,
    migrate:exactLive=>ensureCatalogUnitPriceSchema(plan,{provider,connect,runId:env.GITHUB_RUN_ID,recheck:exactLive}),
