@@ -7,6 +7,7 @@ import androidx.core.content.FileProvider
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.widget.Toast
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
@@ -248,18 +249,34 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
             if (resultCode != Activity.RESULT_OK || uri == null) { finishInviteSave(false, null); return }
             if (uri.scheme != "content") { finishInviteSave(false, "invite_unavailable"); return }
             save.writing = true
+            // Once the user has chosen a destination, finish the accepted
+            // write even if the Activity is destroyed. A cancellation cannot
+            // honestly be reported while a document may still be committed.
+            val resolver = activity.applicationContext.contentResolver
+            fun discardFailedDocument() {
+                // ACTION_CREATE_DOCUMENT returned this newly created URI.
+                // Some providers do not support deletion; failure is best effort.
+                try { DocumentsContract.deleteDocument(resolver, uri) }
+                catch (_: Exception) { /* Provider may require manual removal. */ }
+            }
             try {
                 executor.execute {
                     val saved = try {
-                        val output = activity.contentResolver.openOutputStream(uri, "w") ?: error("No destination")
+                        val output = resolver.openOutputStream(uri, "w") ?: error("No destination")
                         output.use { out -> save.file.inputStream().use { it.copyTo(out) } }
                         true
-                    } catch (_: Exception) { false }
+                    } catch (_: Exception) {
+                        discardFailedDocument()
+                        false
+                    }
                     main.post {
                         if (pendingInviteSave === save) finishInviteSave(saved, if (saved) null else "invite_unavailable")
                     }
                 }
-            } catch (_: Exception) { finishInviteSave(false, "invite_unavailable") }
+            } catch (_: Exception) {
+                discardFailedDocument()
+                finishInviteSave(false, "invite_unavailable")
+            }
             return
         }
         if (code != REQUEST || pending == null) return
@@ -295,9 +312,11 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
         pendingInviteSave = null
         sharing = false
         save.file.parentFile?.deleteRecursively()
-        if (bound && (saved || error != null)) {
+        // Report the actual outcome; the app may have detached its channel
+        // meanwhile, but an accepted save is never reported as cancelled.
+        if (saved || (bound && error != null)) {
             Toast.makeText(activity.applicationContext,
-                if (saved) "Đã lưu mã QR." else "Không thể lưu mã QR.", Toast.LENGTH_SHORT).show()
+                if (saved) "Đã lưu mã QR." else "Không thể lưu mã QR. Kiểm tra tệp tại nơi đã chọn.", Toast.LENGTH_SHORT).show()
         }
         if (error == null) save.result.success(null) else save.result.error(error, null, null)
     }
@@ -313,9 +332,11 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
         main.removeCallbacks(exportCleanup)
         channel.setMethodCallHandler(null)
         finish(null, "file_cancelled")
-        finishInviteSave(false, "file_cancelled")
+        val saving = pendingInviteSave?.writing == true
+        if (!saving) finishInviteSave(false, "file_cancelled")
         toast?.cancel()
-        executor.shutdownNow()
+        // Do not interrupt or remove the staging file of an accepted write.
+        if (saving) executor.shutdown() else executor.shutdownNow()
     }
 
     companion object {

@@ -7,6 +7,7 @@ import 'package:tando/core/customer_invite_panel.dart';
 class _InvitationApi implements AuthApi{
   Map<String,Object?>? invite={'code':'ABC-123','link':'https://links.example.com/npp/ABC-123','revision':1};
   int requests=0;
+  bool legacy=false;
   @override
   Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token})async{
     expect(path,'/api/v1/admin/customer-invite');
@@ -14,7 +15,7 @@ class _InvitationApi implements AuthApi{
     expect(body,isNull);
     expect(token,'verified-admin-session');
     requests++;
-    return AuthReply({'invite':invite,'nppName':'Nhà phân phối Miền Nam'});
+    return AuthReply({'invite':invite,if(!legacy)'nppName':'Nhà phân phối Miền Nam'});
   }
 }
 
@@ -55,6 +56,33 @@ void main(){
     expect(exports.length,3);
     expect(find.text('Chia sẻ ảnh QR'),findsNothing);
     expect(find.text('Mã nhà phân phối chưa kích hoạt hoặc không còn khả dụng.'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('legacy backend retains invitation and link sharing without named artwork',(tester)async{
+    tester.view.physicalSize=const Size(1000,1600);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api=_InvitationApi()..legacy=true;
+    final calls=<MethodCall>[];
+    const channel=MethodChannel('vn.tando/ui');
+    final messenger=TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel,(call)async{
+      calls.add(call);
+      return null;
+    });
+    addTearDown(()=>messenger.setMockMethodCallHandler(channel,null));
+    await tester.pumpWidget(MaterialApp(home:CustomerInvitePanel(api:api,token:'verified-admin-session',
+      sessionError:(_)=>fail('unexpected invalid session'))));
+    await tester.pumpAndSettle();
+    expect(find.text('ABC-123'),findsOneWidget);
+    expect(find.text('Mã đang hoạt động'),findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton,'Lưu ảnh QR (PNG)')).onPressed,isNull);
+    await tester.tap(find.text('Chia sẻ link mời'));
+    await tester.pumpAndSettle();
+    expect(calls.where((c)=>c.method=='shareCustomerInvite').single.arguments,
+      {'link':'https://links.example.com/npp/ABC-123'});
+    expect(calls.where((c)=>c.method=='exportCustomerInvite'),isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   test('validate distributor display name for the printed invitation',(){

@@ -73,7 +73,7 @@ class _CustomerInvitePanelState extends State<CustomerInvitePanel> with WidgetsB
       if(!current())return;
       if(!reply.data.containsKey('invite'))throw const AuthFailure('invalid_response');
       final next=parseCustomerInvite(reply.data['invite']);
-      final name=parseInvitationNppName(reply.data['nppName']);
+      final name=reply.data.containsKey('nppName')?parseInvitationNppName(reply.data['nppName']):null;
       if(next==null){
         setState((){expanded=false;message='Mã nhà phân phối chưa kích hoạt hoặc không còn khả dụng.';});
         return;
@@ -85,19 +85,30 @@ class _CustomerInvitePanelState extends State<CustomerInvitePanel> with WidgetsB
       }else if(action=='share'){
         await utilityChannel.invokeMethod<void>('shareCustomerInvite',{'link':next.link});
       }else if(action=='saveQr'||action=='shareQr'||action=='printQr'){
-        await utilityChannel.invokeMethod<void>('exportCustomerInvite', {
-          'link':next.link,'nppName':name,'action':action,
-        });
+        if(name==null){
+          // Older compatible Order releases do not provide a verified name.
+          // Never manufacture a distributor name on a printable invitation.
+          setState(()=>message='Máy chủ chưa hỗ trợ xuất ảnh QR có tên NPP.');
+        }else{
+          await utilityChannel.invokeMethod<void>('exportCustomerInvite', {
+            'link':next.link,'nppName':name,'action':action,
+          });
+        }
       }
       if(!current())return;
       Uint8List? image;
       try{image=await utilityChannel.invokeMethod<Uint8List>('customerInviteQr',{'link':next.link});}
       catch(_){/* A native QR failure does not hide a freshly verified code/link. */}
-      if(current())setState((){
-        invite=next;qr=image;nppName=name;
-        if(image==null)expanded=false;
-        else if(action=='expand')expanded=true;
-      });
+      if(current()){
+        setState((){
+          invite=next;qr=image;nppName=name;
+          if(image==null){
+            expanded=false;
+          }else if(action=='expand'){
+            expanded=true;
+          }
+        });
+      }
     }catch(e){
       if(current()){
         setState((){expanded=false;message=e is PlatformException?'Không thể xuất hoặc chia sẻ ảnh QR. Vui lòng thử lại.':authMessage(e);});
@@ -125,7 +136,7 @@ class _CustomerInvitePanelState extends State<CustomerInvitePanel> with WidgetsB
           mainAxisSize:MainAxisSize.min,children:[
             if(busy)const CircularProgressIndicator(),
             if(active!=null&&qr!=null)...[
-              Text(nppName!,style:theme.textTheme.titleLarge,textAlign:TextAlign.center),
+              if(nppName!=null)Text(nppName!,style:theme.textTheme.titleLarge,textAlign:TextAlign.center),
               const SizedBox(height:16),
               ConstrainedBox(constraints:const BoxConstraints(maxWidth:560),child:AspectRatio(
                 aspectRatio:1,child:ColoredBox(color:Colors.white,child:Image.memory(qr!,
@@ -144,7 +155,7 @@ class _CustomerInvitePanelState extends State<CustomerInvitePanel> with WidgetsB
       if(busy)const LinearProgressIndicator(),
       if(message!=null)Padding(padding:const EdgeInsets.symmetric(vertical:16),child:Text(message!)),
       if(active!=null)...[
-        Text(nppName!,style:theme.textTheme.titleLarge),
+        if(nppName!=null)Text(nppName!,style:theme.textTheme.titleLarge),
         const SizedBox(height:6),
         const Row(children:[
           Icon(Icons.check_circle_outline,color:Colors.green,size:18),
@@ -166,9 +177,10 @@ class _CustomerInvitePanelState extends State<CustomerInvitePanel> with WidgetsB
             width:256,height:256,filterQuality:FilterQuality.none,semanticLabel:'QR mời khách hàng'))),
           TextButton.icon(onPressed:()=>unawaited(load(action:'expand')),icon:const Icon(Icons.fullscreen),label:const Text('Phóng to QR')),
         ]else const Text('Không tạo được QR. Hãy dùng link hoặc tải lại.'),
-        FilledButton.icon(onPressed:()=>unawaited(load(action:'saveQr')),icon:const Icon(Icons.download_outlined),label:const Text('Lưu ảnh QR (PNG)')),
-        FilledButton.tonalIcon(onPressed:()=>unawaited(load(action:'shareQr')),icon:const Icon(Icons.share_outlined),label:const Text('Chia sẻ ảnh QR')),
-        OutlinedButton.icon(onPressed:()=>unawaited(load(action:'printQr')),icon:const Icon(Icons.print_outlined),label:const Text('Xuất PDF để in')),
+        FilledButton.icon(onPressed:nppName==null?null:()=>unawaited(load(action:'saveQr')),icon:const Icon(Icons.download_outlined),label:const Text('Lưu ảnh QR (PNG)')),
+        FilledButton.tonalIcon(onPressed:nppName==null?null:()=>unawaited(load(action:'shareQr')),icon:const Icon(Icons.share_outlined),label:const Text('Chia sẻ ảnh QR')),
+        OutlinedButton.icon(onPressed:nppName==null?null:()=>unawaited(load(action:'printQr')),icon:const Icon(Icons.print_outlined),label:const Text('Xuất PDF để in')),
+        if(nppName==null)const Text('Máy chủ chưa hỗ trợ xuất ảnh QR có tên NPP. Vẫn có thể dùng mã và chia sẻ link.'),
         const SizedBox(height:12),
         const Text('Dùng chung mã này cho mọi khách hàng của NPP. Mã chỉ thay đổi khi FBMN Control đổi hoặc thu hồi.'),
         const Text('Khách hàng có thể nhập mã hoặc quét QR trong FBMN Order.'),

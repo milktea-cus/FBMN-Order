@@ -45,6 +45,26 @@ class OrderExportContractTest {
         } finally { cache.deleteRecursively() }
     }
 
+    @Test fun invitationQuotaCannotExhaustOrderExportsOrDeleteTheirFiles() {
+        val root = Files.createTempDirectory("fbmn-export-quota").toFile()
+        try {
+            repeat(16) { index ->
+                val dir = java.io.File(root, "invite-$index").apply { check(mkdir()) }
+                java.io.File(dir, "fbmn-moi-khach-hang.png").writeText("fixture")
+            }
+            assertFalse(OrderExport.hasCapacity(root, true))
+            assertTrue(OrderExport.hasCapacity(root, false))
+            repeat(32) { index ->
+                val dir = java.io.File(root, "order-$index").apply { check(mkdir()) }
+                java.io.File(dir, "don-hang.pdf").writeText("fixture")
+            }
+            assertFalse(OrderExport.hasCapacity(root, false))
+            assertEquals(16, OrderExport.retainedFor(root, true).size)
+            assertEquals(32, OrderExport.retainedFor(root, false).size)
+            assertEquals(48, root.listFiles()!!.size)
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun receiptStylesAreBoundedAndDoNotInterpretCustomerText() {
         val raw = listOf(
             mapOf("start" to 0, "end" to 4, "role" to "title"),

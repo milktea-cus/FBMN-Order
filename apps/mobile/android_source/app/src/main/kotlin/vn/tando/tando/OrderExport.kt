@@ -129,18 +129,29 @@ object OrderExport {
         }
     }
 
-    // Use the same private FileProvider root, bounded retention and cleanup
-    // for invitations; filenames are fixed by native callers.
+    // Shared private FileProvider root and TTL, independent quotas. Invitation
+    // shares must never consume the capacity reserved for order documents.
+    internal fun retainedFor(root: File, invitation: Boolean): List<File> =
+        root.listFiles()?.filter { it.isDirectory && it.name.startsWith("invite-") == invitation }.orEmpty()
+
+    internal fun hasCapacity(root: File, invitation: Boolean): Boolean {
+        val retained = retainedFor(root, invitation)
+        val countLimit = if (invitation) 16 else 32
+        val byteLimit = (if (invitation) 32L else 128L) * 1024 * 1024
+        return retained.size < countLimit &&
+            retained.sumOf { folder -> folder.listFiles()?.sumOf { it.length() } ?: 0L } < byteLimit
+    }
+
+    // Filenames are fixed by native callers; retain recipients' access until TTL.
     @Synchronized
     internal fun retain(cache: File, filename: String, render: (File) -> Unit): File {
         require(filename in setOf("don-hang.png", "don-hang.pdf", "fbmn-moi-khach-hang.png", "fbmn-moi-khach-hang.pdf"))
         val root = File(cache, "tando_exports")
         require(root.isDirectory || root.mkdirs())
         pruneExpired(cache)
-        // Bound private-cache growth without deleting recently shared files.
-        val retained = root.listFiles()?.filter { it.isDirectory }.orEmpty()
-        require(retained.size < 32 && retained.sumOf { folder -> folder.listFiles()?.sumOf { it.length() } ?: 0L } < 128L * 1024 * 1024)
-        val dir = File(root, UUID.randomUUID().toString())
+        val invitation = filename.startsWith("fbmn-moi-khach-hang.")
+        require(hasCapacity(root, invitation))
+        val dir = File(root, (if (invitation) "invite-" else "") + UUID.randomUUID().toString())
         require(dir.mkdir())
         val file = File(dir, filename)
         try {
