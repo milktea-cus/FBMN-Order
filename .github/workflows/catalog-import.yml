@@ -1,0 +1,53 @@
+name: FBMN catalog maintenance
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  pull-requests: read
+  issues: read
+jobs:
+  catalog:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.repository_id == '1487165614' && github.repository_owner_id == '301684921' && github.actor_id == '301684921' && github.event.issue.number == 2 && github.event.issue.state == 'open' && github.event.issue.pull_request == null && startsWith(github.event.comment.body, '/catalog ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: fbmn-instance-production
+    concurrency:
+      group: fbmn-catalog-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      issues: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify owner, exact main CI, protected DB target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}
+        run: python3 infra/instance/catalog_import_policy.py >/dev/null
+      - name: Install locked backend dependencies
+        working-directory: backend
+        run: npm ci
+      - name: Test catalog import without provider credentials
+        working-directory: backend
+        run: node --experimental-sqlite --test scripts/fbmn-catalog-import.test.mjs
+      - name: Protected catalog operation (backup before any write)
+        working-directory: backend
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}
+          FBMN_TURSO_PLATFORM_TOKEN: ${{ secrets.FBMN_TURSO_PLATFORM_TOKEN || secrets.TURSO_MIGRATION_TOKEN }}
+          FBMN_CATALOG_PAYLOAD: ${{ secrets.FBMN_CATALOG_PAYLOAD }}
+        run: node --experimental-sqlite scripts/fbmn-catalog-import.mjs
