@@ -13,7 +13,7 @@ final _id=RegExp(r'^[A-Za-z0-9_-]{1,100}$');
 bool _validId(Object? v)=>v is String&&_id.stringMatch(v)==v;
 bool _text(Object? v,int max)=>v is String&&v.length<=max;
 bool _price(Object? v)=>v==null||v is int&&v>=0&&v<=1000000000000;
-const _priceFields=['priceVnd','minPriceVnd','maxPriceVnd','sellableMinPriceVnd','sellableMaxPriceVnd'];
+const _priceFields=['priceVnd','minPriceVnd','maxPriceVnd','sellableMinPriceVnd','sellableMaxPriceVnd','unitPriceVnd','minUnitPriceVnd','maxUnitPriceVnd'];
 OfflineRow _row(Object? v){
   if(v is! Map<String,dynamic>)throw const AuthFailure('invalid_response');
   return v;
@@ -51,25 +51,25 @@ OfflineRow _product(OfflineRow p,Set<String> seen,bool hidePrices){
       !_text(p['groupName'],120)||!_text(p['sku'],512)||!_text(p['name'],160)||
       !_text(p['unit'],40)||p['active']!=true||p['groupActive']!=true||
       p['hasVariants'] is! bool||(p['imageKey']!=null&&!_text(p['imageKey'],256))||
-      !['priceVnd','minPriceVnd','maxPriceVnd','sellableMinPriceVnd','sellableMaxPriceVnd']
-        .every((key)=>_price(p[key]))){
+      !_priceFields.every((key)=>_price(p[key]))){
     _bad();
   }
   if(p['productLine']!=null&&!const ['NOTEBOOK','STATIONERY'].contains(p['productLine']))_bad();
   if(p['groupCode']!=null&&!_text(p['groupCode'],32))_bad();
-  for(final key in ['retailEnabled','retailOrderable','sellableAvailable']){if(p.containsKey(key)&&p[key] is! bool)_bad();}
+  for(final key in ['retailEnabled','retailOrderable','sellableAvailable','showUnitPrice']){if(p.containsKey(key)&&p[key] is! bool)_bad();}
   final variants=_rows(p['searchVariants']);
   if(variants.length>40||p['hasVariants']!=variants.isNotEmpty)_bad();
   final ids=<String>{},clean=<OfflineRow>[];
   for(final v in variants){
     if(!_validId(v['id'])||!ids.add(v['id'] as String)||!_text(v['sku'],512)||
         !_text(v['value1'],60)||(v['value2']!=null&&!_text(v['value2'],60))||
-        v['active']!=true||!_price(v['priceVnd'])){
+        v['active']!=true||!_price(v['priceVnd'])||!_price(v['unitPriceVnd'])){
       _bad();
     }
     if(v.containsKey('retailOrderable')&&v['retailOrderable'] is! bool)_bad();
     if(v['imageKey']!=null&&!_text(v['imageKey'],256))_bad();
     clean.add({for(final k in ['id','sku','value1','value2','active','priceVnd']) k:hidePrices&&k=='priceVnd'?null:v[k],
+      if(v.containsKey('unitPriceVnd'))'unitPriceVnd':hidePrices?null:v['unitPriceVnd'],
       for(final k in ['retailOrderable','imageKey'])if(v.containsKey(k))k:v[k]});
   }
   final packs=catalogPackRows(p);
@@ -77,7 +77,8 @@ OfflineRow _product(OfflineRow p,Set<String> seen,bool hidePrices){
     if(packs.isNotEmpty)'packs':[for(final pack in packs) {...pack,if(hidePrices)'priceVnd':null}],
     for(final k in ['id','groupId','groupName','sku','name','unit','active','imageKey','priceVnd',
       'minPriceVnd','maxPriceVnd','hasVariants','groupActive','sellableMinPriceVnd','sellableMaxPriceVnd']) k:hidePrices&&_priceFields.contains(k)?null:p[k],
-    for(final k in ['productLine','groupCode','retailEnabled','retailOrderable','sellableAvailable'])if(p.containsKey(k))k:p[k],
+    for(final k in ['unitPriceVnd','minUnitPriceVnd','maxUnitPriceVnd'])if(p.containsKey(k))k:hidePrices?null:p[k],
+    for(final k in ['productLine','groupCode','retailEnabled','retailOrderable','sellableAvailable','showUnitPrice'])if(p.containsKey(k))k:p[k],
     'searchVariants':clean,
   };
 }

@@ -68,6 +68,23 @@ String packPriceLabel(Map<String,dynamic> product){
     '$unit: ${money(prices[unit]!.$1)}${prices[unit]!.$1==prices[unit]!.$2?'':' – ${money(prices[unit]!.$2)}'}'].join('\n');
 }
 
+// Base-unit reference and pack prices are separate dimensions. Never reuse
+// the legacy carton fallback as another base-unit price.
+String catalogUnitRange(Map<String,dynamic> p){
+  final explicit=p.containsKey('minUnitPriceVnd')||p.containsKey('maxUnitPriceVnd');
+  final min=explicit?p['minUnitPriceVnd']:catalogRetailOrderable(p)?p['minPriceVnd']:null;
+  final max=explicit?p['maxUnitPriceVnd']:catalogRetailOrderable(p)?p['maxPriceVnd']:null;
+  if(min is! int||max is! int)return '';
+  return min==max?money(min):'${money(min)} – ${money(max)}';
+}
+String catalogDisplayPrices(Map<String,dynamic> p,{bool matchVariant=false}){
+  final base=matchVariant&&p['matchedPriceVnd'] is int&&catalogRetailOrderable(p)
+    ?money(p['matchedPriceVnd']):catalogUnitRange(p);
+  final pack=packPriceLabel(p);
+  return [if(base.isNotEmpty)'$base / ${asText(p['unit'])}',if(pack.isNotEmpty)pack,
+    if(base.isEmpty&&pack.isEmpty)p['offlinePriceHidden']==true?'Giá khi kết nối':'Chờ duyệt xem giá'].join('\n');
+}
+
 TextStyle catalogPriceStyle(BuildContext context, {TextStyle? base}) =>
   (base ?? Theme.of(context).textTheme.titleSmall ?? const TextStyle(fontSize: 14)).copyWith(
     color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w700);
@@ -399,10 +416,8 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
     }
     double detailsHeight(Map<String,dynamic> p) =>
       textHeight(asText(p['name']), nameStyle, 2) +
-      textHeight(priceRange(p), priceStyle, 2) +
-      textHeight(catalogSaleUnit(p), unitStyle, 1) + 24 +
-      (quickSkuLabel(p).isEmpty ? 0 : textHeight(quickSkuLabel(p), unitStyle, 1)+4) +
-      (packPriceLabel(p).isEmpty?0:textHeight(packPriceLabel(p),priceStyle,6)+4);
+      textHeight(catalogDisplayPrices(p), priceStyle, 8) + 18 +
+      (quickSkuLabel(p).isEmpty ? 0 : textHeight(quickSkuLabel(p), unitStyle, 1)+4);
     Widget card(Map<String,dynamic> p) => Card(
       key: ValueKey('catalog-card-${itemId(p)}'), margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias, elevation: 0,
@@ -416,16 +431,10 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(asText(p['name']), style: nameStyle, maxLines: 2, overflow: TextOverflow.ellipsis),
               const SizedBox(height: 4),
-              Text(priceRange(p), style: priceStyle, maxLines: 2, overflow: TextOverflow.ellipsis),
-              const SizedBox(height: 2),
-              Text(catalogSaleUnit(p), style: unitStyle, maxLines: 1, overflow: TextOverflow.ellipsis),
+              Text(catalogDisplayPrices(p), style: priceStyle, maxLines: 8, overflow: TextOverflow.ellipsis),
               if(quickSkuLabel(p).isNotEmpty)...[
                 const SizedBox(height:4),
                 Text(quickSkuLabel(p),style:unitStyle,maxLines:1,overflow:TextOverflow.ellipsis),
-              ],
-              if(packPriceLabel(p).isNotEmpty)...[
-                const SizedBox(height:4),
-                Text(packPriceLabel(p),style:priceStyle,maxLines:6,overflow:TextOverflow.ellipsis),
               ],
             ]))),
         ])));
@@ -530,11 +539,10 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
           leading: widget.quick ? null : CatalogImage(imageKey: p['imageKey'], size: 56),
           title: Text(asText(p['name'])),
           subtitle: widget.quick ? Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Text('${p['matchedPriceVnd'] is int ? money(p['matchedPriceVnd']) : priceRange(p)} / ${catalogSaleUnit(p)}',style:catalogPriceStyle(context)),
-            if(packPriceLabel(p).isNotEmpty)Text(packPriceLabel(p),style:catalogPriceStyle(context)),
+            Text(catalogDisplayPrices(p,matchVariant:true),style:catalogPriceStyle(context)),
             Text([if(quickSkuLabel(p).isNotEmpty) quickSkuLabel(p),
               if(p['hasVariants']==true) 'Có phân loại'].join(' · ')),
-          ]) : Text('${priceRange(p)} / ${catalogSaleUnit(p)}\n'
+          ]) : Text('${priceRange(p)} / ${asText(p['unit'])}\n'
             '${internalCatalogSku(p['sku']) && p['hasVariants'] == true ? '' : '${asText(p['sku'])} · '}${asText(p['groupName'])}${p['hasVariants'] == true ? ' · Có phân loại' : ''}'
             '${p['active'] == false ? ' · Ngừng bán' : ''}'),
           trailing: widget.quick ? Row(mainAxisSize:MainAxisSize.min,children:[
@@ -693,6 +701,7 @@ class _ProductEditorState extends State<_ProductEditor> {
   late String? _imageKey = widget.product?['imageKey'] as String?;
   late final _gallery = (widget.product?['galleryKeys'] as List? ?? []).whereType<String>().toList();
   late bool _retailEnabled=widget.product?['retailEnabled']!=false;
+  late bool _showUnitPrice=widget.product?['showUnitPrice']!=false;
   bool get _notebook=>_groups.any((g)=>itemId(g)==_group&&g['line']=='NOTEBOOK');
   bool _uploading = false;
   bool get _locked => _busy || _uploading;
@@ -770,7 +779,7 @@ class _ProductEditorState extends State<_ProductEditor> {
           'groupId': _group, 'sku': existing == null ? _sku.text.trim() : existing['sku'],
           'name': _name.text.trim(), 'unit': _unit.text.trim(),
           'priceVnd': price, 'description': _desc.text.trim(), 'active': _active, 'imageKey': _imageKey,
-          'retailEnabled':!_notebook&&_retailEnabled,'galleryKeys':_gallery,
+          'retailEnabled':!_notebook&&_retailEnabled,'showUnitPrice':_showUnitPrice,'galleryKeys':_gallery,
           'optionName1': variants.isEmpty ? null : _first.text.trim(),
           'optionName2': variants.isEmpty || !_two ? null : _second.text.trim(),
           'variants': variants,
@@ -819,6 +828,10 @@ class _ProductEditorState extends State<_ProductEditor> {
         if(_notebook) const Text('Tập Vở chỉ bán thùng. SKU gốc dùng để liên kết quy cách.')
         else SwitchListTile(title:const Text('Cho phép bán lẻ'),value:_retailEnabled,
           onChanged:_locked?null:(v)=>setState(()=>_retailEnabled=v)),
+        SwitchListTile(key:const ValueKey('catalog-show-unit-price'),
+          title:const Text('Hiển thị giá đơn vị gốc'),value:_showUnitPrice,
+          subtitle:const Text('Áp dụng khi không bán lẻ. Giá đơn vị được đặt mua luôn hiển thị cho khách đã duyệt giá.'),
+          onChanged:_locked?null:(v)=>setState(()=>_showUnitPrice=v)),
         SwitchListTile(title: const Text('Đang kinh doanh'), value: _active,
           onChanged: _locked ? null : (v) => setState(() => _active = v)),
         const Divider(),
@@ -992,8 +1005,7 @@ class _ProductCartDialogState extends State<ProductCartDialog> {
                   onSelected:busy?null:(_)=>setState(()=>selectedTheme=itemId(v))),
               ]),
             ],
-            Text(priceRange(p),style:catalogPriceStyle(context,base:Theme.of(context).textTheme.titleLarge)),
-            Text('Đơn vị bán: ${catalogSaleUnit(p)}'),
+            if(p['productLine']=='NOTEBOOK')const Text('Chỉ đặt theo thùng'),
             if(widget.draftOnly)const Text('Mất kết nối · Giá khi kết nối lại.'),
             if(selectedPacks.isNotEmpty)
               for(final pack in selectedPacks)catalogPackHint(context,packNote(pack))
@@ -1004,6 +1016,8 @@ class _ProductCartDialogState extends State<ProductCartDialog> {
             if(variants)...[
               for(final v in options)...[
                 Text('Chủ đề: ${themeName(v)}',style:Theme.of(context).textTheme.titleMedium),
+                if(!catalogRetailOrderable(p,v)&&v['unitPriceVnd'] is int)
+                  Text('${money(v['unitPriceVnd'])} / ${asText(p['unit'])}',style:catalogPriceStyle(context)),
                 if(catalogRetailOrderable(p,v))quantity((itemId(p),itemId(v)),asText(v['sku']),
                   v['priceVnd'],unit:asText(p['unit']),
                   packNote:packs.any((pack)=>pack['baseVariantId']==v['id'])?'':catalogPackNote(p,v['sku'])),
@@ -1012,6 +1026,8 @@ class _ProductCartDialogState extends State<ProductCartDialog> {
                 const Divider(),
               ],
             ]else...[
+              if(!catalogRetailOrderable(p)&&p['unitPriceVnd'] is int)
+                Text('${money(p['unitPriceVnd'])} / ${asText(p['unit'])}',style:catalogPriceStyle(context)),
               if(catalogRetailOrderable(p))quantity((itemId(p),null),'Mã sản phẩm: ${asText(p['sku'])}',
                 p['priceVnd'],unit:asText(p['unit'])),
               for(final pack in packs)packQuantity(pack),

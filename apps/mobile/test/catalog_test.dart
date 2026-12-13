@@ -208,6 +208,19 @@ void main() {
     expect(CatalogImages.valid('../admin/signing'), isFalse);
   });
 
+  test('catalog cards show distinct base and carton prices with no duplicate fallback',(){
+    final book=<String,dynamic>{'unit':'Quyển','productLine':'NOTEBOOK','retailOrderable':false,
+      'minPriceVnd':980000,'maxPriceVnd':980000,'minUnitPriceVnd':9800,'maxUnitPriceVnd':9800,
+      'packPrices':{'Thùng':{'min':980000,'max':980000}}};
+    expect(catalogDisplayPrices(book),'9.800đ / Quyển\nThùng: 980.000đ');
+    expect(catalogDisplayPrices({...book,'minUnitPriceVnd':null,'maxUnitPriceVnd':null}),'Thùng: 980.000đ');
+    expect(catalogDisplayPrices({...book}..remove('minUnitPriceVnd')..remove('maxUnitPriceVnd')),'Thùng: 980.000đ');
+    expect(catalogDisplayPrices({...book,'minPriceVnd':null,'maxPriceVnd':null,'minUnitPriceVnd':null,
+      'maxUnitPriceVnd':null,'packPrices':null}),'Chờ duyệt xem giá');
+    expect(catalogDisplayPrices({...book,'unit':'Chiếc','productLine':'STATIONERY','retailOrderable':true,
+      'minUnitPriceVnd':5000,'maxUnitPriceVnd':5000}),'5.000đ / Chiếc\nThùng: 980.000đ');
+  });
+
   test('carton notes remain informational and exact-SKU scoped', () {
     final p = <String, dynamic>{'hasVariants': true,
       'description': 'Thông tin mẫu\nSKU FIXTURE-A: 1 thùng: 6 chai\nSKU FIXTURE-B: 1 thùng: 12 chai'};
@@ -238,10 +251,10 @@ void main() {
     final preview = find.byKey(const ValueKey('catalog-preview-p'));
     expect(tester.getSize(preview).width, greaterThan(120));
     expect(tester.getSize(preview).height, closeTo(tester.getSize(preview).width * 4 / 3, 1));
-    final price = tester.widget<Text>(find.text('95.000đ – 110.000đ'));
+    final price = tester.widget<Text>(find.text('95.000đ – 110.000đ / Chai'));
     expect(price.style?.color, scheme.primary);
     final name=find.descendant(of:first,matching:find.text('Siro trái cây'));
-    final cardPrice=find.descendant(of:first,matching:find.text('95.000đ – 110.000đ'));
+    final cardPrice=find.descendant(of:first,matching:find.text('95.000đ – 110.000đ / Chai'));
     expect(tester.getTopLeft(cardPrice).dy-tester.getBottomLeft(name).dy,lessThanOrEqualTo(6));
     expect(find.textContaining('TD-FAM-'), findsNothing);
     expect(find.byTooltip('Thêm nhanh'), findsNothing);
@@ -344,6 +357,7 @@ void main() {
     expect(api.groups.single['code'],'F01');
     expect(api.saved?['groupId'],'new-group');
     expect(api.saved?['name'],'Sản phẩm thử');
+    expect(api.saved?['showUnitPrice'],true);
     expect(find.byType(AlertDialog),findsNothing);
   });
 

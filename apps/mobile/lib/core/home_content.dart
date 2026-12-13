@@ -303,13 +303,29 @@ class CustomerHomeSnapshot {
       final result = <String, dynamic>{'id': _id(item['id']), 'name': _text(item['name'], 160)};
       if (product) {
         final hidden = m['canViewPrice']==false;
-        if(hidden&&(item['minPriceVnd']!=null||item['maxPriceVnd']!=null||item['packPrices']!=null)){
+        if(hidden&&(item['minPriceVnd']!=null||item['maxPriceVnd']!=null||item['minUnitPriceVnd']!=null||item['maxUnitPriceVnd']!=null||item['unitPriceVnd']!=null||item['packPrices']!=null)){
           return _invalid('Giá chưa được duyệt.');
         }
         final min = hidden?null:_integer(item['minPriceVnd'], 0, 1000000000000);
         result.addAll({'unit': _text(item['unit'], 40), 'minPriceVnd': min,
           'maxPriceVnd': hidden?null:_integer(item['maxPriceVnd'], min!, 1000000000000),
           'imageKey': item['imageKey'] == null ? null : _image(item['imageKey'])});
+        for(final key in ['retailEnabled','retailOrderable','showUnitPrice']){
+          if(item.containsKey(key)){
+            if(item[key] is! bool)return _invalid('Thiết lập giá không hợp lệ.');
+            result[key]=item[key];
+          }
+        }
+        if(item['productLine']!=null){
+          if(!const ['NOTEBOOK','STATIONERY'].contains(item['productLine']))return _invalid('Nhóm sản phẩm không hợp lệ.');
+          result['productLine']=item['productLine'];
+        }
+        if(item.containsKey('minUnitPriceVnd')||item.containsKey('maxUnitPriceVnd')){
+          final lo=item['minUnitPriceVnd'],hi=item['maxUnitPriceVnd'];
+          if((lo==null)!=(hi==null))return _invalid('Khoảng giá đơn vị không hợp lệ.');
+          result['minUnitPriceVnd']=lo==null?null:_integer(lo,0,1000000000000);
+          result['maxUnitPriceVnd']=hi==null?null:_integer(hi,result['minUnitPriceVnd'] as int,1000000000000);
+        }
         if(item['packPrices']!=null){
           final raw=_map(item['packPrices']), prices=<String,dynamic>{};
           for(final e in raw.entries){
