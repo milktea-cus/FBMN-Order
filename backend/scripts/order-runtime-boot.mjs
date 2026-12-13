@@ -4,7 +4,7 @@
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {createClient} from '@libsql/client/web';
-import {validatePlan,runtimeConfig,schemaQuery,canonical} from './first-schema-core.mjs';
+import {validatePlan,runtimeConfig,schemaQuery,canonical,previousOrderPricePlan} from './first-schema-core.mjs';
 const require=createRequire(import.meta.url);
 const {readPublicProfile,applyPublicProfile}=require('./dist/src/public-runtime.js');
 const {readConfig,readImageOrigin}=require('./dist/src/config.js');
@@ -20,15 +20,17 @@ const fail=()=>Error('order_runtime_refused');
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export function orderPlan(raw){
  const p=validatePlan(raw);
- if(p.instance!=='fbmn-order'||p.sha256!==expectedSchema)throw fail();
+ if(p.instance!=='fbmn-order'||previousOrderPricePlan(p).sha256!==expectedSchema)throw fail();
  return p;
 }
 export async function verifyExistingOrderSchema(client,raw){
  const plan=orderPlan(raw),tx=await client.transaction('read');
  try{
-  if(!same(canonical((await tx.execute(schemaQuery)).rows),plan.schema))throw fail();
+  const schema=canonical((await tx.execute(schemaQuery)).rows);
   const receipts=(await tx.execute('SELECT migration,sha256 FROM "fbmn_schema_receipts" ORDER BY migration')).rows.map(({migration,sha256})=>({migration,sha256}));
-  if(!same(receipts,plan.receipts))throw fail();
+  const previous=previousOrderPricePlan(plan);
+  if(!(same(schema,plan.schema)&&same(receipts,plan.receipts))&&
+     !(same(schema,previous.schema)&&same(receipts,previous.receipts)))throw fail();
   const rows=(await tx.execute('SELECT id,paused,revision FROM "npp_access_state"')).rows;
   if(rows.length!==1||rows[0].id!=='local'||rows[0].paused==null||![0,1].includes(Number(rows[0].paused))||
     rows[0].revision==null||!Number.isSafeInteger(Number(rows[0].revision))||Number(rows[0].revision)<1||

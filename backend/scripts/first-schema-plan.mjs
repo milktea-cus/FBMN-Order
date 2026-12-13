@@ -1,4 +1,4 @@
-// Use the existing reviewed 13-migration plan, not a legacy Turso recipe.
+// Use the existing reviewed migration plan, not a legacy Turso recipe.
 import {readFileSync} from 'node:fs';
 import {baselinePlan} from './fbmn-baseline.mjs';
 export function orderPlan(sourceSha){

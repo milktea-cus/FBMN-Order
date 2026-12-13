@@ -132,6 +132,8 @@ model Product {
   imageKey String?
   galleryJson String @default("[]")
   retailEnabled Boolean @default(true)
+  // Read/write explicitly during the additive rollout so the same client can use either pinned schema.
+  showUnitPrice Boolean @default(true) @ignore
   active Boolean @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

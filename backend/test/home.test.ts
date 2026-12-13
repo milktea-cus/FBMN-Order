@@ -139,12 +139,15 @@ test("home draft/publish, roles, schedule boundaries, account cooldown and catal
     assert.equal(live.promotions.length,1);
     assert.deepEqual(live.featuredProducts.map((x:{id:string})=>x.id),[p.id]);
     assert.equal(live.featuredProducts[0].priceVnd,1000);
+    assert.equal(live.featuredProducts[0].minUnitPriceVnd,1000);
     const secondBuyer=await db.customer.findFirstOrThrow({where:{user:{authSubject:prefix+"two"}}});
     await db.customerPriceAccess.update({where:{customerId:secondBuyer.id},data:{approved:false,revision:{increment:1}}});
     const pendingHome=(await call(customer,"two","GET",undefined,true)).data;
     assert.equal(pendingHome.canViewPrice,false);
     assert.deepEqual(pendingHome.blocks,live.blocks);
     assert.equal(pendingHome.featuredProducts[0].priceVnd,null);
+    assert.equal(pendingHome.featuredProducts[0].minUnitPriceVnd,null);
+    assert.equal(pendingHome.featuredProducts[0].maxUnitPriceVnd,null);
     assert.equal(pendingHome.featuredProducts[0].minPriceVnd,null);
     assert.equal(pendingHome.featuredProducts[0].maxPriceVnd,null);
     assert.equal(pendingHome.featuredProducts[0].packPrices,undefined);

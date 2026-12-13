@@ -7,6 +7,7 @@ import { ApiError, NeonAuth, checkOrigin, sessionToken } from "./neon-auth";
 import { json, keys } from "./request-fields";
 import { presentSummary, summarySelect, retailVisible, withCatalogPacks, verifyImages, groupSelect } from "./catalog-routes";
 import {catalogPacks,hasPackSchema} from "./product-packs";
+import {unitPriceVisibility} from "./catalog-unit-price";
 import { activeAt, catalogIds, emptyHome, enabledBlock, homeId, homeImages, homeInteger, parseHome, visibleAction, type HomeContent } from "./home-content";
 
 type Send=(res:ServerResponse,status:number,data:Record<string,unknown>)=>void;
@@ -36,20 +37,22 @@ export function homeRoutes(db:PrismaClient,neon:NeonAuth,options:Options={}){
     flight=undefined;
   }
   async function load():Promise<Snapshot>{
-    const row=await db.homeContent.findUnique({where:{id:HOME},select:{publishedJson:true,publishedRevision:true}});
+    return db.$transaction(async tx=>{
+    const row=await tx.homeContent.findUnique({where:{id:HOME},select:{publishedJson:true,publishedRevision:true}});
     if(!row?.publishedJson)return {content:emptyHome(),revision:null,products:[],categories:[]};
     const content=stored(row.publishedJson),ids=catalogIds(content);
-    const schema=await hasPackSchema(db);
+    const schema=await hasPackSchema(tx);
     const [products,categories]=await Promise.all([
-      ids.products.length?db.product.findMany({where:{AND:[retailVisible(schema),{id:{in:ids.products}}]},select:summarySelect}):[],
-      ids.categories.length?db.productGroup.findMany({where:{id:{in:ids.categories},active:true},
+      ids.products.length?tx.product.findMany({where:{AND:[retailVisible(schema),{id:{in:ids.products}}]},select:summarySelect}):[],
+      ids.categories.length?tx.productGroup.findMany({where:{id:{in:ids.categories},active:true},
         select:groupSelect}):[],
     ]);
-    const packs=await catalogPacks(db,products.map(p=>p.id),schema);
+    const packs=await catalogPacks(tx,products.map(p=>p.id),schema);
+    const unitVisibility=await unitPriceVisibility(tx,products.map(p=>p.id));
     // The home payload only needs prices by selling unit; avoid multiplying
     // its bounded payload by every variant/pack identity.
     const summaries=products.flatMap(p=>{
-      const summary=withCatalogPacks(presentSummary(p,false),packs);
+      const summary=withCatalogPacks(presentSummary(p,false,unitVisibility.get(p.id)??false),packs);
       if(!summary.sellableAvailable)return [];
       const packPrices:Record<string,{min:number,max:number}>={};
       for(const pack of summary.packs??[]){
@@ -61,6 +64,7 @@ export function homeRoutes(db:PrismaClient,neon:NeonAuth,options:Options={}){
       return [{...base,...(Object.keys(packPrices).length?{packPrices}:{})}];
     });
     return {content,revision:row.publishedRevision,products:summaries,categories};
+    });
   }
   // Only shared published content/catalog is cached; never an account, token or
   // dismissal. Generation checks prevent a pre-write in-flight read repopulating cache.

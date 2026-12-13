@@ -208,6 +208,19 @@ void main() {
     expect(CatalogImages.valid('../admin/signing'), isFalse);
   });
 
+  test('catalog cards show distinct base and carton prices with no duplicate fallback',(){
+    final book=<String,dynamic>{'unit':'Quyển','productLine':'NOTEBOOK','retailOrderable':false,
+      'minPriceVnd':980000,'maxPriceVnd':980000,'minUnitPriceVnd':9800,'maxUnitPriceVnd':9800,
+      'packPrices':{'Thùng':{'min':980000,'max':980000}}};
+    expect(catalogDisplayPrices(book),'9.800đ / Quyển\nThùng: 980.000đ');
+    expect(catalogDisplayPrices({...book,'minUnitPriceVnd':null,'maxUnitPriceVnd':null}),'Thùng: 980.000đ');
+    expect(catalogDisplayPrices({...book}..remove('minUnitPriceVnd')..remove('maxUnitPriceVnd')),'Thùng: 980.000đ');
+    expect(catalogDisplayPrices({...book,'minPriceVnd':null,'maxPriceVnd':null,'minUnitPriceVnd':null,
+      'maxUnitPriceVnd':null,'packPrices':null}),'Chờ duyệt xem giá');
+    expect(catalogDisplayPrices({...book,'unit':'Chiếc','productLine':'STATIONERY','retailOrderable':true,
+      'minUnitPriceVnd':5000,'maxUnitPriceVnd':5000}),'5.000đ / Chiếc\nThùng: 980.000đ');
+  });
+
   test('carton notes remain informational and exact-SKU scoped', () {
     final p = <String, dynamic>{'hasVariants': true,
       'description': 'Thông tin mẫu\nSKU FIXTURE-A: 1 thùng: 6 chai\nSKU FIXTURE-B: 1 thùng: 12 chai'};
@@ -238,10 +251,10 @@ void main() {
     final preview = find.byKey(const ValueKey('catalog-preview-p'));
     expect(tester.getSize(preview).width, greaterThan(120));
     expect(tester.getSize(preview).height, closeTo(tester.getSize(preview).width * 4 / 3, 1));
-    final price = tester.widget<Text>(find.text('95.000đ – 110.000đ'));
+    final price = tester.widget<Text>(find.text('95.000đ – 110.000đ / Chai'));
     expect(price.style?.color, scheme.primary);
     final name=find.descendant(of:first,matching:find.text('Siro trái cây'));
-    final cardPrice=find.descendant(of:first,matching:find.text('95.000đ – 110.000đ'));
+    final cardPrice=find.descendant(of:first,matching:find.text('95.000đ – 110.000đ / Chai'));
     expect(tester.getTopLeft(cardPrice).dy-tester.getBottomLeft(name).dy,lessThanOrEqualTo(6));
     expect(find.textContaining('TD-FAM-'), findsNothing);
     expect(find.byTooltip('Thêm nhanh'), findsNothing);
@@ -262,7 +275,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Xem thêm'), 200,
       scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)));
-    await tester.tap(find.text('Xem thêm'));
+    await tester.ensureVisible(find.text('Xem thêm'));
+    await tester.pumpAndSettle();
+    expect(find.text('Xem thêm').hitTestable(),findsOneWidget);
+    await tester.tap(find.text('Xem thêm').hitTestable());
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Sản phẩm trang hai'), 200,
       scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)));
@@ -344,6 +360,47 @@ void main() {
     expect(api.groups.single['code'],'F01');
     expect(api.saved?['groupId'],'new-group');
     expect(api.saved?['name'],'Sản phẩm thử');
+    expect(api.saved?['showUnitPrice'],true);
+    expect(find.byType(AlertDialog),findsNothing);
+  });
+
+  testWidgets('price conflict reloads current prices and setting while keeping unrelated draft edits',(tester)async{
+    final api=VisibilityConflictFixture();
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:CatalogPanel(
+      admin:true,api:api,token:'fixture.signed',sessionError:(_)=>fail('unexpected session failure')))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mặt hàng thử'));
+    await tester.pumpAndSettle();
+    Finder input(String label)=>find.byWidgetPredicate((w)=>w is TextField&&w.decoration?.labelText==label);
+    final name=input('Tên sản phẩm');
+    await tester.ensureVisible(name);
+    await tester.enterText(name,'Tên đang sửa');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final toggle=find.byKey(const ValueKey('catalog-show-unit-price'));
+    final save=find.widgetWithText(FilledButton,'Lưu sản phẩm');
+    await tester.ensureVisible(toggle);await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(toggle).value,isTrue);
+    await tester.tap(toggle);await tester.pumpAndSettle();
+    await tester.ensureVisible(save);await tester.tap(save);await tester.pumpAndSettle();
+    expect(api.writes,hasLength(1));
+    expect(api.writes.first['expectedShowUnitPrice'],true);
+    expect(api.writes.first['showUnitPrice'],false);
+    expect(api.writes.first['expectedPriceRevision'],'a');
+    expect(api.detailReads,2);
+    expect(find.byType(AlertDialog),findsOneWidget);
+    expect(tester.widget<TextField>(name).controller!.text,'Tên đang sửa');
+    expect(tester.widget<SwitchListTile>(toggle).value,isFalse);
+    expect(tester.widget<TextField>(input('Giá mặc định (đ)')).controller!.text,'12000');
+    // No automatic replay of a stale visibility change. The second save
+    // preserves the latest setting and commits the user's other draft edits.
+    await tester.ensureVisible(save);await tester.tap(save);await tester.pumpAndSettle();
+    expect(api.writes,hasLength(2));
+    expect(api.writes.last.containsKey('showUnitPrice'),isFalse);
+    expect(api.writes.last.containsKey('expectedShowUnitPrice'),isFalse);
+    expect(api.writes.last['name'],'Tên đang sửa');
+    expect(api.writes.last['priceVnd'],12000);
+    expect(api.writes.last['expectedPriceRevision'],'b');
     expect(find.byType(AlertDialog),findsNothing);
   });
 
@@ -474,6 +531,37 @@ class AdminCatalogFixture implements AuthApi {
     if(path=='/api/v1/admin/catalog/products'&&method=='POST'){
       saved=Map.of(body!);
       return const AuthReply({'product':{'id':'new-product'}});
+    }
+    throw const AuthFailure('not_found',404);
+  }
+}
+
+class VisibilityConflictFixture implements AuthApi {
+  int detailReads=0;
+  final writes=<Map<String,Object?>>[];
+  static const product=<String,dynamic>{'id':'p','groupId':'g','groupName':'Vở','sku':'BOOK',
+    'name':'Mặt hàng thử','unit':'Quyển','priceVnd':9800,'minPriceVnd':9800,'maxPriceVnd':9800,
+    'active':true,'retailEnabled':false,'hasVariants':false,'variants':[],'description':'','imageKey':null,'showUnitPrice':true};
+  @override
+  Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token})async{
+    expect(token,'fixture.signed');
+    if(path=='/api/v1/admin/catalog/groups'){
+      return const AuthReply({'groups':[
+        {'id':'g','name':'Vở','active':true,'line':'NOTEBOOK','sortOrder':0}
+      ]});
+    }
+    if(path=='/api/v1/admin/catalog/products/search')return const AuthReply({'products':[product],'nextOffset':null});
+    if(path=='/api/v1/admin/catalog/products/p'){
+      if(method=='GET'){
+        detailReads++;
+        return AuthReply({'product':{...product,'showUnitPrice':detailReads==1,
+          'priceRevision':detailReads==1?'a':'b','priceVnd':detailReads==1?9800:12000}});
+      }
+      if(method=='PUT'){
+        writes.add(Map.of(body!));
+        if(writes.length==1)throw const AuthFailure('product_changed',409);
+        return const AuthReply({'product':product});
+      }
     }
     throw const AuthFailure('not_found',404);
   }

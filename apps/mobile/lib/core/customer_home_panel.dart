@@ -454,8 +454,6 @@ class _CustomerHomePanelState extends State<CustomerHomePanel> with WidgetsBindi
       final nameStyle = (theme.textTheme.titleSmall ?? const TextStyle(fontSize: 14))
         .copyWith(fontWeight: FontWeight.w600, height: 1.25);
       final priceStyle = catalogPriceStyle(context).copyWith(height: 1.25);
-      final unitStyle = (theme.textTheme.bodySmall ?? const TextStyle(fontSize: 12))
-        .copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.25);
       final scaler = MediaQuery.textScalerOf(context);
       final bold = MediaQuery.boldTextOf(context);
       // Measure bounded strings for the shared slots, not off-screen image
@@ -471,22 +469,18 @@ class _CustomerHomePanelState extends State<CustomerHomePanel> with WidgetsBindi
         painter.dispose();
         return height;
       }
-      double nameHeight = 0, priceHeight = 0, unitHeight = 0, packHeight=0;
+      double nameHeight = 0, priceHeight = 0;
       for (final item in items) {
         final name = textHeight(asText(item['name']), nameStyle, 2);
-        final price = textHeight(priceRange(item), priceStyle, 2);
-        final unit = textHeight(asText(item['unit']), unitStyle, 1);
+        final price = textHeight(catalogDisplayPrices(item), priceStyle, 8);
         if (name > nameHeight) nameHeight = name;
         if (price > priceHeight) priceHeight = price;
-        if (unit > unitHeight) unitHeight = unit;
-        final pack=packPriceLabel(item).isEmpty?0.0:textHeight(packPriceLabel(item),priceStyle,6);
-        if(pack>packHeight)packHeight=pack;
       }
       Widget slot(String value, TextStyle style, int lines, double height) =>
         SizedBox(height: height, child: Align(alignment: AlignmentDirectional.topStart,
           child: Text(value, style: style, maxLines: lines, overflow: TextOverflow.ellipsis)));
       return SizedBox(key: const ValueKey('featured-product-strip'),
-        height: width / imageRatio + 2 * inset + nameHeight + priceHeight + unitHeight + 5 + (packHeight>0?packHeight+4:0),
+        height: width / imageRatio + 2 * inset + nameHeight + priceHeight + 3,
         child: ListView.separated(
           scrollDirection: Axis.horizontal, itemCount: items.length,
           separatorBuilder: (_, _) => const SizedBox(width: gap),
@@ -504,10 +498,7 @@ class _CustomerHomePanelState extends State<CustomerHomePanel> with WidgetsBindi
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       slot(asText(item['name']), nameStyle, 2, nameHeight),
                       const SizedBox(height: 3),
-                      slot(priceRange(item), priceStyle, 2, priceHeight),
-                      const SizedBox(height: 2),
-                      slot(asText(item['unit']), unitStyle, 1, unitHeight),
-                      if(packHeight>0)...[const SizedBox(height:4),slot(packPriceLabel(item),priceStyle,6,packHeight)],
+                      slot(catalogDisplayPrices(item), priceStyle, 8, priceHeight),
                     ])),
                 ])),
             ));

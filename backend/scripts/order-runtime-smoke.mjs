@@ -6,7 +6,7 @@ import {randomBytes,generateKeyPairSync} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {EventEmitter} from 'node:events';
 import {createClient} from '@libsql/client';
-import {initializeFresh} from './first-schema-core.mjs';
+import {initializeFresh,previousOrderPricePlan,orderPriceMigration,orderPriceSql} from './first-schema-core.mjs';
 import {verifyExistingOrderSchema,checkedConfig,recoveryServer,listenRecovery,reportRuntimeFailure} from './order-runtime-boot.mjs';
 const require=createRequire(import.meta.url);
 const {createDb}=require('./dist/src/db.js');
@@ -66,7 +66,33 @@ const dir=mkdtempSync(join(tmpdir(),'order-runtime-smoke-')),url='file:'+join(di
 let prisma,server,collision;
 try{
  await assert.rejects(()=>verifyExistingOrderSchema(db,plan));
- await initializeFresh(db,plan);
+ // The exact production artifact must actually operate on the old schema
+ // before migration, then continue on the new schema with existing rows.
+ await initializeFresh(db,previousOrderPricePlan(plan));
+ assert.deepEqual(await verifyExistingOrderSchema(db,plan),{paused:true,revision:1});
+ const compatibility=createDb({port:8080,url});
+ const {unitPriceVisibility,setUnitPriceVisibility}=require('./dist/src/catalog-unit-price.js');
+ try{
+  const group=await compatibility.productGroup.create({data:{name:'Compatibility fixture',active:true}});
+  const product=await compatibility.product.create({data:{groupId:group.id,sku:'COMPAT',name:'Compatibility fixture',unit:'Quyển',priceVnd:9800n,active:true,retailEnabled:false}});
+  assert.equal((await unitPriceVisibility(compatibility,[product.id])).get(product.id),true);
+  await assert.rejects(()=>setUnitPriceVisibility(compatibility,product.id,false,true));
+  assert.equal((await compatibility.product.findUniqueOrThrow({where:{id:product.id}})).priceVnd,9800n);
+  const tx=await db.transaction('write');
+  try{
+   await tx.execute(orderPriceSql);
+   await tx.execute({sql:'INSERT INTO "fbmn_schema_receipts" (migration,sha256) VALUES (?,?)',args:[orderPriceMigration.migration,orderPriceMigration.sha256]});
+   await tx.commit();
+  }finally{tx.close();}
+  assert.deepEqual(await verifyExistingOrderSchema(db,plan),{paused:true,revision:1});
+  assert.equal((await unitPriceVisibility(compatibility,[product.id])).get(product.id),true);
+  await setUnitPriceVisibility(compatibility,product.id,false,true);
+  assert.equal((await unitPriceVisibility(compatibility,[product.id])).get(product.id),false);
+  await assert.rejects(()=>setUnitPriceVisibility(compatibility,product.id,true,true));
+  assert.equal((await compatibility.product.findUniqueOrThrow({where:{id:product.id}})).priceVnd,9800n);
+  await compatibility.product.delete({where:{id:product.id}});
+  await compatibility.productGroup.delete({where:{id:group.id}});
+ }finally{await compatibility.$disconnect();}
  assert.deepEqual(await verifyExistingOrderSchema(db,plan),{paused:true,revision:1});
  await db.execute('UPDATE "npp_access_state" SET paused=0,revision=2 WHERE id=\'local\'');
  assert.deepEqual(await verifyExistingOrderSchema(db,plan),{paused:false,revision:2});

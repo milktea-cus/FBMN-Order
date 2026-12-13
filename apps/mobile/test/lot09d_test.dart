@@ -239,7 +239,7 @@ void main() {
     for(final (narrow,bold) in [(false,false),(true,false),(true,true)]){
       await mount(tester,HomeFixture(clock(tester),campaign:false,featured:true),narrow:narrow,bold:bold);
       final strip=find.byKey(const ValueKey('featured-product-strip'));
-      final unit=find.descendant(of:strip,matching:find.text('Chai'));
+      final unit=find.descendant(of:strip,matching:find.text('12.000đ / Chai'));
       expect(unit,findsOneWidget);
       final bottom=tester.getBottomLeft(strip).dy-tester.getBottomLeft(unit).dy;
       expect(bottom,greaterThanOrEqualTo(0));
@@ -249,7 +249,7 @@ void main() {
     }
   });
 
-  testWidgets('featured cards align titles, prices and units across mixed products', (tester) async {
+  testWidgets('featured cards align titles and price lines across mixed products', (tester) async {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final products = [
       product(),
@@ -266,16 +266,13 @@ void main() {
         final first = find.byKey(const ValueKey('featured-product-p1'));
         final second = find.byKey(const ValueKey('featured-product-p2'));
         Finder label(Finder card, String text) => find.descendant(of: card, matching: find.text(text));
-        final firstPrice = label(first, '12.000đ');
-        final secondPrice = label(second, '18.000đ – 25.000đ');
-        final firstUnit = label(first, 'Chai');
-        final secondUnit = label(second, 'Hộp');
+        final firstPrice = label(first, '12.000đ / Chai');
+        final secondPrice = label(second, '18.000đ – 25.000đ / Hộp');
         expect(tester.getSize(first), tester.getSize(second));
         expect(tester.getTopLeft(first).dy, tester.getTopLeft(second).dy);
         expect(tester.getTopLeft(firstPrice).dy, tester.getTopLeft(secondPrice).dy);
-        expect(tester.getTopLeft(firstUnit).dy, tester.getTopLeft(secondUnit).dy);
         expect(tester.widget<Text>(firstPrice).style?.fontWeight, FontWeight.w700);
-        expect(tester.getBottomLeft(strip).dy - tester.getBottomLeft(firstUnit).dy, inInclusiveRange(0, 12));
+        expect(tester.getBottomLeft(strip).dy - tester.getBottomLeft(secondPrice).dy, inInclusiveRange(0, 12));
         expect(find.ancestor(of: strip, matching: find.byType(Card)), findsNothing);
         expect(tester.getTopRight(second).dx, lessThanOrEqualTo(tester.getTopRight(strip).dx + 1));
         expect(tester.takeException(), isNull);
@@ -286,6 +283,26 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       }
     }
+  });
+
+  testWidgets('featured notebook shows one reference price and one carton price', (tester) async {
+    final book = {...product(), 'unit':'Quyển', 'productLine':'NOTEBOOK',
+      'retailEnabled':false, 'retailOrderable':false, 'showUnitPrice':true,
+      'minPriceVnd':980000, 'maxPriceVnd':980000,
+      'minUnitPriceVnd':9800, 'maxUnitPriceVnd':9800,
+      'packPrices':{'Thùng':{'min':980000,'max':980000}}};
+    await mount(tester, HomeFixture(clock(tester), campaign:false, featured:true,
+      featuredItems:[book]));
+    final card=find.byKey(const ValueKey('featured-product-p1'));
+    expect(find.descendant(of:card,matching:find.text('9.800đ / Quyển\nThùng: 980.000đ')),findsOneWidget);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await mount(tester,HomeFixture(clock(tester),campaign:false,featured:true,featuredItems:[
+      {...book,'showUnitPrice':false,'minUnitPriceVnd':null,'maxUnitPriceVnd':null}
+    ]));
+    expect(find.descendant(of:card,matching:find.text('Thùng: 980.000đ')),findsOneWidget);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('featured categories keep configured order and open the exact category', (tester) async {

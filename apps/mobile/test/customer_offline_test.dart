@@ -32,6 +32,20 @@ void main(){
     expect(()=>draftLines(detail,[{'productId':'carton','variantId':'v1','quantity':1}]),throwsA(isA<AuthFailure>()));
     expect(()=>offlineCatalog([<String,dynamic>{...product,'packs':[{...pack,'priceVnd':0}]}]),throwsA(isA<AuthFailure>()));
   });
+  test('offline catalog hides reference unit prices as well as sale prices',(){
+    final book=<String,dynamic>{...product,'showUnitPrice':true,'unitPriceVnd':9800,
+      'minUnitPriceVnd':9800,'maxUnitPriceVnd':10500,
+      'searchVariants':[<String,dynamic>{...variant,'unitPriceVnd':9800}]};
+    final priced=offlineCatalog([book]).single;
+    expect(priced['minUnitPriceVnd'],9800);
+    expect(priced['maxUnitPriceVnd'],10500);
+    expect((priced['searchVariants'] as List).single['unitPriceVnd'],9800);
+    final unpriced=offlineCatalog([book],hidePrices:true).single;
+    for(final key in ['unitPriceVnd','minUnitPriceVnd','maxUnitPriceVnd']){
+      expect(unpriced[key],isNull);
+    }
+    expect((unpriced['searchVariants'] as List).single['unitPriceVnd'],isNull);
+  });
   test('catalog projection strips unrelated fields and retains real variant ID',(){
     final rows=offlineCatalog([<String,dynamic>{...product,'email':'hidden','token':'fixture',
       'searchVariants':[<String,dynamic>{...variant,'secret':'hidden'}]}]);
