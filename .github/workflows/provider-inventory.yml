@@ -20,13 +20,6 @@ jobs:
           ref: ${{ github.sha }}
           path: order
           persist-credentials: false
-      - name: Checkout immutable shared read-only inspector (Control PR 11)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: milktea-cus/FBMN-Control
-          ref: d31b1980af165f49c7a2d19197ccbc4015a86ef5
-          path: inspector
-          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
@@ -39,4 +32,4 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/fbmn-prisma-cli" --ignore-scripts --no-audit --no-fund --save-exact prisma@8.0.0-rc.40
           test -f "$RUNNER_TEMP/fbmn-prisma-cli/node_modules/prisma/dist/prisma.js"
       - name: Inspect Order using this repository's own OIDC credential
-        run: node inspector/scripts/prisma-inventory.mjs
+        run: node order/infra/compute/production/prisma-inventory.mjs

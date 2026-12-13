@@ -1,0 +1,18 @@
+{
+  "repo": "milktea-cus/FBMN-Order",
+  "repoId": 1487165614,
+  "sourceSha": "70d8402e09cd99091087e6cb14c18b15d4be6f9f",
+  "projectId": "proj_ljz0slruw02mndemnp92loz2",
+  "branchId": "br_c5eg52n7lrgl7agez14ha8b2",
+  "serviceId": "cps_mzp3zeom4lzm4lze5j4c71y3",
+  "origin": "https://mzp3zeom4lzm4lze5j4c71y3.sin.prisma.build",
+  "database": "libsql://fbmn-order-milktea.aws-ap-southeast-1.turso.io",
+  "neon": "https://ep-tiny-boat-bi1044kr.neonauth.c-5.ap-southeast-1.aws.neon.tech/neondb/auth",
+  "pages": "https://fbmn-order.pages.dev",
+  "image": "https://fbmn-order-images.milktea-cus.workers.dev",
+  "control": "https://rzkrr02qigc09kqiezhjf5lz.sin.prisma.build",
+  "relay": "https://n2bixfpxboeo1wg6u3kyc1v9.sin.prisma.build",
+  "oldId": "cpv_clwfyj20fqn0koq039h5qpvs",
+  "oldSha": "4a872a98361cb3145450780aad4cf690b0de18f6",
+  "schema": "33ee840fd3b00a0f568d51b8921e4161d11969c0fdb630295eb560bacdc477fd"
+}

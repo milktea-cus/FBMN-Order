@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {orderPlan} from './first-schema-plan.mjs';
 import {inspectBaseline} from './fbmn-baseline.mjs';
-import {initializeFresh,inspectFresh,runtimeConfig,healthResponse,targets} from '../../shared-first-schema/scripts/first-schema-core.mjs';
+import {initializeFresh,inspectFresh,runtimeConfig,healthResponse,targets} from '../../infra/compute/production/first-schema-core.mjs';
 const plan=orderPlan('a'.repeat(40));
 test('shared production bootstrap applies exactly the existing Order plan, keeps NPP paused and has no business rows',async()=>{
  const tmp=mkdtempSync(join(tmpdir(),'fbmn-order-bootstrap-'));

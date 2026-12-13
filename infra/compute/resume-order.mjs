@@ -76,7 +76,7 @@ async function json(url,options,code){
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
  }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
-async function credential(env){
+export async function credential(env){
  const u=new URL(env.ACTIONS_ID_TOKEN_REQUEST_URL);
  need(u.protocol==='https:'&&u.hostname.endsWith('.actions.githubusercontent.com')&&!u.username&&!u.password&&!u.port&&
   env.ACTIONS_ID_TOKEN_REQUEST_TOKEN&&!env.PRISMA_SERVICE_TOKEN,'oidc_context');

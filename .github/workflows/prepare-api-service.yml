@@ -20,13 +20,6 @@ jobs:
           ref: ${{ github.sha }}
           path: order
           persist-credentials: false
-      - name: Checkout immutable shared provisioning code
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: milktea-cus/FBMN-Control
-          ref: 84ea083db54472f5c5df08e0e927e641f37958bb
-          path: inspector
-          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
@@ -41,4 +34,4 @@ jobs:
       - name: Verify the exact existing API service (read only)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node inspector/scripts/prisma-service-prepare.mjs
+        run: node order/infra/compute/production/prisma-service-prepare.mjs

@@ -27,13 +27,13 @@ class FirstSchemaWorkflowTests(unittest.TestCase):
         self.assertLess(bootstrap.index("first-schema-policy.py"), bootstrap.index("fetch-first-schema-ci.mjs"))
         self.assertLess(bootstrap.index("fetch-first-schema-ci.mjs"), bootstrap.index("prisma-api-deploy.ts"))
         self.assertNotIn("npm ", text)
-        self.assertIn("run: node shared-first-schema/scripts/prisma-first-schema-reconcile.mjs", bootstrap)
+        self.assertIn("run: node infra/compute/production/prisma-first-schema-reconcile.mjs", bootstrap)
         self.assertIn("Stop only the exact owned unpromoted version (independent of CI archive)", bootstrap)
         self.assertIn("startsWith(github.event.comment.body, format('/turso reconcile {0} ', github.sha))", text)
         self.assertNotIn("prisma deploy", text)
         self.assertNotIn("/turso bootstrap", text)
         self.assertIn("ref: ${{ github.sha }}", text)
-        self.assertIn("ref: b60c5048eb9f27b328796ace0fb3fcc841075154", text)
+        self.assertNotIn("repository: milktea-cus/FBMN-Control", text)
         self.assertIn('run: bun "$RUNNER_TEMP/fbmn-prisma-cli/prisma-api-deploy.ts"', text)
 
     def test_resume_exact_existing_order_version_only(self):
@@ -53,7 +53,7 @@ class FirstSchemaWorkflowTests(unittest.TestCase):
         self.assertNotIn("pull_request_target:", full)
         self.assertLess(resume.index("resume_order_policy.py"), resume.index("fetchVerifiedApiArchive"))
         self.assertLess(resume.index("fetchVerifiedApiArchive"), resume.index("resume-order.mjs"))
-        self.assertIn("ref: 098eea729fc34fbf8a0d949e2a1fd19f0c0b1d80", resume)
+        self.assertNotIn("repository: milktea-cus/FBMN-Control", resume)
         self.assertIn('dir="$RUNNER_TEMP/fbmn-prisma-cli"', resume)
         self.assertNotIn("npm ", resume)
         self.assertNotIn("prisma-api-deploy.ts", resume)
@@ -65,7 +65,7 @@ class FirstSchemaWorkflowTests(unittest.TestCase):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         scope, backend = ci.split("  backend:\n", 1)
         fallback = "github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.scope.outputs.backend == 'false'"
-        self.assertEqual(scope.count(fallback), 5)
+        self.assertEqual(scope.count(fallback), 4)
         self.assertIn("Build and test production API artifact when backend is skipped", scope)
         for part in (scope, backend):
             self.assertIn("Retain exactly the tested production API and deployment SDK", part)

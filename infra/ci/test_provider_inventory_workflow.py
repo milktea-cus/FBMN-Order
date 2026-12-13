@@ -4,7 +4,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / '.github/workflows/provider-inventory.yml'
-INSPECTOR_SHA = 'd31b1980af165f49c7a2d19197ccbc4015a86ef5'
 
 
 class ProviderInventoryWorkflowTest(unittest.TestCase):
@@ -18,9 +17,9 @@ class ProviderInventoryWorkflowTest(unittest.TestCase):
 
     def test_shared_source_is_immutable_without_shared_credentials(self):
         text = WORKFLOW.read_text()
-        self.assertIn('repository: milktea-cus/FBMN-Control\n          ref: ' + INSPECTOR_SHA, text)
-        self.assertIn('run: node inspector/scripts/prisma-inventory.mjs', text)
-        self.assertEqual(text.count('persist-credentials: false'), 2)
+        self.assertNotIn('repository: milktea-cus/FBMN-Control', text)
+        self.assertIn('run: node order/infra/compute/production/prisma-inventory.mjs', text)
+        self.assertEqual(text.count('persist-credentials: false'), 1)
         self.assertNotIn('secrets.', text)
         self.assertNotIn('PRISMA_SERVICE_TOKEN:', text)
         for action in re.findall(r'uses: (\S+)', text):
