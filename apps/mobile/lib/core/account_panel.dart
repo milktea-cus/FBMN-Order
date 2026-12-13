@@ -9,12 +9,14 @@ import 'catalog_panel.dart' show row, rows, itemId, asText;
 
 class AccountPanel extends StatefulWidget {
   const AccountPanel({super.key, required this.account, required this.token,
-    required this.api, required this.logout, required this.sessionError, this.checkUpdate});
+    required this.api, required this.logout, required this.sessionError, this.checkUpdate,
+    this.nppName,this.changeNpp});
   final AuthAccount account;
   final String token;
   final AuthApi api;
   final VoidCallback logout;
-  final VoidCallback? checkUpdate;
+  final VoidCallback? checkUpdate,changeNpp;
+  final String? nppName;
   final ValueChanged<AuthFailure> sessionError;
 
   @override
@@ -142,6 +144,10 @@ class _AccountPanelState extends State<AccountPanel> with RetainedReads<AccountP
         style:Theme.of(context).textTheme.titleMedium),
       subtitle:Text(widget.account.email),
     )),
+    if(widget.changeNpp!=null) Card(child:ListTile(
+      leading:const Icon(Icons.swap_horiz),title:const Text('Đổi nhà phân phối'),
+      subtitle:Text(widget.nppName??'Nhà phân phối hiện tại',maxLines:2,overflow:TextOverflow.ellipsis),
+      trailing:const Icon(Icons.chevron_right),onTap:widget.changeNpp)),
     if(busy) const LinearProgressIndicator(),
     if(message!=null) Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(message!)),
     if(profile==null) TextButton(onPressed:busy?null:refresh,child:const Text('Tải lại hồ sơ')),

@@ -41,6 +41,9 @@ class CatalogImages {
   static Future<String?> pickAndUpload(AuthApi api, String token) =>
     _pickAndUpload(api, token, 'pick');
 
+  static Future<String?> pickLogoAndUpload(AuthApi api, String token) =>
+    _pickAndUpload(api, token, 'pickLogo');
+
   static Future<String?> pickPopupAndUpload(AuthApi api, String token) =>
     _pickAndUpload(api, token, 'pickPopup');
 

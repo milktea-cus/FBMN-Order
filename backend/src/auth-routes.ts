@@ -8,11 +8,12 @@ import { notificationRoutes } from "./notification-routes";
 import {webPushRoutes,type WebPushConfig} from "./web-push";
 import { crmRoutes } from "./crm-routes";
 import { contactRoutes } from "./contact-routes";
+import { nppBrandingRoutes } from "./npp-branding-routes";
 import { manualCustomerRoutes } from "./manual-customer-routes";
 import { zaloField, zaloNumbers, saveZalo } from "./customer-contacts";
 import { json, keys, field, optionalField } from "./request-fields";
 import { accountFor, authenticatedAccount, publicAccount } from "./accounts";
-import { assertNppRunning, requireOwner, ownerEmailReserved } from "./admin-access";
+import { assertCurrentAdmin, assertNppRunning, requireOwner, ownerEmailReserved } from "./admin-access";
 import { claimControlOwner } from "./control-commands";
 import { staffRoutes } from "./staff-routes";
 import { publicSessionAccount } from "./price-access";
@@ -64,6 +65,7 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
   const crm = crmRoutes(db, neon);
   const manualCustomers = manualCustomerRoutes(db, neon);
   const contact = contactRoutes(db, neon);
+  const branding = nppBrandingRoutes(db, neon, verify);
   const staff = staffRoutes(db,neon);
   return async (req: IncomingMessage, res: ServerResponse, send: Send): Promise<boolean> => {
     const route = req.url?.split("?")[0] ?? "";
@@ -73,6 +75,7 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
       await assertNppRunning(db);
     if (await staff(req,res,send)) return true;
     if (await home.route(req,res,send)) return true;
+    if (await branding(req,res,send)) return true;
     if (route === "/api/v1/admin/settings/contact" || route === "/api/v1/me/contact") return contact(req,res,send);
     if (route.startsWith("/api/v1/admin/customers/") && await manualCustomers(req,res,send)) return true;
     if (route.startsWith("/api/v1/admin/customers/") || route.startsWith("/api/v1/admin/reports/")) return crm(req,res,send);
@@ -87,7 +90,8 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
     const auth = route.startsWith("/api/v1/auth/") ? route.slice("/api/v1/auth/".length) : "";
     const addressId = /^\/api\/v1\/me\/addresses\/([A-Za-z0-9_-]{1,100})$/.exec(route)?.[1];
     const isMe = ["/api/v1/me", "/api/v1/me/profile", "/api/v1/me/addresses", "/api/v1/me/invoice", "/api/v1/me/address-locations"].includes(route) || !!addressId;
-    const isAdmin = route === "/api/v1/admin/session";
+    const imageUpload = route === "/api/v1/admin/image-upload-session";
+    const isAdmin = route === "/api/v1/admin/session" || imageUpload;
     if (!authPaths.has(auth) && !isMe && !isAdmin) return false;
     checkOrigin(req, neon.config.origin);
     const method = req.method ?? "";
@@ -199,6 +203,12 @@ export function createAuthRoutes(db: PrismaClient, neon: NeonAuth, wakePush:()=>
       const account = await traceAuth(isAdmin ? "admin_session" : "customer_session",
         native(req) ? "android" : "browser", async step => {
           const user = await authenticatedAccount(db, neon, token, req, res, role, step);
+          // Image writes must not borrow the pause-exempt recovery session.
+          // The Worker still rejects STAFF and preserves session renewal.
+          if (imageUpload) await db.$transaction(async tx=>{
+            await assertNppRunning(tx);
+            await assertCurrentAdmin(tx,user);
+          });
           return isAdmin ? publicAccount(user) :
             await step("local_account", () => publicSessionAccount(db,user));
         });

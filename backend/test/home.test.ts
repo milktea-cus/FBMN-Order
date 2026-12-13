@@ -10,6 +10,7 @@ import { catalogRoutes, verifyImages } from "../src/catalog-routes";
 import { homeRoutes } from "../src/home-routes";
 import { emptyHome, parseHome, type HomeContent } from "../src/home-content";
 import { ApiError, NeonAuth } from "../src/neon-auth";
+import { provisionOwnerIdentity, setNppPaused } from "../src/admin-access";
 
 const image="12345678-1234-4123-8123-123456789abc.jpg";
 const start=Date.parse("2026-12-02T10:00:00.000Z");
@@ -58,6 +59,7 @@ test("home draft/publish, roles, schedule boundaries, account cooldown and catal
   const config=readConfig(process.env);assert.ok(config.url.startsWith("file:"));
   const db=createDb(config);
   let now=start,verified:string[][]=[];
+  let duringVerification:(()=>Promise<void>)|undefined;
   const prefix="LOT09BTEST";
   const neon=new NeonAuth({baseUrl:"https://ep-example.neonauth.c-2.us-east-2.aws.neon.tech/neondb/auth",origin:"https://app.example.invalid"},async(_url,init)=>{
     const key=new Headers(init?.headers).get("cookie")?.split("=")[1]?.split(".")[0];
@@ -67,6 +69,8 @@ test("home draft/publish, roles, schedule boundaries, account cooldown and catal
   });
   const home=homeRoutes(db,neon,{now:()=>now,verify:async keys=>{
     verified.push(keys.filter((k):k is string=>typeof k==="string"));
+    const pending=duringVerification;duringVerification=undefined;
+    if(pending)await pending();
   }});
   const catalog=catalogRoutes(db,neon,home.invalidate);
   const fallback=createAuthRoutes(db,neon);
@@ -85,7 +89,7 @@ test("home draft/publish, roles, schedule boundaries, account cooldown and catal
     return {status:response.status,data:await response.json()};
   }
   try{
-    await createFixtureOwner(db,{data:{authSubject:prefix+"admin",email:"admin@lot09b.example.invalid",role:"ADMIN"}});
+    const owner=await createFixtureOwner(db,{data:{authSubject:prefix+"admin",email:"admin@lot09b.example.invalid",role:"ADMIN"}});
     const group=await db.productGroup.create({data:{name:prefix,active:true}});
     const p=await db.product.create({data:{groupId:group.id,sku:prefix+"-A",name:"Synthetic A",unit:"Chai",active:true,priceVnd:1000n}});
     const hidden=await db.product.create({data:{groupId:group.id,sku:prefix+"-B",name:"Synthetic B",unit:"Chai",active:false,priceVnd:2000n}});
@@ -119,6 +123,13 @@ test("home draft/publish, roles, schedule boundaries, account cooldown and catal
     assert.equal((await call(customer,"one")).data.popup,null);
     assert.equal((await call(admin+"/publish","one","POST",{revision:2})).status,403);
     assert.equal((await call(admin+"/publish","admin","POST",{revision:1})).status,409);
+    // A successful image check cannot authorize a write after a pause.
+    const beforePause=await db.nppAccessState.findUniqueOrThrow({where:{id:"local"}});
+    duringVerification=async()=>{await setNppPaused(db,true,prefix,beforePause.revision);};
+    assert.deepEqual(await call(admin+"/publish","admin","POST",{revision:2}),{status:503,data:{error:"npp_paused"}});
+    assert.equal((await db.homeContent.findUniqueOrThrow({where:{id:"home"}})).revision,2);
+    const paused=await db.nppAccessState.findUniqueOrThrow({where:{id:"local"}});
+    await setNppPaused(db,false,prefix,paused.revision);
     assert.equal((await call(admin+"/publish","admin","POST",{revision:2})).data.revision,3);
     assert.deepEqual(verified.at(-1),[image]);
     const live=(await call(customer,"one")).data;
@@ -191,8 +202,21 @@ test("home draft/publish, roles, schedule boundaries, account cooldown and catal
     assert.equal((await call(customer,"two")).data.popup,null);
     assert.deepEqual((await call(admin,"admin")).data.draft,emptyHome());
     assert.equal((await call(admin,"admin")).data.published,null);
+    // Revoke the original Owner through the real transfer transaction while
+    // a publish is awaiting HEAD. The previous draft revision is unchanged.
+    assert.equal((await call(admin,"admin","PUT",{revision:5,content})).status,200);
+    duringVerification=async()=>{
+      await db.$transaction(tx=>provisionOwnerIdentity(tx,{subject:prefix+"successor",
+        email:"successor@lot09b.example.invalid",name:"Successor"},owner.id,prefix));
+    };
+    assert.equal((await call(admin+"/publish","admin","POST",{revision:6})).status,403);
+    const retained=await db.homeContent.findUniqueOrThrow({where:{id:"home"}});
+    assert.equal(retained.revision,6);assert.equal(retained.publishedJson,null);
+    assert.equal((await call(admin,"admin","PUT",{revision:6,content:emptyHome()})).status,403);
   }finally{
     server.close();await once(server,"close");
+    await db.nppAccessState.updateMany({where:{id:"local",paused:true},data:{paused:false,revision:{increment:1}}});
+    await db.accessAudit.deleteMany({where:{actorId:prefix}});
     await db.homePopupDismissal.deleteMany({where:{user:{authSubject:{startsWith:prefix}}}});
     await db.homeContent.deleteMany({where:{id:"home"}});
     await db.product.deleteMany({where:{sku:{startsWith:prefix}}});

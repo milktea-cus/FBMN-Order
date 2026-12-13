@@ -42,12 +42,12 @@ function validImage(bytes,type) {
   return bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff&&bytes[n-2]===0xff&&bytes[n-1]===0xd9;
 }
 
-async function admin(req,transport,api) {
-  const auth=req.headers.get('authorization')??'';
+async function admin(req,transport,api,session) {
+  const auth=session===undefined?(req.headers.get('authorization')??''):'Bearer '+session;
   if (!auth.startsWith('Bearer ') || !TOKEN.test(auth.slice(7))) return {status:401,code:'unauthorized'};
   if(req.headers.has('origin') || req.headers.has('cookie')) return {status:403,code:'forbidden'};
   try {
-    const res=await transport(api+'/api/v1/admin/session',{method:'GET',headers:{
+    const res=await transport(api+'/api/v1/admin/image-upload-session',{method:'GET',headers:{
       Authorization:auth,'X-Tando-Client':'android',Accept:'application/json',
     },redirect:'manual',signal:AbortSignal.timeout(10000)});
     if(res.status===401 || res.status===403) {
@@ -58,6 +58,16 @@ async function admin(req,transport,api) {
         if(res.status===403 && ['wrong_role','account_unavailable','email_not_verified'].includes(data?.error)) code=data.error;
       } catch { /* retain the safe status */ }
       return {status:res.status,code};
+    }
+    if(res.status===503&&!res.redirected){
+      let code='auth_unavailable';
+      try{if((await res.json())?.error==='npp_paused')code='npp_paused';}catch{}
+      if(code==='npp_paused'){
+        const renewed=res.headers.get('x-tando-session');
+        if(renewed!==null&&!TOKEN.test(renewed))return {status:503,code:'auth_unavailable'};
+        return {status:503,code,renewed:renewed??undefined};
+      }
+      return {status:503,code};
     }
     if(res.status!==200 || res.redirected) {await res.body?.cancel();return {status:503,code:'auth_unavailable'};}
     const data=await res.json();
@@ -120,6 +130,15 @@ export function handler(transport=fetch) {
         if(size<4||size>MAX) return uploadError(413,'invalid_image');
         const bytes=await bounded(req,size);
         if(!bytes||!validImage(bytes,type)) return uploadError(400,'invalid_image');
+        // Receiving the body can outlast a pause or Owner transfer. Keep
+        // initial authorization before reading it and recheck immediately
+        // before the immutable write, using the most recent session token.
+        const confirmed=await admin(req,transport,api,renewed);
+        if(confirmed.status!==200){
+          const replacement=confirmed.renewed??(confirmed.code==='npp_paused'||confirmed.code==='auth_unavailable'?renewed:undefined);
+          return error(confirmed.status,confirmed.code,replacement);
+        }
+        renewed=confirmed.renewed??renewed;
         const key=crypto.randomUUID()+(type==='image/png'?'.png':'.jpg');
         const stored=await bucket.put(objectKey(key),bytes,{onlyIf:{etagDoesNotMatch:'*'},
           httpMetadata:{contentType:type,cacheControl:'public, max-age=31536000, immutable'}});

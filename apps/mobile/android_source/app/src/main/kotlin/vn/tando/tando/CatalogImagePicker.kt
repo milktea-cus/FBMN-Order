@@ -4,6 +4,9 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.os.Build
@@ -20,14 +23,16 @@ class CatalogImagePicker(private val activity: Activity, private val channel: Me
     private val main = Handler(Looper.getMainLooper())
     private var pending: MethodChannel.Result? = null
     private var preserveAlpha = false
+    private var squareLogo = false
 
     @Suppress("DEPRECATION")
     fun bind() {
         channel.setMethodCallHandler { call, result ->
-            if (call.method != "pick" && call.method != "pickPopup") { result.notImplemented(); return@setMethodCallHandler }
+            if (call.method != "pick" && call.method != "pickPopup" && call.method != "pickLogo") { result.notImplemented(); return@setMethodCallHandler }
             if (pending != null) { result.error("image_busy", null, null); return@setMethodCallHandler }
             pending = result
-            preserveAlpha = call.method == "pickPopup"
+            squareLogo = call.method == "pickLogo"
+            preserveAlpha = call.method == "pickPopup" || squareLogo
             try {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -46,6 +51,7 @@ class CatalogImagePicker(private val activity: Activity, private val channel: Me
         if (uri.scheme != "content") { finish(null, "image_unavailable"); return }
         val current = pending
         val keepAlpha = preserveAlpha
+        val makeSquare = squareLogo
         try {
             executor.execute {
                 val bytes = try {
@@ -61,7 +67,7 @@ class CatalogImagePicker(private val activity: Activity, private val channel: Me
                         }
                         out.toByteArray()
                     } ?: error("empty")
-                    encode(raw, keepAlpha)
+                    encode(raw, keepAlpha, makeSquare)
                 } catch (_: Exception) { null }
                 catch (_: OutOfMemoryError) { null }
                 main.post {
@@ -71,7 +77,7 @@ class CatalogImagePicker(private val activity: Activity, private val channel: Me
         } catch (_: Exception) { finish(null, "image_unavailable") }
     }
 
-    private fun encode(raw: ByteArray, keepAlpha: Boolean): ByteArray {
+    private fun encode(raw: ByteArray, keepAlpha: Boolean, makeSquare: Boolean): ByteArray {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
         require(bounds.outWidth in 1..20000 && bounds.outHeight in 1..20000)
@@ -100,6 +106,16 @@ class CatalogImagePicker(private val activity: Activity, private val channel: Me
                     val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
                     if (transformed !== bitmap) { bitmap.recycle(); bitmap = transformed }
                 }
+            }
+            // Fit the full logo into a transparent 512x512 canvas; no stretching or cropping.
+            if (makeSquare) {
+                val square = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+                val scale = 512f / maxOf(bitmap.width, bitmap.height)
+                val w = bitmap.width * scale
+                val h = bitmap.height * scale
+                Canvas(square).drawBitmap(bitmap, null, RectF((512f-w)/2, (512f-h)/2, (512f+w)/2, (512f+h)/2), Paint(Paint.FILTER_BITMAP_FLAG))
+                bitmap.recycle()
+                bitmap = square
             }
             // PNG preserves the alpha channel. Never fall back to JPEG for
             // transparent popup art; reduce dimensions to stay within MAX.
