@@ -512,16 +512,19 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
       // private descriptions or inactive variants in the customer response.
       const body=await json(req);keys(body,["cursor"]);
       const cursor=body.cursor===null?undefined:id(body,"cursor");
-      const schema=await hasPackSchema(db);
-      const candidates=await db.$transaction(async tx=>{
-        const ids=!admin&&schema?await groupedSearchPageIds(tx,"",undefined,0,{index:true,cursor}):undefined;
-        return tx.product.findMany({where:ids?{id:{in:ids}}:{AND:[admin?{}:retailVisible(schema),...(cursor?[{id:{gt:cursor}}]:[])]},
+      // Prices, active variants, pack links and display policy must come
+      // from one snapshot, including while the additive schema is applied.
+      const {candidates,packs,unitVisibility,links}=await db.$transaction(async tx=>{
+        const schema=await hasPackSchema(tx);
+        const pageIds=!admin&&schema?await groupedSearchPageIds(tx,"",undefined,0,{index:true,cursor}):undefined;
+        const candidates=await tx.product.findMany({where:pageIds?{id:{in:pageIds}}:{AND:[admin?{}:retailVisible(schema),...(cursor?[{id:{gt:cursor}}]:[])]},
           select:searchIndexSelect,orderBy:{id:"asc"},take:searchIndexPageSize+1});
+        const ids=candidates.slice(0,searchIndexPageSize).map(p=>p.id);
+        const packs=await catalogPacks(tx,ids,schema);
+        const unitVisibility=await unitPriceVisibility(tx,ids);
+        const links=admin&&schema?await loadPackLinks(tx,ids):new Map();
+        return {candidates,packs,unitVisibility,links};
       });
-      const ids=candidates.slice(0,searchIndexPageSize).map(p=>p.id);
-      const packs=await catalogPacks(db,ids,schema);
-      const unitVisibility=await unitPriceVisibility(db,ids);
-      const links=admin&&schema?await loadPackLinks(db,ids):new Map();
       const products:Record<string,unknown>[]=[];
       let bytes=256;
       for(const p of candidates.slice(0,searchIndexPageSize)){
@@ -552,21 +555,22 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
       const filter=body.groupId===null?undefined:id(body,"groupId");
       const productLine=body.productLine===undefined?undefined:parseLine(body.productLine);
       const offset=integer(body.offset,0,100000);
-      const schema=await hasPackSchema(db);
       const search:Prisma.ProductWhereInput=query?{OR:[
         {name:{contains:query}},{sku:{contains:query.toUpperCase()}},{group:{code:{contains:query.toUpperCase()}}},{group:{name:{contains:query}}},
         {variants:{some:{...(selling?{active:true}:{}),OR:[{sku:{contains:query.toUpperCase()}},{value1:{contains:query}},{value2:{contains:query}}]}}}
       ]}:{};
-      const candidates=selling&&schema?await db.$transaction(async tx=>{
-        const page=await groupedSearchPageIds(tx,query,filter,offset,{line:productLine});
-        return tx.product.findMany({where:{id:{in:page}},select:summarySelect,
-          orderBy:[{name:"asc"},{id:"asc"}]});
-      }):await db.product.findMany({where:{AND:[selling?retailVisible(schema):{},search,...(filter?[{groupId:filter}]:[]),...(productLine?[{group:{line:productLine}}]:[])]},
-        select:summarySelect,orderBy:[{name:"asc"},{id:"asc"}],skip:offset,take:31});
-      const ids=candidates.slice(0,30).map(p=>p.id);
-      const packs=await catalogPacks(db,ids,schema);
-      const unitVisibility=await unitPriceVisibility(db,ids);
-      const links=admin&&!selling&&schema?await loadPackLinks(db,ids):new Map();
+      const {candidates,packs,unitVisibility,links}=await db.$transaction(async tx=>{
+        const schema=await hasPackSchema(tx);
+        const page=selling&&schema?await groupedSearchPageIds(tx,query,filter,offset,{line:productLine}):undefined;
+        const candidates=page?await tx.product.findMany({where:{id:{in:page}},select:summarySelect,
+          orderBy:[{name:"asc"},{id:"asc"}]}):await tx.product.findMany({where:{AND:[selling?retailVisible(schema):{},search,...(filter?[{groupId:filter}]:[]),...(productLine?[{group:{line:productLine}}]:[])]},
+          select:summarySelect,orderBy:[{name:"asc"},{id:"asc"}],skip:offset,take:31});
+        const ids=candidates.slice(0,30).map(p=>p.id);
+        const packs=await catalogPacks(tx,ids,schema);
+        const unitVisibility=await unitPriceVisibility(tx,ids);
+        const links=admin&&!selling&&schema?await loadPackLinks(tx,ids):new Map();
+        return {candidates,packs,unitVisibility,links};
+      });
       const products:Record<string,unknown>[]=[];
       let bytes=256;
       for(const p of candidates.slice(0,30)){
@@ -580,17 +584,20 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
       if(candidates.length&&!products.length)throw new ApiError(503,"catalog_search_limit");
       send(res,200,{products,nextOffset:products.length<candidates.length?offset+products.length:null});
     } else if(productId&&method==="GET") {
-      const schema=await hasPackSchema(db);
-      const product=await db.product.findFirst({where:{AND:[{id:productId},admin?{}:retailVisible(schema)]},include:includes});
-      if(!product) throw new ApiError(404,"not_found");
-      // Admin search can return an independent carton by its exact SKU.
-      // Direct it to the base management screen instead of the legacy editor.
-      const pack=admin&&schema?(await loadPackLinks(db,[product.id])).get(product.id):undefined;
-      const packs=await catalogPacks(db,[product.id],schema);
-      const showUnitPrice=(await unitPriceVisibility(db,[product.id])).get(product.id)??false;
-      const projected=withCatalogPacks(present(product,admin,true,showUnitPrice),packs,admin);
-      if(!admin&&!projected.sellableAvailable)throw new ApiError(404,"not_found");
-      send(res,200,{product:{...projected,...(pack?{packBaseProductId:pack.baseProductId,imageKey:publicImage(packImage(pack))}:{})}});
+      const projected=await db.$transaction(async tx=>{
+        const schema=await hasPackSchema(tx);
+        const product=await tx.product.findFirst({where:{AND:[{id:productId},admin?{}:retailVisible(schema)]},include:includes});
+        if(!product) throw new ApiError(404,"not_found");
+        // Admin search can return an independent carton by its exact SKU.
+        // Direct it to the base management screen instead of the legacy editor.
+        const pack=admin&&schema?(await loadPackLinks(tx,[product.id])).get(product.id):undefined;
+        const packs=await catalogPacks(tx,[product.id],schema);
+        const showUnitPrice=(await unitPriceVisibility(tx,[product.id])).get(product.id)??false;
+        const result=withCatalogPacks(present(product,admin,true,showUnitPrice),packs,admin);
+        if(!admin&&!result.sellableAvailable)throw new ApiError(404,"not_found");
+        return {...result,...(pack?{packBaseProductId:pack.baseProductId,imageKey:publicImage(packImage(pack))}:{})};
+      });
+      send(res,200,{product:projected});
     } else {
       const saved=await saveProduct(db,productId,await json(req,65536),verify,user);
       send(res,productId?200:201,{product:present(saved.product,true,true,saved.showUnitPrice)});

@@ -24,3 +24,5 @@ Không có dữ liệu thật, migration production hay release APK trong LOT 03
 - Migration additive duy nhất thêm `products.showUnitPrice` mặc định true; không sửa giá, SKU, sản phẩm hoặc đơn cũ. Áp dụng qua rollout Order của Control sau backup xác minh; backend trước Admin/Customer/PWA.
 
 Rollout an toàn: bản backend được test với cả hai schema đã pin và được promote trước DDL; trong giai đoạn trước migration chỉ đọc mặc định, không ghi mất thiết lập. Sau khi có cột mới, lưu công tắc bằng compare-and-set; form không đổi công tắc không gửi trường này. Nếu gián đoạn, tiếp tục chính bản tương thích hoặc bản sửa tiến tới cùng schema; không restore toàn DB từ backup để rollback deployment vì có thể mất đơn/ghi phát sinh sau backup.
+
+Đọc giá, biến thể, quy cách và công tắc từ cùng snapshot DB. Nếu Admin gặp xung đột công tắc, chỉ tải lại thiết lập hiện hành và giữ các nội dung đang chỉnh. Không tự ghi đè hoặc tự gửi lại thao tác đổi công tắc.

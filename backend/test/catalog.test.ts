@@ -374,9 +374,16 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     assert.equal((await (await call(bookPath,"admin")).json()).product.showUnitPrice,false);
     assert.equal((await call(bookPath,"admin","PUT",{...bookAdmin,showUnitPrice:true,expectedShowUnitPrice:true})).status,409);
     assert.equal((await (await call(bookPath,"admin")).json()).product.showUnitPrice,false);
-    assert.equal((await call(bookPath,"admin","PUT",{...bookAdmin,showUnitPrice:true,expectedShowUnitPrice:false})).status,200);
+    // A hidden base price changes in the same write as visibility. Every
+    // catalog surface must use the new price, never the old hidden price.
+    assert.equal((await call(bookPath,"admin","PUT",{...bookAdmin,priceVnd:1250,showUnitPrice:true,expectedShowUnitPrice:false})).status,200);
     const visibleAgain=(await (await call("/catalog/products/"+imported.id,"customer")).json()).product;
-    assert.equal(visibleAgain.minUnitPriceVnd,1000);assert.equal(visibleAgain.retailOrderable,false);
+    assert.equal(visibleAgain.minUnitPriceVnd,1250);assert.equal(visibleAgain.retailOrderable,false);
+    const visibleSearch=(await (await call("/catalog/products/search","customer","POST",{query:baseImport.groupCode,groupId:null,offset:0,productLine:"NOTEBOOK"})).json()).products;
+    assert.equal(visibleSearch[0].minUnitPriceVnd,1250);
+    const visibleIndex=(await (await call("/catalog/search-index","customer","POST",{cursor:null})).json()).products.find((v:{id:string})=>v.id===imported.id);
+    assert.equal(visibleIndex.minUnitPriceVnd,1250);
+    assert.ok(visibleIndex.searchVariants.every((v:{unitPriceVnd:number})=>v.unitPriceVnd===1250));
     assert.equal((await call(access,"admin","POST",{approved:false,revision:3})).status,200);
     const redactedBook=(await (await call("/catalog/products/"+imported.id,"customer","GET",undefined,true)).json()).product;
     assert.equal(redactedBook.minUnitPriceVnd,null);assert.equal(redactedBook.maxUnitPriceVnd,null);

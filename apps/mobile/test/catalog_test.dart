@@ -364,6 +364,42 @@ void main() {
     expect(find.byType(AlertDialog),findsNothing);
   });
 
+  testWidgets('visibility conflict reloads only the setting and keeps the edited product draft',(tester)async{
+    final api=VisibilityConflictFixture();
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:CatalogPanel(
+      admin:true,api:api,token:'fixture.signed',sessionError:(_)=>fail('unexpected session failure')))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mặt hàng thử'));
+    await tester.pumpAndSettle();
+    Finder input(String label)=>find.byWidgetPredicate((w)=>w is TextField&&w.decoration?.labelText==label);
+    final name=input('Tên sản phẩm');
+    await tester.ensureVisible(name);
+    await tester.enterText(name,'Tên đang sửa');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final toggle=find.byKey(const ValueKey('catalog-show-unit-price'));
+    final save=find.widgetWithText(FilledButton,'Lưu sản phẩm');
+    await tester.ensureVisible(toggle);await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(toggle).value,isTrue);
+    await tester.tap(toggle);await tester.pumpAndSettle();
+    await tester.ensureVisible(save);await tester.tap(save);await tester.pumpAndSettle();
+    expect(api.writes,hasLength(1));
+    expect(api.writes.first['expectedShowUnitPrice'],true);
+    expect(api.writes.first['showUnitPrice'],false);
+    expect(api.detailReads,2);
+    expect(find.byType(AlertDialog),findsOneWidget);
+    expect(tester.widget<TextField>(name).controller!.text,'Tên đang sửa');
+    expect(tester.widget<SwitchListTile>(toggle).value,isFalse);
+    // No automatic replay of a stale visibility change. The second save
+    // preserves the latest setting and commits the user's other draft edits.
+    await tester.ensureVisible(save);await tester.tap(save);await tester.pumpAndSettle();
+    expect(api.writes,hasLength(2));
+    expect(api.writes.last.containsKey('showUnitPrice'),isFalse);
+    expect(api.writes.last.containsKey('expectedShowUnitPrice'),isFalse);
+    expect(api.writes.last['name'],'Tên đang sửa');
+    expect(find.byType(AlertDialog),findsNothing);
+  });
+
   testWidgets('theme preview never falls back to another theme, gallery is portrait',(tester)async{
     const first='550e8400-e29b-41d4-a716-446655440000.jpg';
     const second='550e8400-e29b-41d4-a716-446655440001.jpg';
@@ -491,6 +527,34 @@ class AdminCatalogFixture implements AuthApi {
     if(path=='/api/v1/admin/catalog/products'&&method=='POST'){
       saved=Map.of(body!);
       return const AuthReply({'product':{'id':'new-product'}});
+    }
+    throw const AuthFailure('not_found',404);
+  }
+}
+
+class VisibilityConflictFixture implements AuthApi {
+  int detailReads=0;
+  final writes=<Map<String,Object?>>[];
+  static const product=<String,dynamic>{'id':'p','groupId':'g','groupName':'Vở','sku':'BOOK',
+    'name':'Mặt hàng thử','unit':'Quyển','priceVnd':9800,'minPriceVnd':9800,'maxPriceVnd':9800,
+    'active':true,'retailEnabled':false,'hasVariants':false,'variants':[],'description':'','imageKey':null,'showUnitPrice':true};
+  @override
+  Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token})async{
+    expect(token,'fixture.signed');
+    if(path=='/api/v1/admin/catalog/groups')return const AuthReply({'groups':[
+      {'id':'g','name':'Vở','active':true,'line':'NOTEBOOK','sortOrder':0}
+    ]});
+    if(path=='/api/v1/admin/catalog/products/search')return const AuthReply({'products':[product],'nextOffset':null});
+    if(path=='/api/v1/admin/catalog/products/p'){
+      if(method=='GET'){
+        detailReads++;
+        return AuthReply({'product':{...product,'showUnitPrice':detailReads==1}});
+      }
+      if(method=='PUT'){
+        writes.add(Map.of(body!));
+        if(writes.length==1)throw const AuthFailure('product_changed',409);
+        return const AuthReply({'product':product});
+      }
     }
     throw const AuthFailure('not_found',404);
   }

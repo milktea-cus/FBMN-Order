@@ -701,7 +701,8 @@ class _ProductEditorState extends State<_ProductEditor> {
   late String? _imageKey = widget.product?['imageKey'] as String?;
   late final _gallery = (widget.product?['galleryKeys'] as List? ?? []).whereType<String>().toList();
   late bool _retailEnabled=widget.product?['retailEnabled']!=false;
-  late bool _showUnitPrice=widget.product?['showUnitPrice']!=false;
+  late bool _expectedShowUnitPrice=widget.product?['showUnitPrice']!=false;
+  late bool _showUnitPrice=_expectedShowUnitPrice;
   bool get _notebook=>_groups.any((g)=>itemId(g)==_group&&g['line']=='NOTEBOOK');
   bool _uploading = false;
   bool get _locked => _busy || _uploading;
@@ -780,14 +781,40 @@ class _ProductEditorState extends State<_ProductEditor> {
           'name': _name.text.trim(), 'unit': _unit.text.trim(),
           'priceVnd': price, 'description': _desc.text.trim(), 'active': _active, 'imageKey': _imageKey,
           'retailEnabled':!_notebook&&_retailEnabled,'galleryKeys':_gallery,
-          if(existing==null||_showUnitPrice!=(existing['showUnitPrice']!=false))'showUnitPrice':_showUnitPrice,
-          if(existing!=null&&_showUnitPrice!=(existing['showUnitPrice']!=false))'expectedShowUnitPrice':existing['showUnitPrice']!=false,
+          if(existing==null||_showUnitPrice!=_expectedShowUnitPrice)'showUnitPrice':_showUnitPrice,
+          if(existing!=null&&_showUnitPrice!=_expectedShowUnitPrice)'expectedShowUnitPrice':_expectedShowUnitPrice,
           'optionName1': variants.isEmpty ? null : _first.text.trim(),
           'optionName2': variants.isEmpty || !_two ? null : _second.text.trim(),
           'variants': variants,
         });
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
+      final existing=widget.product;
+      if(error is AuthFailure&&error.code=='product_changed'&&error.status==409&&existing!=null){
+        try{
+          refreshReads(widget.api,{ReadDomain.products});
+          final reply=await widget.call('products/${itemId(existing)}');
+          final latest=reply.data['product'];
+          if(latest is! Map||latest['id']!=itemId(existing)||latest['showUnitPrice'] is! bool){
+            throw const AuthFailure('invalid_response');
+          }
+          if(!mounted)return;
+          setState((){
+            _expectedShowUnitPrice=latest['showUnitPrice'] as bool;
+            _showUnitPrice=_expectedShowUnitPrice;
+            _busy=false;
+          });
+          tandoToast(context,'Thiết lập giá đã được cập nhật bởi người khác. Kiểm tra lại công tắc trước khi lưu. Các nội dung đang sửa vẫn được giữ.',error:true);
+          return;
+        }catch(refreshError){
+          if(mounted){
+            setState(()=>_busy=false);
+            tandoToast(context,authMessage(refreshError),error:true);
+          }
+          if(refreshError is AuthFailure&&refreshError.invalidSession)widget.sessionError(refreshError);
+          return;
+        }
+      }
       if (mounted) {
         setState(() => _busy = false);
         tandoToast(context, authMessage(error), error: true);
