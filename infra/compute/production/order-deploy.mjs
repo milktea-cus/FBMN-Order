@@ -97,8 +97,13 @@ export async function settleReceipt(sdk,record,{mode,source,recheck,ancestry,pro
  const extra=value(await sdk.showDeployment({deploymentId:other}),'order_version_read');
  need(selected.id===chosen&&selected.serviceId===target.id&&extra.id===other&&extra.serviceId===target.id,'order_version_identity');
  if(live===null||selected.status!=='running'){
-  need(mode==='deploy'&&record.stage!=='candidate'&&extra.status==='stopped','order_recovery_required');
-  await recheck();await resume({version:chosen,source:revision});
+  const pendingRetirement=record.stage==='accepted'&&extra.status==='running';
+  need(mode==='deploy'&&record.stage!=='candidate'&&(extra.status==='stopped'||pendingRetirement),'order_recovery_required');
+  // Never stop the predecessor to make restart possible. Its exact identity
+  // is permitted only by the already accepted receipt. Retire it below only
+  // after the selected successor has actually recovered stable readiness.
+  await recheck();
+  await resume({version:chosen,source:revision,...(pendingRetirement?{predecessor:other}:{})});
  }
  await inspectLive(sdk,chosen,other);
  let access;

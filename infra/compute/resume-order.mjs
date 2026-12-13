@@ -1,5 +1,7 @@
-// Resume only the already-promoted, schema-compatible Order deployment
-// recorded by successful rollout 49116557227. No DB or release mutations.
+// Resume only the exact accepted, schema-compatible Order deployment.
+// Legacy CLI remains pinned to successful rollout 49116557227.
+// An accepted receipt may permit its exact still-running predecessor until
+// stable readiness is restored. No DB, release or predecessor mutation here.
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -18,6 +20,8 @@ const originOf=v=>typeof v==='string'?(v.startsWith('https://')?v:'https://'+v).
 
 export async function resumeOrder(sdk,{recheck,probe,pause=sleep,emit=()=>{},accepted=null}){
  const selected=accepted===null?target:{...target,version:accepted.version,source:accepted.source};
+ const predecessor=accepted?.predecessor??null;
+ need(predecessor===null||typeof predecessor==='string'&&/^cpv_[a-z0-9]+$/.test(predecessor)&&predecessor!==selected.version,'version_identity_mismatch');
  need(/^cpv_[a-z0-9]+$/.test(selected.version??'')&&/^[a-f0-9]{40}$/.test(selected.source??''),'version_identity_mismatch');
  async function inspect(){
   const app=value(await sdk.showApp({appId:selected.serviceId}),'service_read_failed');
@@ -28,7 +32,12 @@ export async function resumeOrder(sdk,{recheck,probe,pause=sleep,emit=()=>{},acc
   const list=value(await sdk.listDeployments({appId:selected.serviceId}),'history_read_failed');
   need(Array.isArray(list)&&list.length<=1000&&new Set(list.map(v=>v.id)).size===list.length&&
     list.some(v=>v.id===selected.version)&&list.every(v=>v&&(v.serviceId==null||v.serviceId===selected.serviceId)&&
-      (v.id===selected.version||v.status==='stopped')),'unexpected_version_history');
+      (v.id===selected.version||v.status==='stopped'||v.id===predecessor&&v.status==='running')),'unexpected_version_history');
+  if(predecessor!==null){
+   const previous=value(await sdk.showDeployment({deploymentId:predecessor}),'version_read_failed');
+   need(previous.id===predecessor&&previous.serviceId===selected.serviceId&&
+    ['running','stopped'].includes(previous.status)&&list.some(v=>v.id===predecessor&&v.status===previous.status),'version_identity_mismatch');
+  }
   const d=value(await sdk.showDeployment({deploymentId:selected.version}),'version_read_failed');
   need(d.id===selected.version&&d.serviceId===selected.serviceId,'version_identity_mismatch');
   const status=['running','stopped','starting','provisioning'].includes(d.status)?d.status:'other';

@@ -122,3 +122,21 @@ test('failed accepted version or unverified predecessor never triggers rollback'
   assert.deepEqual(f.calls,['deploy','promote']);
  }
 });
+
+test('accepted stopped successor restarts before retiring its still-running predecessor',async()=>{
+ const f=fixture();const d=await f.opts.deploy();await f.sdk.promote({deploymentId:d.deploymentId});
+ const record={stage:'accepted',predecessor:'cpv_old',previousSource:prior,candidate:d.deploymentId,source};
+ const detail=f.sdk.showDeployment,list=f.sdk.listDeployments;
+ let stopped=true;
+ f.sdk.showDeployment=async(args)=>{const x=await detail(args);return stopped&&args.deploymentId==='cpv_new'?result({...x.value,status:'stopped'}):x;};
+ f.sdk.listDeployments=async()=>{const x=await list();return result(x.value.map(v=>stopped&&v.id==='cpv_new'?{...v,status:'stopped'}:v));};
+ const opts={...f.opts,saveReceipt:async()=>assert.fail('no acceptance rewrite'),resume:async(accepted)=>{
+  assert.deepEqual(accepted,{version:'cpv_new',source,predecessor:'cpv_old'});
+  assert.deepEqual(f.calls,['deploy','promote']);
+  stopped=false;f.calls.push('resume');
+ }};
+ await assert.rejects(()=>settleReceipt(f.sdk,record,{...opts,mode:'check'}),/order_recovery_required/);
+ assert.deepEqual(f.calls,['deploy','promote']);
+ await settleReceipt(f.sdk,record,opts);
+ assert.deepEqual(f.calls,['deploy','promote','resume','stop:cpv_old']);
+});
