@@ -44,3 +44,17 @@ test('invalid preview domains and same stable domain are refused',()=>{
  for(const raw of ['https://evil.invalid','https://x.prisma.build@evil.invalid',target.origin,'https://x.prisma.build/path'])
   assert.throws(()=>candidateOrigin(raw));
 });
+
+test('superseded main can clean up only its own unpromoted candidate',async()=>{
+ const f=fixture();let advanced=false,authorized=0;
+ const deploy=f.opts.deploy;f.opts.deploy=async()=>{const d=await deploy();advanced=true;return d;};
+ f.opts.recheck=async()=>{if(advanced)throw Error('main_advanced');};
+ f.opts.authorizeCleanup=async()=>{authorized++;};
+ await assert.rejects(()=>rollout(f.sdk,f.opts),/main_advanced/);
+ assert.deepEqual(f.calls,['deploy','stop:cpv_new']);assert.equal(authorized,1);
+});
+test('revoked cleanup authority never stops any version',async()=>{
+ const f=fixture({candidateFail:true});f.opts.authorizeCleanup=async()=>{throw Error('order_cleanup_authorization');};
+ await assert.rejects(()=>rollout(f.sdk,f.opts),/order_cleanup_authorization/);
+ assert.deepEqual(f.calls,['deploy']);
+});

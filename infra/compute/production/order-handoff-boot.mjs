@@ -62,6 +62,12 @@ export async function runOrderHandoff(){
  if(launch.portNormalized)console.info('FBMN_ORDER_LAUNCH_PORT_NORMALIZED');
  if(launch.neonNormalized)console.info('FBMN_ORDER_LAUNCH_NEON_NORMALIZED');
  if(launch.mode==='recovery')await import('./order-recovery.mjs');
- else await import('./order-business.mjs');
+ else {
+  // The reviewed Order-owned driver always packages the read-only guard.
+  // Do not silently start business work if that guard is missing.
+  const {runReadOnlyCandidate}=await import('./order-candidate-guard.mjs');
+  await runReadOnlyCandidate(plan,profile,process.env);
+  await import('./order-business.mjs');
+ }
 }
 export const launcher=`import("./order-handoff-boot.mjs").then(m=>m.runOrderHandoff()).catch(()=>{console.error("FBMN_ORDER_CONFIGURATION_REFUSED");process.exit(1);});\n`;

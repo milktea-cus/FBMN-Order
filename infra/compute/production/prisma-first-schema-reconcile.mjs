@@ -14,7 +14,8 @@ const require=(ok,code)=>{if(!ok)throw Error(code);};
 const ok=value=>({isOk:()=>true,isErr:()=>false,value});
 const failed=()=>({isOk:()=>false,isErr:()=>true});
 const projectMatches=(value,pin)=>value===pin.id||value==='proj_'+pin.id;
-const noLive=(row,pin,name)=>row?.id===pin.serviceId&&row.name===name&&row.region?.id==='ap-southeast-1'&&row.latestDeploymentId===null&&row.appEndpointDomain===null;
+export const noLive=(row,pin,name)=>row?.id===pin.serviceId&&row.name===name&&row.region?.id==='ap-southeast-1'&&row.latestDeploymentId==null&&
+ (row.appEndpointDomain==null||typeof row.appEndpointDomain==='string'&&row.appEndpointDomain.length<=270&&/^(?:https:\/\/)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+prisma\.(?:build|app)\/?$/.test(row.appEndpointDomain));
 export async function reconcileVersion(name,id,token,request=fetch,options={}){
  const pin=pinFor(name);
  require(typeof id==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(id),'version_id_invalid');

@@ -68,7 +68,7 @@ export async function inspectLive(sdk,expected=null,other=null){
  need(d.id===live&&d.serviceId===target.id&&d.status==='running','order_live_not_running');
  return live;
 }
-export async function rollout(sdk,{source,mode,recheck,revision,ancestry,probe,inspectSchema,deploy,migrate,stop=stopOwnedVersion,emit=()=>{}}){
+export async function rollout(sdk,{source,mode,recheck,revision,ancestry,probe,inspectSchema,deploy,migrate,authorizeCleanup=async()=>{},stop=stopOwnedVersion,emit=()=>{}}){
  need(sha(source)&&['check','deploy'].includes(mode),'order_command');
  await recheck();
  let live=await inspectLive(sdk);
@@ -105,8 +105,12 @@ export async function rollout(sdk,{source,mode,recheck,revision,ancestry,probe,i
   }catch(error){
    // Stop only the exact SDK-returned unpromoted candidate. Once promotion
    // was attempted, the live identity is ambiguous: never auto-rollback.
+   // The exact candidate was created by this already authorized owner run.
+   // Cleanup revalidates actor and ownership, not the superseded main SHA.
    if(!promotionAttempted){
-    await verifyLive(previous,prior,candidate);
+    await authorizeCleanup();
+    await inspectLive(sdk,previous,candidate);
+    need(await probe(target.origin,prior,access)===access,'order_access_changed');
     await stop(sdk,candidate,target.id,{expectedLive:previous});
     await inspectLive(sdk,previous);
    }
@@ -227,7 +231,12 @@ async function main(env){
    return value(await sdk.deploy({appId:target.id,strategy:new PreBuilt({appPath,entrypoint:'index.js'}),portMapping:{http:orderHttpPort},
     skipPromote:true,timeoutSeconds:180,signal:AbortSignal.timeout(240000)}),'order_deploy_unknown');
   };
-  const receipt=await rollout(sdk,{source:proof.sha,mode:proof.mode,recheck,revision,ancestry,probe,inspectSchema,deploy,
+  const authorizeCleanup=async()=>{
+   const [repo,permission,issue]=await Promise.all([gh(''),gh('/collaborators/'+encodeURIComponent(env.GITHUB_ACTOR)+'/permission'),gh('/issues/2')]);
+   need(repo.id===pins.repoId&&repo.owner?.id===301684921&&repo.default_branch==='main'&&
+     permission.permission==='admin'&&permission.user?.id===301684921&&permission.user?.type==='User'&&issue.number===2&&issue.state==='open'&&!issue.pull_request,'order_cleanup_authorization');
+  };
+  const receipt=await rollout(sdk,{source:proof.sha,mode:proof.mode,recheck,revision,ancestry,probe,inspectSchema,deploy,authorizeCleanup,
    migrate:exactLive=>ensureCatalogUnitPriceSchema(plan,{provider,connect,runId:env.GITHUB_RUN_ID,recheck:exactLive}),
    emit:x=>console.log('FBMN Order deployment '+JSON.stringify(x))});
   console.log('FBMN Order '+(receipt.checkOnly?'read-only preflight passed ':'production rollout complete ')+JSON.stringify(receipt));
