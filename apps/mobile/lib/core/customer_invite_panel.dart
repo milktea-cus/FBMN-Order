@@ -95,7 +95,8 @@ class _CustomerInvitePanelState extends State<CustomerInvitePanel> with WidgetsB
       catch(_){/* A native QR failure does not hide a freshly verified code/link. */}
       if(current())setState((){
         invite=next;qr=image;nppName=name;
-        if(action=='expand'&&image!=null)expanded=true;
+        if(image==null)expanded=false;
+        else if(action=='expand')expanded=true;
       });
     }catch(e){
       if(current()){
