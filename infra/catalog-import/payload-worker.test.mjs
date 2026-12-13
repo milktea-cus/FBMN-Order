@@ -23,6 +23,14 @@ test("exact workflow can read private input, no caching or public disclosure",as
  assert.equal(res.status,200);assert.equal(await res.text(),payload);assert.equal(res.headers.get("Cache-Control"),"no-store");
  assert.equal((await handle(req(token()),{...env,FBMN_CATALOG_PAYLOAD:"d3Jvbmc="},fetcher)).status,503);
 });
+test("read-only environment is distinct from production publish authorization",async()=>{
+ const reader={...policy,environment:"fbmn-catalog-read"};
+ const readClaims={...claims,environment:"fbmn-catalog-read",sub:"repo:milktea-cus/FBMN-Order:environment:fbmn-catalog-read"};
+ const readEnv={...env,FBMN_CATALOG_INPUT_POLICY:JSON.stringify(reader)};
+ assert.equal((await handle(req(token(readClaims)),readEnv,fetcher)).status,200);
+ assert.equal((await handle(req(token(claims)),readEnv,fetcher)).status,403);
+ assert.equal((await handle(req(token(readClaims)),env,fetcher)).status,403);
+});
 test("different run, SHA, actor, workflow, expiry, signature refuse",async()=>{
  for(const c of [{...claims,run_id:"124"},{...claims,actor_id:"1"},{...claims,workflow_ref:workflow.replace("catalog-import","apk-release")},{...claims,sha:"b".repeat(40),workflow_sha:"b".repeat(40)},{...claims,exp:now-1}]){
   assert.equal(claimsAllowed(c,policy),false);

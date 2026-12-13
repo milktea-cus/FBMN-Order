@@ -18,7 +18,8 @@ the Worker secret `FBMN_CATALOG_PAYLOAD`. The Worker policy digest
 uncompressed JSON digest. Before allowing access, set `FBMN_CATALOG_INPUT_POLICY`
 with these exact fields:
 
-- `schema: 1`, `environment: "fbmn-instance-production"`;
+- `schema: 1`, `environment`: `"fbmn-catalog-read"` for check, or
+  `"fbmn-instance-production"` for publish;
 - `repository: {fullName: "milktea-cus/FBMN-Order", id: 1487165614, ownerId: 301684921, releaseActorId: 301684921}`;
 - `sourceSha`: reviewed main SHA; `authorizedRunId`: the exact decimal Actions run ID as a string;
 - `encodedSha256`: SHA-256 of the secret's base64 text;
@@ -44,14 +45,26 @@ groups, Admin activation/discard bypasses and unbound staged effective dates.
 The exact owner publish command authorizes the payload digest, including its date.
 After publish, normal Admin controls remain available.
 
-The protected environment needs an existing Turso platform credential with
-access to read the exact fbmn-order database, create a recovery copy in its group,
-and mint short-lived scoped database tokens. Use FBMN_TURSO_PLATFORM_TOKEN
-in the protected environment. Do not reuse a legacy secret.
-A database JWT alone is insufficient to create a provider backup. Never copy
-the Tân Đô credential into this environment. No credential value is logged.
+Publication uses the existing main-only `fbmn-instance-production`
+environment. Store `FBMN_TURSO_PLATFORM_TOKEN` **only** as an environment
+secret there, never as a repository/organization secret. It needs access to
+read the exact fbmn-order database, create a recovery copy in its group,
+and mint short-lived scoped database tokens. A database JWT alone cannot
+create a provider backup. Do not reuse the Tân Đô credential.
 
-Check validates the entire payload before contacting the provider, exact
+An independent live `check` is optional. For it, provision the separate
+`fbmn-catalog-read` GitHub environment with a custom branch policy allowing
+only main. No additional app deployment or database is created. Its
+`FBMN_CATALOG_READ_TOKEN` must be a short-lived **database-specific read-only**
+JWT issued by Turso, e.g. `turso db tokens create fbmn-order --read-only --expiration 1h`.
+Never put a platform or full-access credential in the read environment.
+The job has no platform credential and cannot mint tokens; Turso enforces
+read-only authorization. Both modes use the existing policy read token
+and protected private payload delivery. The read environment and token
+are not required for publish, which always performs its own live check
+before backup and writes. No credential value is logged.
+
+Both modes validate the entire payload before contacting the provider, exact
 manifest/owner/main CI and independent environment target, then schema receipts,
 foreign keys and catalog identities. Before any mutation, create a dedicated
 recovery copy fbmn-order-cat-backup-<run ID> seeded from the exact production DB,

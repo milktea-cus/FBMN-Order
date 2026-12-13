@@ -7,13 +7,21 @@ import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {baselinePlan,initializeEmptyBaseline} from "./fbmn-baseline.mjs";
-import {decodePayload,desired,readCatalog,catalogDigest,operate,provider} from "./fbmn-catalog-import.mjs";
+import {decodePayload,desired,readCatalog,catalogDigest,operate,provider,readToken} from "./fbmn-catalog-import.mjs";
 
 const plan=baselinePlan();
 const row={line:"NOTEBOOK",groupCode:"FTEST",groupName:"Test",sku:"FBMN-TEST",name:"Test notebook",unit:"Quyển",priceVnd:"1200",retailEnabled:"0",active:"1",theme:"Theme A",themeSku:"BASE-001",themePriceVnd:"",themeActive:"1",packSku:"001",packUnit:"Thùng",unitsPerCarton:"100",packPriceVnd:"120000",packActive:"1",imageKey:"",galleryKeys:"",themeImageKey:"",themeGalleryKeys:"",description:"Test"};
 const payload={format:1,effectiveDate:"2027-01-01",rows:[row,{...row,theme:"Theme B",themeSku:"BASE-002",packSku:"002"}]};
 const now=new Date("2027-01-02T00:00:00+07:00");
 const local=async()=>{const dir=mkdtempSync(join(tmpdir(),"fbmn-cat-test-"));const db=createClient({url:"file:"+join(dir,"db.sqlite")});try{await initializeEmptyBaseline(db,plan);await db.execute("UPDATE npp_access_state SET paused=0,revision=revision+1 WHERE id='local'");return {db,close:()=>{db.close();rmSync(dir,{recursive:true,force:true});}};}catch(e){db.close();rmSync(dir,{recursive:true,force:true});throw e;}};
+test("check credential accepts only an explicit read-only database JWT",()=>{
+ const jwt=claims=>Buffer.from(JSON.stringify({alg:"EdDSA"})).toString("base64url")+"."+Buffer.from(JSON.stringify(claims)).toString("base64url")+".fixture";
+ const ro=jwt({a:"ro",exp:2000000000});
+ assert.equal(readToken(ro),ro);
+ for(const token of [undefined,"","turso_pat_fixture1234567890",jwt({a:"rw"}),jwt({}),jwt({a:"ro",p:{rw:true}}),jwt({a:"ro",permissions:{write:true}}),jwt({a:"ro",access:"full-access"}),"a.eA.b"]){
+  assert.throws(()=>readToken(token),/read_token_missing_or_invalid/);
+ }
+});
 test("private payload format and digest",()=>{
  const raw=JSON.stringify(payload),digest=createHash("sha256").update(raw).digest("hex"),encoded=gzipSync(raw).toString("base64");
  assert.deepEqual(decodePayload(encoded,digest),payload);

@@ -40,6 +40,22 @@ def verify(env, event, get=api):
             and r["id"] == RID and r["ownerId"] == OWNER and r["issue"] == 2
             and r["releaseActorId"] == OWNER and manifest["backend"]["tursoUrl"] == TARGET,
             "catalog instance")
+    # A check uses a distinct main-only environment containing no write credentials.
+    # Verify that it actually exists with the exact branch restriction (GitHub can
+    # otherwise auto-create an unrestricted environment when a job references it).
+    if match[1] == "check":
+        path = "repos/" + REPO + "/environments/fbmn-catalog-read"
+        reader = get(path)
+        protection = reader.get("deployment_branch_policy") or {}
+        require(reader.get("name") == "fbmn-catalog-read"
+                and type(reader.get("id")) is int and reader["id"] > 0
+                and protection.get("custom_branch_policies") is True
+                and protection.get("protected_branches") is False, "catalog read environment")
+        branches = get(path + "/deployment-branch-policies?per_page=100")
+        entries = branches.get("branch_policies", [])
+        require(branches.get("total_count") == 1 and len(entries) == 1
+                and entries[0].get("name") == "main"
+                and entries[0].get("type", "branch") == "branch", "catalog read branch")
     policy = verify_environment("repos/" + REPO, "fbmn-instance-production", get)
     t = policy.get("target") or {}
     # This narrow maintenance command does not change the release-enabled

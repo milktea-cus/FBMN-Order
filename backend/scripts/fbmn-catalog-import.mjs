@@ -201,6 +201,17 @@ export async function operate(client,payload,mode,plan,{expectedCatalogDigest,no
   return report(p);
  }catch(e){if(!committed){try{await tx.rollback();}catch{}}throw e;}finally{tx.close();}
 }
+// Provider-signed database JWTs enforce read-only access on the server.
+// Reject accidentally substituted platform/full-access tokens before connecting.
+// The local claim check is defense in depth, not signature verification; Turso
+// authenticates the JWT and enforces its permissions.
+export function readToken(raw){
+ need(typeof raw==="string"&&raw.length<=8192&&/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(raw),"read_token_missing_or_invalid");
+ let claims;
+ try{claims=JSON.parse(Buffer.from(raw.split(".")[1],"base64url").toString("utf8"));}catch{throw Error("read_token_missing_or_invalid");}
+ need(claims?.a==="ro"&&!Object.hasOwn(claims,"p")&&!Object.hasOwn(claims,"permissions")&&!Object.hasOwn(claims,"access"),"read_token_missing_or_invalid");
+ return raw;
+}
 function platform(raw){
  need(typeof raw==="string"&&raw.length>=24&&raw.length<=8192&&raw.trim()===raw&&/^(?:turso_(?:pat|api)_[A-Za-z0-9_-]{16,}|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.test(raw),"platform_token_missing");
  return raw;
@@ -229,7 +240,7 @@ export async function provider(token,request=fetch){
   const actual=await info(name);need(actual.group===source.group,"provider_backup_mismatch");return actual;
  }};
 }
-const safeCodes=new Set(["payload_missing_or_invalid","payload_invalid","payload_digest","payload_columns","payload_amount","payload_sku","payload_flag","payload_sale_policy","payload_text","payload_duplicate_sku","payload_group_conflict","payload_family_conflict","payload_theme","payload_carton_price","payload_pack_name","group_conflict","sku_conflict","existing_conflict","partial_catalog_conflict","invalid_mode","schema_unverified","npp_state_invalid","npp_paused","before_effective_date","backup_unverified","catalog_changed_since_backup","transaction_readback_failed","postcommit_readback_failed","platform_token_missing","provider_request_failed","provider_target_mismatch","provider_token_invalid","provider_backup_mismatch","policy_refused","payload_transfer_failed"]);
+const safeCodes=new Set(["payload_missing_or_invalid","payload_invalid","payload_digest","payload_columns","payload_amount","payload_sku","payload_flag","payload_sale_policy","payload_text","payload_duplicate_sku","payload_group_conflict","payload_family_conflict","payload_theme","payload_carton_price","payload_pack_name","group_conflict","sku_conflict","existing_conflict","partial_catalog_conflict","invalid_mode","schema_unverified","npp_state_invalid","npp_paused","before_effective_date","backup_unverified","catalog_changed_since_backup","transaction_readback_failed","postcommit_readback_failed","platform_token_missing","read_token_missing_or_invalid","credential_scope_mismatch","provider_request_failed","provider_target_mismatch","provider_token_invalid","provider_backup_mismatch","policy_refused","payload_transfer_failed"]);
 function recheck(env){
  const child={PATH:env.PATH,GITHUB_WORKSPACE:env.GITHUB_WORKSPACE,GITHUB_EVENT_PATH:env.GITHUB_EVENT_PATH,GITHUB_REPOSITORY:env.GITHUB_REPOSITORY,GITHUB_REPOSITORY_ID:env.GITHUB_REPOSITORY_ID,GITHUB_REPOSITORY_OWNER_ID:env.GITHUB_REPOSITORY_OWNER_ID,GITHUB_ACTOR:env.GITHUB_ACTOR,GITHUB_ACTOR_ID:env.GITHUB_ACTOR_ID,GITHUB_REF:env.GITHUB_REF,GITHUB_HEAD_REF:env.GITHUB_HEAD_REF??"",GITHUB_RUN_ATTEMPT:env.GITHUB_RUN_ATTEMPT,GITHUB_EVENT_NAME:env.GITHUB_EVENT_NAME,GITHUB_SHA:env.GITHUB_SHA,GH_TOKEN:env.GH_TOKEN,FBMN_POLICY_READ_TOKEN:env.FBMN_POLICY_READ_TOKEN};
  const r=spawnSync("python3",[env.GITHUB_WORKSPACE+"/infra/instance/catalog_import_policy.py"],{env:child,encoding:"utf8",timeout:120000});
@@ -265,10 +276,21 @@ async function main(env){
  // Validate shape before requesting any provider credential.
  const empty=Object.fromEntries(Object.keys(TABLES).map(t=>[t,[]]));
  desired(payload,empty,command.mode);
- const plan=baselinePlan(),p=await provider(platform(env.FBMN_TURSO_PLATFORM_TOKEN));
- const source=await p.info(DB);
+ const plan=baselinePlan();
  const {createClient}=await import("@libsql/client");
- const ro=createClient({url:URL,authToken:await p.jwt(DB,true)});
+ // The check environment receives no platform credential and cannot mint tokens
+ // or create backups. Publication performs its own independent live preflight.
+ let p,source,authToken;
+ if(command.mode==="check"){
+  need(!env.FBMN_TURSO_PLATFORM_TOKEN,"credential_scope_mismatch");
+  authToken=readToken(env.FBMN_CATALOG_READ_TOKEN);
+ }else{
+  need(command.mode==="publish"&&!env.FBMN_CATALOG_READ_TOKEN,"credential_scope_mismatch");
+  p=await provider(platform(env.FBMN_TURSO_PLATFORM_TOKEN));
+  source=await p.info(DB);
+  authToken=await p.jwt(DB,true);
+ }
+ const ro=createClient({url:URL,authToken});
  let before;
  try{before=await readCatalog(ro,plan);}finally{ro.close();}
  const proposed=desired(payload,before,command.mode);
