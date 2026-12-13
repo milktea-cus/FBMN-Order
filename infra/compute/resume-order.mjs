@@ -29,7 +29,7 @@ export async function resumeOrder(sdk,{recheck,probe,pause=sleep,emit=()=>{}}){
       (v.id===target.version||v.status==='stopped')),'unexpected_version_history');
   const d=value(await sdk.showDeployment({deploymentId:target.version}),'version_read_failed');
   need(d.id===target.version&&d.serviceId===target.serviceId,'version_identity_mismatch');
-  const status=['running','stopped','starting'].includes(d.status)?d.status:'other';
+  const status=['running','stopped','starting','provisioning'].includes(d.status)?d.status:'other';
   emit({status,attached:app.latestDeploymentId===target.version});
   need(status!=='other','version_status_refused');
   return {app,status};

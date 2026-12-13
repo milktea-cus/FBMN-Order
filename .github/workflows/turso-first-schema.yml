@@ -104,6 +104,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Checkout immutable reviewed CI artifact reader
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: milktea-cus/FBMN-Control
+          ref: 098eea729fc34fbf8a0d949e2a1fd19f0c0b1d80
+          path: shared-first-schema
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
@@ -115,13 +122,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}
         run: python3 infra/compute/resume_order_policy.py
+      - name: Retrieve exact tested main CI archive and verify digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node --input-type=module -e 'import {fetchVerifiedApiArchive} from "./shared-first-schema/scripts/fetch-first-schema-ci.mjs"; await fetchVerifiedApiArchive(process.env,"fbmn-order")'
       - name: Resume exact retained Order version using repository OIDC
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          dir="$RUNNER_TEMP/fbmn-resume-sdk"
-          mkdir -p "$dir"
-          npm install --prefix "$dir" --ignore-scripts --no-audit --no-fund --save-exact @prisma/compute-sdk@0.53.0 @prisma/management-api-sdk@1.110.0
+          dir="$RUNNER_TEMP/fbmn-prisma-cli"
+          test -f "$dir/package-lock.json"
+          test -d "$dir/node_modules/@prisma/compute-sdk"
           cp infra/compute/resume-order.mjs "$dir/"
           bun "$dir/resume-order.mjs"

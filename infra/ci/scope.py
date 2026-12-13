@@ -33,7 +33,7 @@ def classify(paths):
         elif path.startswith("backend/"):
             selected.add("backend")
         elif path.startswith("infra/compute/"):
-            if path.endswith(".py"):
+            if path.endswith(".py") or path in ("infra/compute/resume-order.mjs", "infra/compute/resume-order.test.mjs"):
                 selected.add("policy")
             else:
                 selected.add("backend")
