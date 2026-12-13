@@ -5,6 +5,39 @@ from unittest.mock import patch
 import android_release as release
 
 class AndroidReleaseTests(unittest.TestCase):
+    def test_release_api_diagnostics_do_not_expose_response(self):
+        err=release.subprocess.CalledProcessError(1,["gh"],stderr="gh: sensitive-response (HTTP 404)")
+        with patch.object(release,"api",side_effect=err):
+            with self.assertRaisesRegex(ValueError,"^environment_policy_variable_http_404$"):
+                release.release_api("repos/"+release.REPO+"/environments/fbmn-customer-play-production/variables/FBMN_RELEASE_POLICY")
+            with self.assertRaisesRegex(ValueError,"^environment_branch_rules_http_404$"):
+                release.release_api("repos/"+release.REPO+"/environments/fbmn-customer-play-production/deployment-branch-policies?per_page=100")
+        self.assertEqual(release.diagnostic_code(ValueError("Invalid or untrusted instance field: main-only protected environment")),"environment_not_main_only")
+        self.assertEqual(release.diagnostic_code(release.InventoryError("github_http_error",403)),"firebase_github_http_error_http_403")
+        self.assertEqual(release.diagnostic_code(RuntimeError("private raw content"),"customer_environment"),"customer_environment_failed")
+
+    def test_check_command_cannot_authorize_sign_or_configure(self):
+        sha="a"*40
+        env={"GITHUB_SHA":sha,"GITHUB_ACTOR":"milktea-cus","GITHUB_REPOSITORY":release.REPO,
+             "GITHUB_REPOSITORY_ID":"1487165614","GITHUB_REPOSITORY_OWNER_ID":"301684921","GITHUB_ACTOR_ID":"301684921",
+             "GITHUB_REF":"refs/heads/main","GITHUB_RUN_ATTEMPT":"1","GITHUB_EVENT_NAME":"issue_comment"}
+        owner={"id":301684921,"type":"User","login":"milktea-cus"}
+        event={"action":"created","repository":{"id":1487165614,"full_name":release.REPO,"default_branch":"main"},
+               "issue":{"number":2,"state":"open"},"sender":owner,"comment":{"user":owner,"body":"/apk check customer-app "+sha}}
+        with self.assertRaisesRegex(ValueError,"invalid_command"):
+            release.plan_for(env,event)
+        event["comment"]["body"]="/apk publish customer-app "+sha
+        with self.assertRaisesRegex(ValueError,"invalid_command"):
+            release.plan_for(env,event,inspect_only=True)
+
+    def test_read_only_firebase_check_never_writes(self):
+        p={"channel":"customer-app","firebaseEnvironment":"fbmn-customer-play-production","firebaseProject":"fbmn-order",
+           "firebaseApp":"app-id","target":{"applicationId":"vn.fbmn.order"}}
+        with patch.object(release,"read_config",return_value="fixture"), patch.object(release,"resources") as verify, patch.object(release,"write_config") as write:
+            release.verified_firebase(p,write=False)
+            verify.assert_called_once()
+            write.assert_not_called()
+
     def test_origin_and_actual_pinned_signers(self):
         c=release.CONTRACT
         self.assertEqual(c["signerFingerprints"]["admin"],"0f0fd963464a8c92f95d112009e5005e0cd41119d4476327761e088a04d5e177")

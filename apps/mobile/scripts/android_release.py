@@ -5,11 +5,11 @@ prepare is a private install/Play handoff, not a public release or NPP activatio
 import datetime, hashlib, http.client, json, os, pathlib, re, shutil, subprocess, sys, tempfile, urllib.parse, urllib.request, urllib.error, zipfile
 import signer_bootstrap as sb
 from signer_bootstrap import need,child_env,run,json_get,OPENER
-from configure_firebase import write_config
+from configure_firebase import resources,write_config
 from verify_play_bundle import verify_bundle
 from release_policy import api,verify_environment,verify_reviewed_main,preflight,verify_observed_targets,customer_inventory,inventory
 from manifest import load_json,validate_instance,validate_platform
-from firebase_inventory import read_config
+from firebase_inventory import read_config,InventoryError
 ROOT=sb.ROOT
 MOBILE=ROOT/"apps/mobile"
 REPO=sb.REPO
@@ -23,6 +23,66 @@ BUILD_TOOLS="36.0.0"
 RELEASE_USER_AGENT="FBMN-release/1.0"
 CHANNEL=MODE=ORIGIN=PACKAGE=ALIAS=EXPECTED_SIGNER=""
 PLAN=None
+
+# Report only fixed phase names and numeric HTTP statuses; never log API
+# response bodies, command arguments, environment contents or credentials.
+def release_api(path):
+    if "/environments/" in path:
+        phase=("environment_policy_variable" if path.endswith("/variables/FBMN_RELEASE_POLICY")
+               else "environment_branch_rules" if "/deployment-branch-policies?" in path
+               else "environment_metadata")
+    elif "/actions/" in path:
+        phase="reviewed_ci"
+    elif "/collaborators/" in path:
+        phase="owner_permission"
+    else:
+        phase="github_release_identity"
+    try:
+        return api(path)
+    except subprocess.CalledProcessError as error:
+        status=re.search(r"\(HTTP ([1-5][0-9]{2})\)",error.stderr or "")
+        raise ValueError(phase+"_http_"+status[1] if status else phase+"_request_failed") from None
+    except (subprocess.TimeoutExpired,OSError):
+        raise ValueError(phase+"_unavailable") from None
+    except json.JSONDecodeError:
+        raise ValueError(phase+"_invalid_json") from None
+
+
+POLICY_ERRORS={
+    "main-only protected environment":"environment_not_main_only",
+    "exact main deployment branch policy":"environment_branch_rules_mismatch",
+    "environment-scoped release policy":"environment_policy_variable_mismatch",
+    "environment policy read credential missing":"environment_policy_read_token_missing",
+    "protected policy size":"environment_policy_size_invalid",
+    "duplicate protected policy key":"environment_policy_duplicate_key",
+    "protected release policy":"environment_policy_schema_invalid",
+    "protected environment identity":"environment_policy_id_mismatch",
+    "provider inventory shape":"protected_inventory_shape_mismatch",
+    "provider binding mismatch: play":"protected_inventory_play_mismatch",
+    "provider binding mismatch: customerFirebase":"protected_inventory_firebase_mismatch",
+    "provider binding mismatch: routing":"protected_inventory_routing_mismatch",
+}
+
+def diagnostic_code(error, phase="provider_or_build"):
+    if isinstance(error,InventoryError):
+        return "firebase_"+error.code+("_http_"+str(error.status) if error.status else "")
+    if type(error) is ValueError:
+        message=str(error)
+        prefix="Invalid or untrusted instance field: "
+        if message.startswith(prefix):
+            return POLICY_ERRORS.get(message[len(prefix):],phase+"_invalid")
+        if re.fullmatch(r"[a-z][a-z0-9_]{0,80}(?::(?:claim_[a-z_]+|jwks_[a-z_]+|signature|token_format|header|policy|key_import))?",message):
+            return message
+    return phase+"_failed"
+
+def checked(phase,fn,*args,**kwargs):
+    print("FBMN check: "+phase,flush=True)
+    try:
+        result=fn(*args,**kwargs)
+    except Exception as error:
+        raise ValueError(diagnostic_code(error,phase)) from None
+    print("FBMN verified: "+phase,flush=True)
+    return result
 
 def https_origin(value):
     need(isinstance(value,str) and re.fullmatch(r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)+",value)
@@ -50,7 +110,7 @@ def verify_customer_distribution_target(platform, trusted):
     verify_observed_targets(customer_inventory(old),trusted["inventory"])
 
 
-def plan_for(env,event,get=api):
+def plan_for(env,event,get=release_api,*,inspect_only=False):
     sha,actor=env.get("GITHUB_SHA",""),env.get("GITHUB_ACTOR","")
     need(SHA.fullmatch(sha) and env.get("GITHUB_REPOSITORY")==REPO and
          env.get("GITHUB_REPOSITORY_ID")=="1487165614" and env.get("GITHUB_REPOSITORY_OWNER_ID")=="301684921" and
@@ -61,8 +121,12 @@ def plan_for(env,event,get=api):
          repo.get("default_branch")=="main" and issue.get("number")==2 and issue.get("state")=="open" and
          "pull_request" not in issue and all(u.get("id")==301684921 and u.get("type")=="User" and u.get("login")==actor
          for u in (event.get("sender") or {},comment.get("user") or {})),"untrusted_context")
-    found=next(((mode,ch) for mode,ch in (("publish","admin"),("prepare","admin"),("prepare","customer-upload"),("publish","customer-app"))
-                if comment.get("body")=="/apk "+mode+" "+ch+" "+sha),None)
+    commands=(("publish","admin"),("prepare","admin"),("prepare","customer-upload"),("publish","customer-app"))
+    if inspect_only:
+        found=("publish","customer-app") if comment.get("body")=="/apk check customer-app "+sha else None
+    else:
+        found=next(((mode,ch) for mode,ch in commands
+                    if comment.get("body")=="/apk "+mode+" "+ch+" "+sha),None)
     need(found,"invalid_command")
     mode,ch=found;t=CONTRACT["targets"][ch];signer=CONTRACT["signerFingerprints"][ch]
     instance=validate_instance(load_json(ROOT/"config/instance.json"))
@@ -70,7 +134,7 @@ def plan_for(env,event,get=api):
     if ch=="admin":
         need(instance["repository"]=={**CONTRACT["repository"],"issue":2} and instance["instanceId"]==t["instanceId"] and
              instance["admin"]["applicationId"]==t["applicationId"],"instance_mismatch")
-        trusted=verify_environment("repos/"+REPO,"fbmn-instance-production",get)
+        trusted=checked("admin_environment",verify_environment,"repos/"+REPO,"fbmn-instance-production",get)
         if mode=="publish":
             verify_admin_distribution_target(instance,platform,trusted)
         else:
@@ -98,22 +162,22 @@ def plan_for(env,event,get=api):
         customer=platform["customer"];firebase_env="fbmn-customer-play-production"
         need(customer["releaseRepository"]==CONTRACT["repository"] and customer["applicationId"]==t["applicationId"] and
              customer["uploadSignerSha256" if ch=="customer-upload" else "signerSha256"]==signer and customer["distribution"]=="google-play","customer_platform_not_ready")
-        trusted=verify_environment("repos/"+REPO,firebase_env,get)
-        verify_customer_distribution_target(platform,trusted)
+        trusted=checked("customer_environment",verify_environment,"repos/"+REPO,firebase_env,get)
+        checked("customer_protected_target",verify_customer_distribution_target,platform,trusted)
         resolver=https_origin(customer["resolverOrigin"]);relay=https_origin(customer["relayOrigin"])
         need(resolver!=relay and resolver!=platform["control"]["origin"] and relay!=platform["control"]["origin"],"routing_isolation")
         settings={"FBMN_RESOLVER_ORIGIN":resolver,"FBMN_LINK_ORIGIN":resolver,"FBMN_LINK_HOST":urllib.parse.urlsplit(resolver).hostname}
         project,app=customer["firebaseProjectId"],customer["firebaseAppId"]
-    verify_reviewed_main(instance["repository"],env,t["applicationId"] if ch=="admin" else None,get)
+    checked("reviewed_main",verify_reviewed_main,instance["repository"],env,t["applicationId"] if ch=="admin" else None,get)
     need(isinstance(project,str) and re.fullmatch(r"[a-z][a-z0-9-]{1,62}",project) and isinstance(app,str) and
          re.fullmatch(r"1:[0-9]{5,20}:android:[0-9a-f]{8,64}",app),"firebase_identity")
     return {"mode":mode,"channel":ch,"sourceSha":sha,"target":t,"signer":signer,"settings":settings,
             "firebaseProject":project,"firebaseApp":app,"firebaseEnvironment":firebase_env}
 
-def read_plan():
+def read_plan(*,inspect_only=False):
     global CHANNEL,MODE,ORIGIN,PACKAGE,ALIAS,EXPECTED_SIGNER,PLAN
     event=load_json(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]))
-    PLAN=plan_for(os.environ,event)
+    PLAN=plan_for(os.environ,event,inspect_only=inspect_only)
     CHANNEL,MODE=PLAN["channel"],PLAN["mode"]
     ORIGIN,ALIAS,sb.LABEL=TARGETS[CHANNEL]
     PACKAGE=PLAN["target"]["applicationId"]
@@ -162,18 +226,32 @@ def verify_runtime(p):
     else:
         platform=load_json(ROOT/"config/platform.json")
         for key in ("resolverOrigin","relayOrigin"):
-            status,_,_=public_json(platform["customer"][key],"/health")
-            need(status==200,"routing_not_ready")
+            role="resolver" if key=="resolverOrigin" else "relay"
+            status,_,_=checked(role+"_health",public_json,platform["customer"][key],"/health")
+            need(status==200,role+"_not_ready_http_"+str(status))
 
 def recheck():
     plan=read_plan()
     verify_runtime(plan)
 
+def verified_firebase(p,*,write):
+    raw=checked("firebase_config_read",read_config,p["firebaseEnvironment"],os.environ.get("FBMN_POLICY_READ_TOKEN",""))
+    channel="admin" if p["channel"]=="admin" else "customer"
+    identity={"expected_project":p["firebaseProject"],"expected_package":p["target"]["applicationId"],"expected_app_id":p["firebaseApp"]}
+    if write:
+        checked("firebase_identity",write_config,raw,channel,root=MOBILE,**identity)
+    else:
+        checked("firebase_identity",resources,raw,channel,**identity)
+
+def inspect_customer():
+    p=read_plan(inspect_only=True)
+    verify_runtime(p)
+    verified_firebase(p,write=False)
+    print("FBMN Customer release preflight passed (read-only; no build, signing or publication)",flush=True)
+
 def configure():
     p=read_plan();verify_runtime(p)
-    raw=read_config(p["firebaseEnvironment"],os.environ.get("FBMN_POLICY_READ_TOKEN",""))
-    write_config(raw,"admin" if CHANNEL=="admin" else "customer",root=MOBILE,
-                 expected_project=p["firebaseProject"],expected_package=PACKAGE,expected_app_id=p["firebaseApp"])
+    verified_firebase(p,write=True)
     with open(os.environ["GITHUB_ENV"],"a",encoding="utf8") as f:
         for k,v in {"FBMN_ANDROID_CHANNEL":CHANNEL,**p["settings"]}.items():
             need(isinstance(v,str) and "\n" not in v and "\r" not in v,"invalid_build_env")
@@ -509,7 +587,8 @@ def prepare(directory,candidate):
     print("FBMN signed "+CHANNEL+" private artifact verified; not published",flush=True)
 
 def main():
-    need(sys.argv[1:] in (["configure"],["sign"]),"invalid_command")
+    need(sys.argv[1:] in (["configure"],["sign"],["check"]),"invalid_command")
+    if sys.argv[1]=="check":inspect_customer();return
     if sys.argv[1]=="configure":configure();return
     recheck()
     with tempfile.TemporaryDirectory(prefix="fbmn-android-release-") as tmp:
@@ -524,5 +603,5 @@ def main():
 if __name__=="__main__":
     try:main()
     except Exception as error:
-        code=str(error) if type(error) is ValueError and re.fullmatch(r"[a-z][a-z0-9_]{0,80}(?::(?:claim_[a-z_]+|jwks_[a-z_]+|signature|token_format|header|policy|key_import))?",str(error)) else "provider_or_build_failed"
+        code=diagnostic_code(error)
         raise SystemExit("FBMN Android release refused: "+code) from None
