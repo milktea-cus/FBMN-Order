@@ -23,6 +23,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import io.flutter.FlutterInjector
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.OutputStream
 import java.util.UUID
 
 /** Local public invitation artwork, not a new invitation or a credential.
@@ -114,11 +115,13 @@ object CustomerInviteExport {
         return "fbmn-moi-khach-hang-" + UUID.randomUUID().toString() + "." + format
     }
 
+    class SaveCleanupFailure(cause: Throwable) : Exception("Invitation save cleanup failed", cause)
+
     /** Only create fresh app-owned output. Never open or remove an existing
-     * user document. No storage permission or external Activity is needed. */
-    fun saveNew(context: Context, source: File, format: String): String {
+     * user document. Save directly; the share retention quota is irrelevant. */
+    fun saveNew(context: Context, link: String, name: String, format: String): String {
+        require(validLink(link) && validName(name))
         val filename = newFilename(format)
-        require(source.isFile && source.length() in 1..(24L * 1024 * 1024))
         if (Build.VERSION.SDK_INT >= 29) {
             val resolver = context.contentResolver
             val values = ContentValues().apply {
@@ -132,58 +135,70 @@ object CustomerInviteExport {
                 ?: error("Unable to create download")
             try {
                 val output = resolver.openOutputStream(uri, "w") ?: error("Unable to open download")
-                output.use { out -> source.inputStream().use { input -> check(input.copyTo(out) == source.length()) } }
+                output.use { render(context, link, name, format, it) }
                 val complete = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                 check(resolver.update(uri, complete, null, null) == 1)
                 return "Download/FBMN Sales/" + filename
             } catch (failure: Throwable) {
-                try { resolver.delete(uri, null, null) } catch (_: Exception) { /* New pending row remains private. */ }
+                val cleaned = try { resolver.delete(uri, null, null) == 1 } catch (_: Exception) { false }
+                if (!cleaned) throw SaveCleanupFailure(failure)
                 throw failure
             }
         }
-        // API 23–28: private external Downloads is writable without broad
-        // storage permission and visible to file managers on those releases.
-        // Write a fresh temp file first, publish only a completed copy.
         val folder = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             ?: error("Downloads unavailable")
+        return saveLegacy(folder, filename) { render(context, link, name, format, it) }.absolutePath
+    }
+
+    // Reserve a fresh directory rather than a zero-byte final document.
+    // The completed temp file is renamed only inside that new directory.
+    internal fun saveLegacy(folder: File, filename: String, write: (OutputStream) -> Unit): File {
+        require(Regex("^fbmn-moi-khach-hang-[a-f0-9-]{36}\\.(png|pdf)$").matches(filename))
         require(folder.isDirectory || folder.mkdirs())
-        val temporary = File.createTempFile("fbmn-invite-", ".tmp", folder)
+        val destinationFolder = File(folder, filename.substringBeforeLast('.'))
+        require(destinationFolder.mkdir())
+        val temporary = File(destinationFolder, ".pending")
+        val destination = File(destinationFolder, filename)
         try {
-            temporary.outputStream().use { out ->
-                source.inputStream().use { input -> check(input.copyTo(out) == source.length()) }
+            check(temporary.createNewFile())
+            temporary.outputStream().use(write)
+            check(temporary.length() in 1..(24L * 1024 * 1024))
+            check(!destination.exists() && temporary.renameTo(destination))
+            return destination
+        } catch (failure: Throwable) {
+            // Only our temporary file and the fresh empty directory.
+            val cleaned = try {
+                (!temporary.exists() || temporary.delete()) &&
+                    (!destinationFolder.exists() || destinationFolder.delete())
+            } catch (_: Exception) { false }
+            if (!cleaned) throw SaveCleanupFailure(failure)
+            throw failure
+        }
+    }
+
+    private fun render(context: Context, link: String, name: String, format: String, output: OutputStream) {
+        require(validLink(link) && validName(name) && format in setOf("png", "pdf"))
+        val image = poster(context, link, name)
+        try {
+            if (format == "png") {
+                check(image.compress(Bitmap.CompressFormat.PNG, 100, output))
+            } else {
+                val doc = PdfDocument()
+                try {
+                    val page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+                    page.canvas.drawBitmap(image, null, RectF(0f, 0f, 595f, 842f),
+                        Paint(Paint.FILTER_BITMAP_FLAG))
+                    doc.finishPage(page)
+                    doc.writeTo(output)
+                } finally { doc.close() }
             }
-            val destination = File(folder, filename)
-            // Exclusive reservation ensures even an unexpected name collision
-            // cannot overwrite an existing document. Only delete our own file.
-            check(destination.createNewFile())
-            try {
-                check(temporary.renameTo(destination))
-            } catch (failure: Throwable) {
-                destination.delete()
-                throw failure
-            }
-            return destination.absolutePath
-        } finally { temporary.delete() }
+        } finally { image.recycle() }
     }
 
     fun create(context: Context, link: String, name: String, format: String): File {
         require(validLink(link) && validName(name) && format in setOf("png", "pdf"))
         return OrderExport.retain(context.cacheDir, "fbmn-moi-khach-hang.$format") { file ->
-            val image = poster(context, link, name)
-            try {
-                if (format == "png") {
-                    file.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-                } else {
-                    val doc = PdfDocument()
-                    try {
-                        val page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
-                        page.canvas.drawBitmap(image, null, RectF(0f, 0f, 595f, 842f),
-                            Paint(Paint.FILTER_BITMAP_FLAG))
-                        doc.finishPage(page)
-                        file.outputStream().use { doc.writeTo(it) }
-                    } finally { doc.close() }
-                }
-            } finally { image.recycle() }
+            file.outputStream().use { render(context, link, name, format, it) }
         }
     }
 }

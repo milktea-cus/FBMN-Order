@@ -124,18 +124,15 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
                     invitationBusy = true
                     try {
                         invitationExecutor.execute {
-                            val file = try { CustomerInviteExport.create(app, link, name, format) }
-                            catch (_: Exception) { null }
-                            catch (_: OutOfMemoryError) { null }
-                            if (file == null) {
+                            if (action == "shareQr") {
+                                val file = try { CustomerInviteExport.create(app, link, name, format) }
+                                catch (_: Exception) { null }
+                                catch (_: OutOfMemoryError) { null }
                                 main.post {
                                     invitationBusy = false
-                                    result.error("invite_unavailable", null, null)
-                                }
-                            } else if (action == "shareQr") {
-                                main.post {
-                                    invitationBusy = false
-                                    if (!bound || activity.isFinishing || activity.isDestroyed) {
+                                    if (file == null) {
+                                        result.error("invite_unavailable", null, null)
+                                    } else if (!bound || activity.isFinishing || activity.isDestroyed) {
                                         file.parentFile?.deleteRecursively()
                                         result.error("export_cancelled", null, null)
                                     } else {
@@ -156,20 +153,26 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
                                     }
                                 }
                             } else {
-                                // User explicitly requested a new saved file. No destination
-                                // picker, replacement URI, or provider I/O on the order worker.
-                                val location = try { CustomerInviteExport.saveNew(app, file, format) }
+                                // Direct save has no retained-share quota or order-cache lock.
+                                var cleanupFailed = false
+                                val location = try { CustomerInviteExport.saveNew(app, link, name, format) }
+                                catch (_: CustomerInviteExport.SaveCleanupFailure) {
+                                    cleanupFailed = true
+                                    null
+                                }
                                 catch (_: Exception) { null }
                                 catch (_: OutOfMemoryError) { null }
-                                finally { file.parentFile?.deleteRecursively() }
                                 main.post {
                                     invitationBusy = false
                                     if (location != null) {
                                         Toast.makeText(app, "Đã lưu: " + location, Toast.LENGTH_LONG).show()
                                         result.success(null)
                                     } else {
-                                        Toast.makeText(app, "Không thể lưu mã QR.", Toast.LENGTH_SHORT).show()
-                                        result.error("invite_unavailable", null, null)
+                                        val message = if (cleanupFailed)
+                                            "Lưu QR thất bại; hệ thống chưa dọn được tệp tạm. Kiểm tra thư mục tải xuống."
+                                        else "Không thể lưu mã QR."
+                                        Toast.makeText(app, message, Toast.LENGTH_LONG).show()
+                                        result.error(if (cleanupFailed) "invite_cleanup_failed" else "invite_unavailable", null, null)
                                     }
                                 }
                             }

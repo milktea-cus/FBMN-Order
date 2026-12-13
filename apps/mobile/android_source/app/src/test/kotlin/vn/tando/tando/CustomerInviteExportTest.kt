@@ -37,6 +37,33 @@ class CustomerInviteExportTest {
         assertTrue(runCatching { CustomerInviteExport.newFilename("../png") }.isFailure)
     }
 
+    @Test fun legacySavePublishesOnlyCompleteNewFilesWithoutShareCache() {
+        val folder = java.nio.file.Files.createTempDirectory("fbmn-invite-save").toFile()
+        try {
+            val name = CustomerInviteExport.newFilename("png")
+            val expected = java.io.File(java.io.File(folder, name.substringBeforeLast('.')), name)
+            val saved = CustomerInviteExport.saveLegacy(folder, name) { output ->
+                assertFalse(expected.exists())
+                output.write(byteArrayOf(1, 2, 3))
+                assertFalse(expected.exists())
+            }
+            assertEquals(expected, saved)
+            assertArrayEquals(byteArrayOf(1, 2, 3), saved.readBytes())
+            assertTrue(runCatching {
+                CustomerInviteExport.saveLegacy(folder, name) { it.write(4) }
+            }.isFailure)
+            assertArrayEquals(byteArrayOf(1, 2, 3), saved.readBytes())
+            val failed = CustomerInviteExport.newFilename("pdf")
+            assertTrue(runCatching {
+                CustomerInviteExport.saveLegacy(folder, failed) {
+                    it.write(7)
+                    error("simulated write failure")
+                }
+            }.isFailure)
+            assertFalse(java.io.File(folder, failed.substringBeforeLast('.')).exists())
+        } finally { folder.deleteRecursively() }
+    }
+
     @Test fun onlyBoundedPublicLinksAndNames() {
         for (invalid in listOf(null, "", "http://links.example.com/npp/ABC", "https://links.example.com/npp/ABC?x=1",
             "https://user@links.example.com/npp/ABC", "https://links.example.com/npp/../ABC")) {
