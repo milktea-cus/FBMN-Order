@@ -183,7 +183,11 @@ jobs:
         with:
           node-version: '22'
       - name: Compile Customer Web with self-hosted engine (no deployment)
-        run: flutter build web --release --pwa-strategy=none --no-web-resources-cdn -t lib/main_customer.dart
+        run: |
+          image_origin="$(python3 -c 'import json; print(json.load(open("../../config/instance.json"))["cloudflare"]["imageOrigin"])')"
+          [[ "$image_origin" =~ ^https://[a-z0-9.-]+\.workers\.dev$ ]]
+          flutter build web --release --pwa-strategy=none --no-web-resources-cdn -t lib/main_customer.dart --dart-define="FBMN_IMAGE_ORIGIN=$image_origin"
+          grep -Fq -- "$image_origin" build/web/main.dart.js
       - name: Package versioned Customer PWA (local only)
         run: |
           if ! command -v convert >/dev/null; then

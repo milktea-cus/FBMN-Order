@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {handler} from './worker.mjs';
 const jpeg=Uint8Array.from([255,216,255,224,0,2,255,217]);
-function setup(role='ADMIN',status=200,renewed,adminRole='OWNER'){
+function setup(role='ADMIN',status=200,renewed,adminRole='OWNER',denial){
  const objects=new Map();
  const bucket={
    async put(key,bytes,opts){
@@ -21,7 +21,7 @@ function setup(role='ADMIN',status=200,renewed,adminRole='OWNER'){
    assert.equal(url,'https://api.example.invalid/api/v1/admin/image-upload-session');
    assert.equal(init.redirect,'manual');
    assert.equal(init.headers.Authorization,'Bearer admin.signed');
-   return Response.json({user:{role,adminRole}},{status,headers:renewed===undefined?{}:{'x-tando-session':renewed}});
+   return Response.json(denial?{error:denial}:{user:{role,adminRole}},{status,headers:renewed===undefined?{}:{'x-tando-session':renewed}});
  });
  const call=(path,method='GET',body,headers={})=>app(new Request('https://images.invalid'+path,{method,headers,body}),{IMAGES:bucket,FBMN_API_ORIGIN:'https://api.example.invalid',FBMN_WEB_ORIGIN:'https://app.example.invalid'});
  const upload=(bytes=jpeg,overrides={})=>call('/v1/images','POST',bytes,{
@@ -77,6 +77,21 @@ test('renewal is returned only after admin authorization, never on public reads'
  }
 });
 
+test('paused upload preserves only validated session renewal without writing R2',async()=>{
+ for(const [token,denial,code,expected] of [
+  ['renewed.signed','npp_paused','npp_paused','renewed.signed'],
+  [undefined,'npp_paused','npp_paused',null],
+  ['invalid token','npp_paused','auth_unavailable',null],
+  ['renewed.signed','other_error','auth_unavailable',null],
+ ]){
+  const {upload,objects}=setup('ADMIN',503,token,'OWNER',denial);
+  const response=await upload();
+  assert.equal(response.status,503);
+  assert.deepEqual(await response.json(),{error:code});
+  assert.equal(response.headers.get('x-tando-session'),expected);
+  assert.equal(objects.size,0);
+ }
+});
 test('production PWA can decode public JPEGs without granting browser uploads',async()=>{
  const {upload,call,calls,objects}=setup();
  const saved=await upload();

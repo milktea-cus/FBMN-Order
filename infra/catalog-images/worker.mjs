@@ -59,9 +59,14 @@ async function admin(req,transport,api) {
       } catch { /* retain the safe status */ }
       return {status:res.status,code};
     }
-    if(res.status===503){
+    if(res.status===503&&!res.redirected){
       let code='auth_unavailable';
       try{if((await res.json())?.error==='npp_paused')code='npp_paused';}catch{}
+      if(code==='npp_paused'){
+        const renewed=res.headers.get('x-tando-session');
+        if(renewed!==null&&!TOKEN.test(renewed))return {status:503,code:'auth_unavailable'};
+        return {status:503,code,renewed:renewed??undefined};
+      }
       return {status:503,code};
     }
     if(res.status!==200 || res.redirected) {await res.body?.cancel();return {status:503,code:'auth_unavailable'};}
