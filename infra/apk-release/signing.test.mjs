@@ -157,6 +157,10 @@ test('direct Customer APK publishes only the pinned app signer, exact channel an
  const manifest={schema:1,app:'customer-app',channel:'customer-app',packageName:p.applicationId,versionCode:28,versionName:'0.1.20',minSupportedVersionCode:1,size:bytes.length,sha256:digest,signerSha256:fixture.signerSha256,objectKey:'customer-app/releases/28/fbmn-customer-app.apk',notes:'FBMN Order',releasedAt:'2026-12-12T00:00:00.000Z'};
  const promote=async m=>{const raw=JSON.stringify(m);return h(new Request(p.origin+prefix+'/promote',{method:'POST',headers:{'content-length':String(new TextEncoder().encode(raw).length),'x-candidate-sha256':candidate},body:raw}),e);};
  assert.equal((await promote({...manifest,signerSha256:signerFingerprints['customer-upload']})).status,400);
+ // Temporary Customer distribution has no forced minimum-version policy.
+ // Reject a value that would strand all future supported release commands.
+ assert.equal((await promote({...manifest,minSupportedVersionCode:28})).status,400);
+ assert.equal(await e.RELEASES.head('customer-app/latest.json'),null);
  assert.equal((await promote(manifest)).status,200);
  const serve={...p,mode:'serve',authorizedRunId:null},pub=handler(serve,async()=>null);
  assert.equal((await pub(req(serve,path),e)).status,403);

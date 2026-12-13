@@ -15,6 +15,7 @@ export function validateManifest(m,ch,v,policy) {
     m.packageName === policy.applicationId && m.signerSha256 === signerFingerprint(policy) && validCode(v) && m.versionCode === v &&
     typeof m.versionName === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+(?:[-.][A-Za-z0-9.-]+)?$/.test(m.versionName) &&
     m.versionName.length <= 64 && validCode(m.minSupportedVersionCode) && m.minSupportedVersionCode <= v &&
+    (ch!=='customer-app'||m.minSupportedVersionCode===1) &&
     Number.isSafeInteger(m.size) && m.size > 0 && m.size <= MAX_APK &&
     typeof m.sha256 === 'string' && HASH.test(m.sha256) && typeof m.signerSha256 === 'string' && HASH.test(m.signerSha256) &&
     m.objectKey === apkKey(ch,v) && typeof m.notes === 'string' && m.notes.length >= 1 && m.notes.length <= 2000 &&
