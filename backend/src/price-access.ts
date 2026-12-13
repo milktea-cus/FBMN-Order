@@ -51,7 +51,7 @@ export async function requireCustomerPrice(tx:Tx,customerId:string){
 // fields at every nesting depth, including variants, carton and home ranges.
 // Descriptions may contain imported price text, so suppress them until approved.
 const priceFields=new Set(["priceVnd","minPriceVnd","maxPriceVnd","priceOverrideVnd",
-  "sellableMinPriceVnd","sellableMaxPriceVnd","matchedPriceVnd"]);
+  "sellableMinPriceVnd","sellableMaxPriceVnd","matchedPriceVnd","unitPriceVnd","minUnitPriceVnd","maxUnitPriceVnd"]);
 function hide(value:unknown):unknown{
   if(Array.isArray(value))return value.map(hide);
   if(value!==null&&typeof value==="object"){

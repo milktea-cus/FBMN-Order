@@ -42,7 +42,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: milktea-cus/FBMN-Control
-          ref: b60c5048eb9f27b328796ace0fb3fcc841075154
+          ref: 22f0d649bf575e6463a5b91428baec92b6ab0194
           path: shared-first-schema
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -116,7 +116,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: milktea-cus/FBMN-Control
-          ref: b60c5048eb9f27b328796ace0fb3fcc841075154
+          ref: 22f0d649bf575e6463a5b91428baec92b6ab0194
           path: shared-first-schema
           persist-credentials: false
       - name: Test reviewed Order schema and actual production API artifact (local only)

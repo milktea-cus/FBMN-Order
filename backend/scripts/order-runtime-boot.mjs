@@ -4,7 +4,7 @@
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {createClient} from '@libsql/client/web';
-import {validatePlan,runtimeConfig,schemaQuery,canonical} from './first-schema-core.mjs';
+import {validatePlan,runtimeConfig,schemaQuery,canonical,previousOrderPricePlan} from './first-schema-core.mjs';
 const require=createRequire(import.meta.url);
 const {readPublicProfile,applyPublicProfile}=require('./dist/src/public-runtime.js');
 const {readConfig,readImageOrigin}=require('./dist/src/config.js');
@@ -20,7 +20,7 @@ const fail=()=>Error('order_runtime_refused');
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export function orderPlan(raw){
  const p=validatePlan(raw);
- if(p.instance!=='fbmn-order'||p.sha256!==expectedSchema)throw fail();
+ if(p.instance!=='fbmn-order'||previousOrderPricePlan(p).sha256!==expectedSchema)throw fail();
  return p;
 }
 export async function verifyExistingOrderSchema(client,raw){

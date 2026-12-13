@@ -1,0 +1,1 @@
+ALTER TABLE "products" ADD COLUMN "showUnitPrice" BOOLEAN NOT NULL DEFAULT true;

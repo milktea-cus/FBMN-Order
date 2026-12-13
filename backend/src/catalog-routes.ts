@@ -6,7 +6,7 @@ import { authenticatedAccount, type Account } from "./accounts";
 import { priceProjection, requirePriceApproval, supportsHiddenPrices, userPriceAccess } from "./price-access";
 import { ApiError, NeonAuth, checkOrigin, sessionToken } from "./neon-auth";
 import { json, keys, field, optionalField } from "./request-fields";
-import {retailAllowed,allowedPackUnit} from "./sale-policy";
+import {retailAllowed,allowedPackUnit,maxSalePrice} from "./sale-policy";
 import {assertCurrentAdmin,assertNppRunning} from "./admin-access";
 import {assertLegacyProductEdit,listPacks,stagePack,editPack,discardPack,hasPackSchema,catalogPacks,groupedSearchPageIds,loadPackLinks,packImage} from "./product-packs";
 
@@ -52,7 +52,7 @@ export const groupSelect = {id:true,name:true,code:true,line:true,active:true,so
 const includes = {details:true,variants:{orderBy:[{sortOrder:"asc"},{id:"asc"}]},group:{select:groupSelect}} satisfies Prisma.ProductInclude;
 type Item = Prisma.ProductGetPayload<{include:typeof includes}>;
 export const summarySelect={id:true,groupId:true,sku:true,name:true,unit:true,active:true,imageKey:true,priceVnd:true,
-  retailEnabled:true,group:{select:{name:true,code:true,line:true,active:true}},variants:{select:{active:true,priceVnd:true}}} satisfies Prisma.ProductSelect;
+  retailEnabled:true,showUnitPrice:true,group:{select:{name:true,code:true,line:true,active:true}},variants:{select:{active:true,priceVnd:true}}} satisfies Prisma.ProductSelect;
 type SummaryItem=Prisma.ProductGetPayload<{select:typeof summarySelect}>;
 const searchIndexSelect={...summarySelect,
   variants:{select:{id:true,active:true,priceVnd:true,sku:true,value1:true,value2:true,imageKey:true},
@@ -110,16 +110,29 @@ function galleryView(json:string){
 function variantRetail(product:SummaryItem,v:{active:boolean;priceVnd:bigint|null}){
   return product.active&&product.group.active&&v.active&&retailAllowed(product,v.priceVnd??product.priceVnd);
 }
+// Reference prices are presentation-only. Never change the purchasable SKU/unit.
+function visibleUnitPrice(product:SummaryItem,variant?:{active:boolean;priceVnd:bigint|null}){
+  const price=variant?.priceVnd??product.priceVnd;
+  return product.active&&product.group.active&&(!variant||variant.active)&&
+    (retailAllowed(product,price)||(product.showUnitPrice&&price>0n&&price<=maxSalePrice));
+}
 export function presentSummary(product:SummaryItem,admin:boolean) {
   const active=product.active&&product.group.active;
   const retailPrices=product.variants.length?product.variants.filter(v=>variantRetail(product,v)).map(v=>v.priceVnd??product.priceVnd):
     active&&retailAllowed(product,product.priceVnd)?[product.priceVnd]:[];
   const prices=admin?(product.variants.length?product.variants.map(v=>v.priceVnd??product.priceVnd):[product.priceVnd]):retailPrices;
+  const unitPrices=admin?prices:product.variants.length
+    ?product.variants.filter(v=>visibleUnitPrice(product,v)).map(v=>v.priceVnd??product.priceVnd)
+    :visibleUnitPrice(product)?[product.priceVnd]:[];
+  const minUnit=unitPrices.length?Number(unitPrices.reduce((a,b)=>a<b?a:b)):null;
+  const maxUnit=unitPrices.length?Number(unitPrices.reduce((a,b)=>a>b?a:b)):null;
   const min=prices.length?prices.reduce((a,b)=>a<b?a:b):null;
   const max=prices.length?prices.reduce((a,b)=>a>b?a:b):null;
   return {id:product.id,groupId:product.groupId,groupName:product.group.name,groupCode:product.group.code,productLine:product.group.line,
     sku:product.sku,name:product.name,unit:product.unit,active:product.active,imageKey:publicImage(product.imageKey),
-    retailEnabled:product.retailEnabled,retailOrderable:retailPrices.length>0,
+    retailEnabled:product.retailEnabled,showUnitPrice:product.showUnitPrice,retailOrderable:retailPrices.length>0,
+    minUnitPriceVnd:minUnit,maxUnitPriceVnd:maxUnit,
+    unitPriceVnd:admin||(!product.variants.length&&visibleUnitPrice(product))?Number(product.priceVnd):null,
     priceVnd:admin||retailPrices.length?Number(product.priceVnd):null,minPriceVnd:min===null?null:Number(min),maxPriceVnd:max===null?null:Number(max),
     hasVariants:product.variants.length>0};
 }
@@ -130,6 +143,7 @@ function present(product:Item,admin:boolean,detail:boolean) {
       optionName2:product.details?.optionName2??null,variants:variants.map(v=>({
         id:v.id,sku:v.sku,value1:v.value1,value2:v.value2,active:v.active,sortOrder:v.sortOrder,imageKey:publicImage(v.imageKey),galleryKeys:galleryView(v.galleryJson),
         retailOrderable:variantRetail(product,v),
+        unitPriceVnd:admin||visibleUnitPrice(product,v)?Number(v.priceVnd??product.priceVnd):null,
         priceOverrideVnd:(admin||variantRetail(product,v))&&v.priceVnd!==null?Number(v.priceVnd):null,
         priceVnd:admin||variantRetail(product,v)?Number(v.priceVnd??product.priceVnd):null,
       }))}:{})};
@@ -147,7 +161,7 @@ export function withCatalogPacks<T extends {id:string;retailOrderable:boolean;mi
 }
 
 function parseProduct(body:Record<string,unknown>, editing:boolean) {
-  keys(body,["groupId","sku","name","unit","priceVnd","active","description","optionName1","optionName2","variants","imageKey","galleryKeys","retailEnabled"]);
+  keys(body,["groupId","sku","name","unit","priceVnd","active","description","optionName1","optionName2","variants","imageKey","galleryKeys","retailEnabled","showUnitPrice"]);
   const optionName1=optionalField(body,"optionName1",40)??null;
   const optionName2=optionalField(body,"optionName2",40)??null;
   if(optionName2 && (!optionName1 || optionName1===optionName2)) throw new ApiError(400,"invalid_field");
@@ -165,8 +179,9 @@ function parseProduct(body:Record<string,unknown>, editing:boolean) {
   // The original schema allowed arbitrary SKU spelling. Updates must echo
   // the exact stored string, not pass it through the new-SKU normalizer.
   if(body.retailEnabled!==undefined&&typeof body.retailEnabled!=="boolean")throw new ApiError(400,"invalid_field");
+  if(body.showUnitPrice!==undefined&&typeof body.showUnitPrice!=="boolean")throw new ApiError(400,"invalid_field");
   const product={groupId:id(body,"groupId"),sku:editing?field(body,"sku",65536,0,false):sku(body),name:field(body,"name",160),
-    unit:field(body,"unit",40),priceVnd:price(body.priceVnd),active:active(body),imageKey:imageKey(body),retailEnabled:body.retailEnabled as boolean|undefined};
+    unit:field(body,"unit",40),priceVnd:price(body.priceVnd),active:active(body),imageKey:imageKey(body),retailEnabled:body.retailEnabled as boolean|undefined,showUnitPrice:body.showUnitPrice as boolean|undefined};
   const all=[product.sku,...variants.map(v=>v.sku)];
   if(new Set(all.map(canonicalSku)).size!==all.length) throw new ApiError(400,"duplicate_sku");
   if(new Set(variants.map(v=>JSON.stringify([v.value1.toLowerCase(),v.value2.toLowerCase()]))).size!==variants.length ||
@@ -512,6 +527,7 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
             id:v.id,sku:v.sku,value1:v.value1,value2:v.value2,active:v.active,
             retailOrderable:variantRetail(p,v),imageKey:publicImage(v.imageKey),
             priceVnd:admin||variantRetail(p,v)?Number(v.priceVnd??p.priceVnd):null,
+            unitPriceVnd:admin||visibleUnitPrice(p,v)?Number(v.priceVnd??p.priceVnd):null,
           }))};
         const size=Buffer.byteLength(JSON.stringify(item),"utf8")+1;
         if(bytes+size>searchIndexBudget) break;

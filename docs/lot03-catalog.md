@@ -15,3 +15,10 @@ line,groupCode,groupName,sku,name,unit,priceVnd,retailEnabled,active,theme,theme
 Mỗi dòng chứa một sản phẩm đơn hoặc một chủ đề thực. Nếu nhiều chủ đề, lặp đúng thông tin nhóm/sản phẩm chung, mỗi chủ đề có SKU khác; để trống các cột theme nếu không có phân loại. themePriceVnd trống dùng giá chung. Cột bật/tắt dùng 1/0. Có pack thì điền đủ packSku, packUnit, unitsPerCarton, packPriceVnd, packActive; không có thì để trống toàn bộ. Gallery chứa image key JPEG đã upload, phân cách bằng |. Dùng số nguyên VND không dấu phân cách; tối đa 40 dòng/256 KB, 80 image key khác nhau. Không hỗ trợ xuống dòng trong ô. SKU hiện có cập nhật qua quản lý sản phẩm/nhập giá; không dùng catalog import để sửa dữ liệu cũ.
 
 Không có dữ liệu thật, migration production hay release APK trong LOT 03.
+
+
+## Giá hiển thị và đơn vị đặt hàng (13/12/2026)
+
+- `showUnitPrice` là công tắc theo sản phẩm trong Admin, mặc định bật. Khi không bán lẻ, giá đơn vị gốc/chủ đề có thể hiển thị tham khảo. Đơn vị có thể đặt mua luôn có giá bán đối với khách đã duyệt xem giá. Giá gốc và giá quy cách độc lập, không tự nhân/chia.
+- Tập Vở chỉ đặt thùng; VPP giữ quyền bán lẻ và quy cách hiện có. `unitPriceVnd`, `minUnitPriceVnd`, `maxUnitPriceVnd` là trường hiển thị riêng, không dùng cho checkout. Giá thùng hiển thị đúng một lần trên danh sách, đặt nhanh, nổi bật và chi tiết từng chủ đề. Khách chưa được duyệt giá và snapshot offline không nhận giá mới.
+- Migration additive duy nhất thêm `products.showUnitPrice` mặc định true; không sửa giá, SKU, sản phẩm hoặc đơn cũ. Áp dụng qua rollout Order của Control sau backup xác minh; backend trước Admin/Customer/PWA.
