@@ -24,7 +24,7 @@ test("exact workflow can read private input, no caching or public disclosure",as
  assert.equal((await handle(req(token()),{...env,FBMN_CATALOG_PAYLOAD:"d3Jvbmc="},fetcher)).status,503);
 });
 test("different run, SHA, actor, workflow, expiry, signature refuse",async()=>{
- for(const c of [{...claims,run_id:"124"},{...claims,actor_id:"1"},{...claims,workflow_ref:workflow.replace("catalog-import","apk-release")},{...claims,sha:"b".repeat(40)},{...claims,exp:now-1}]){
+ for(const c of [{...claims,run_id:"124"},{...claims,actor_id:"1"},{...claims,workflow_ref:workflow.replace("catalog-import","apk-release")},{...claims,sha:"b".repeat(40),workflow_sha:"b".repeat(40)},{...claims,exp:now-1}]){
   assert.equal(claimsAllowed(c,policy),false);
   assert.equal((await handle(req(token(c)),env,fetcher)).status,403);
  }

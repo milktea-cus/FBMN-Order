@@ -2,7 +2,6 @@
 // or provider credential/data logging. Existing business/API paths are unchanged.
 import {createHash} from "node:crypto";
 import {gunzipSync} from "node:zlib";
-import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {spawnSync} from "node:child_process";
 import {baselinePlan,inspectBaseline} from "./fbmn-baseline.mjs";
@@ -53,8 +52,8 @@ export async function snapshot(db){
 }
 export const catalogDigest=s=>hash(JSON.stringify(s));
 export function desired(payload,current,mode){
- need(["check","stage","publish"].includes(mode),"invalid_mode");
- const groups=new Map(),families=new Map(),codes=new Set(),packCodes=new Set();
+ need(["check","publish"].includes(mode),"invalid_mode");
+ const groups=new Map(),families=new Map(),codes=new Set();
  const reserve=s=>{need(!codes.has(s),"payload_duplicate_sku");codes.add(s);};
  const desired=Object.fromEntries(Object.keys(TABLES).map(t=>[t,[]]));
  for(const row of payload.rows){
@@ -81,7 +80,7 @@ export function desired(payload,current,mode){
    child={id:id("variant",ts),sku:ts,value1:row.theme,value2:"",priceVnd:row.themePriceVnd?amount(row.themePriceVnd):null,imageKey:null,galleryJson:"[]",active:1,sortOrder:f.children.length};
    f.children.push(child);
   }else need([row.themeSku,row.themePriceVnd,row.themeActive].every(x=>x===""),"payload_theme");
-  const ps=sku(row.packSku);reserve(ps);packCodes.add(ps);
+  const ps=sku(row.packSku);reserve(ps);
   const count=amount(row.unitsPerCarton,1,1_000_000),price=amount(row.packPriceVnd);
   need(price===(child?.priceVnd??basePrice)*count,"payload_carton_price");
   const name=[parent.name,child?.value1].filter(Boolean).join(" · ");
@@ -106,7 +105,7 @@ export function desired(payload,current,mode){
   for(const c of f.children)desired.product_variants.push({...c,productId:pid});
   for(const c of f.packs){
    // Same carton representation as stagePack in product-packs.ts.
-   desired.products.push(makeProduct(c.id,g,c.sku,c.name,"Thùng",c.priceVnd,1,mode==="publish"?1:0));
+   desired.products.push(makeProduct(c.id,g,c.sku,c.name,"Thùng",c.priceVnd,1,1));
    desired.product_packs.push({cartonProductId:c.id,baseProductId:pid,baseVariantId:c.baseVariantId,unitsPerCarton:c.unitsPerCarton});
   }
  }
@@ -117,7 +116,7 @@ export function desired(payload,current,mode){
   const key=canon(r.sku);if(!codes.has(key))continue;
   const owners=skuOwners.get(key)??[];owners.push([t,r.id]);skuOwners.set(key,owners);
  }
- const inserts={},activate=[];
+ const inserts={};
  let present=0,missing=0;
  for(const table of Object.keys(TABLES)){
   const old=new Map(current[table].map(r=>[r[PK[table]],r]));
@@ -130,13 +129,8 @@ export function desired(payload,current,mode){
    }
    if(!prior){inserts[table].push(row);if(table!=="product_groups")missing++;continue;}
    if(table!=="product_groups")present++;
-   const comparable={...row};
-   if(table==="products"&&packCodes.has(row.sku)){
-    need(Number(prior.active)===0||Number(prior.active)===1,"existing_conflict");
-    comparable.active=Number(prior.active);
-    if(mode==="publish"&&Number(prior.active)===0)activate.push(row.id);
-   }
-   need(equal(normal(prior,TABLES[table]),comparable),"existing_conflict");
+   // An exact retry is harmless. Never reopen a stopped carton or modify any existing row.
+   need(equal(normal(prior,TABLES[table]),row),"existing_conflict");
   }
  }
  need(!present||!missing,"partial_catalog_conflict");
@@ -147,10 +141,10 @@ export function desired(payload,current,mode){
   const links=new Set(desired.product_packs.map(v=>v.cartonProductId));
   need(current.product_variants.every(v=>!parents.has(v.productId)||variants.has(v.id))&&current.product_packs.every(v=>!parents.has(v.baseProductId)||links.has(v.cartonProductId)),"existing_conflict");
  }
- return {inserts,activate,groups:groups.size,families:families.size,variants:desired.product_variants.length,cartons:desired.product_packs.length};
+ return {inserts,groups:groups.size,families:families.size,variants:desired.product_variants.length,cartons:desired.product_packs.length};
 }
-const pending=p=>Object.values(p.inserts).reduce((n,a)=>n+a.length,0)+p.activate.length;
-const report=p=>({groups:p.groups,families:p.families,variants:p.variants,cartons:p.cartons,newRows:Object.values(p.inserts).reduce((n,a)=>n+a.length,0),activate:p.activate.length});
+const pending=p=>Object.values(p.inserts).reduce((n,a)=>n+a.length,0);
+const report=p=>({groups:p.groups,families:p.families,variants:p.variants,cartons:p.cartons,newRows:Object.values(p.inserts).reduce((n,a)=>n+a.length,0)});
 async function checkSchema(db,plan){need((await inspectBaseline(db,plan)).state==="INITIALIZED","schema_unverified");}
 export async function readCatalog(client,plan){
  const tx=await client.transaction("read");
@@ -170,12 +164,11 @@ function statements(p,now){
    out.push({sql:"INSERT INTO "+table+" ("+cols.join(",")+") VALUES "+batch.map(()=>marks).join(","),args:batch.flatMap(r=>cols.map(k=>k==="createdAt"||k==="updatedAt"?now:r[k]))});
   }
  }
- for(const productId of p.activate)out.push({sql:"UPDATE products SET active=1,updatedAt=? WHERE id=? AND active=0",args:[now,productId]});
  return out;
 }
 export async function operate(client,payload,mode,plan,{expectedCatalogDigest,now=new Date()}={}){
- need(mode==="stage"||mode==="publish","invalid_mode");
- if(mode==="publish")need(now.getTime()>=Date.parse(payload.effectiveDate+"T00:00:00+07:00"),"before_effective_date");
+ need(mode==="publish","invalid_mode");
+ need(now.getTime()>=Date.parse(payload.effectiveDate+"T00:00:00+07:00"),"before_effective_date");
  need(SHA.test(expectedCatalogDigest??""),"backup_unverified");
  const tx=await client.transaction("write");let committed=false;
  try{
@@ -238,9 +231,16 @@ async function privatePayload(env){
  need(r.ok,"payload_transfer_failed");
  const jwt=(await r.json()).value;
  need(typeof jwt==="string"&&jwt.length<=12000,"payload_transfer_failed");
- const response=await fetch("https://fbmn-catalog-input.milktea-cus.workers.dev/v1/payload",{redirect:"error",signal:AbortSignal.timeout(20000),headers:{Authorization:"Bearer "+jwt}});
- need(response.ok,"payload_transfer_failed");
- return (await response.text()).trim();
+ // Operator can bind the exact run ID after dispatch. Only wait on the
+ // fixed private input endpoint, and only for a bounded authorization window.
+ const deadline=Date.now()+120000;
+ do{
+  const response=await fetch("https://fbmn-catalog-input.milktea-cus.workers.dev/v1/payload",{redirect:"error",signal:AbortSignal.timeout(10000),headers:{Authorization:"Bearer "+jwt}});
+  if(response.ok)return (await response.text()).trim();
+  if(response.status!==403&&response.status!==503)break;
+  await new Promise(resolve=>setTimeout(resolve,5000));
+ }while(Date.now()<deadline);
+ throw Error("payload_transfer_failed");
 }
 async function main(env){
  const command=recheck(env);

@@ -19,24 +19,33 @@ test("private payload format and digest",()=>{
  assert.deepEqual(decodePayload(encoded,digest),payload);
  assert.throws(()=>decodePayload(encoded,"0".repeat(64)),/payload_digest/);
 });
-test("stage creates proper links, publish only after effective date, repeat is idempotent",async()=>{
+test("check is read-only, publish only on effective date, exact retry never changes data",async()=>{
  const {db,close}=await local();
  try{
   const before=await readCatalog(db,plan);
-  const staged=await operate(db,payload,"stage",plan,{expectedCatalogDigest:catalogDigest(before),now:new Date("2026-12-13")});
-  assert.equal(staged.cartons,2);
-  let snap=await readCatalog(db,plan);
+  assert.equal(desired(payload,before,"check").cartons,2);
+  assert.deepEqual(await readCatalog(db,plan),before);
+  await assert.rejects(operate(db,payload,"stage",plan,{expectedCatalogDigest:catalogDigest(before),now}),/invalid_mode/);
+  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(before),now:new Date("2026-12-31T23:59:59+07:00")}),/before_effective_date/);
+  assert.deepEqual(await readCatalog(db,plan),before);
+  const published=await operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(before),now:new Date("2027-01-01T00:00:00+07:00")});
+  assert.equal(published.cartons,2);
+  const snap=await readCatalog(db,plan);
   assert.equal(snap.products.length,3);assert.equal(snap.product_variants.length,2);assert.equal(snap.product_packs.length,2);
-  assert.equal(snap.products.find(p=>p.sku==="FBMN-TEST").retailEnabled,0);
-  assert.equal(snap.products.find(p=>p.sku==="001").active,0);
-  assert.equal(snap.products.find(p=>p.sku==="001").priceVnd,120000);
-  const repeated=await operate(db,payload,"stage",plan,{expectedCatalogDigest:catalogDigest(snap),now});
-  assert.equal(repeated.newRows,0);
-  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(snap),now:new Date("2026-12-13")}),/before_effective_date/);
-  const published=await operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(snap),now});
-  assert.equal(published.activate,2);snap=await readCatalog(db,plan);
-  assert.equal(snap.products.find(p=>p.sku==="001").active,1);
-  assert.equal(snap.product_packs[0].unitsPerCarton,100);
+  const parent=snap.products.find(p=>p.sku==="FBMN-TEST");
+  assert.equal(parent.retailEnabled,0);
+  for(const [cartonSku,themeSku] of [["001","BASE-001"],["002","BASE-002"]]){
+   const carton=snap.products.find(p=>p.sku===cartonSku),variant=snap.product_variants.find(p=>p.sku===themeSku);
+   assert.equal(carton.active,1);assert.equal(carton.priceVnd,120000);
+   const link=snap.product_packs.find(p=>p.cartonProductId===carton.id);
+   assert.equal(link.baseVariantId,variant.id);assert.equal(link.baseProductId,parent.id);assert.equal(link.unitsPerCarton,100);
+  }
+  const repeated=await operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(snap),now});
+  assert.equal(repeated.newRows,0);assert.deepEqual(await readCatalog(db,plan),snap);
+  await db.execute("UPDATE products SET active=0 WHERE sku='001'");
+  const stopped=await readCatalog(db,plan);
+  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(stopped),now}),/existing_conflict/);
+  assert.deepEqual(await readCatalog(db,plan),stopped);
  }finally{close();}
 });
 test("invalid data, duplicate source, wrong backup and edited existing data fail closed",async()=>{
@@ -44,16 +53,16 @@ test("invalid data, duplicate source, wrong backup and edited existing data fail
  try{
   let before=await readCatalog(db,plan);
   for(const r of [{...row,packPriceVnd:"119999"},{...row,retailEnabled:"1"},{...row,net:"900"},{...row,themeImageKey:"catalog/anything.jpg"}]){
-   assert.throws(()=>desired({rows:[r]},before,"stage"),/payload_/);
+   assert.throws(()=>desired({rows:[r]},before,"publish"),/payload_/);
   }
-  assert.throws(()=>desired({rows:[row,row]},before,"stage"),/payload_duplicate_sku/);
-  await assert.rejects(operate(db,payload,"stage",plan,{expectedCatalogDigest:"0".repeat(64),now}),/catalog_changed_since_backup/);
+  assert.throws(()=>desired({rows:[row,row]},before,"publish"),/payload_duplicate_sku/);
+  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:"0".repeat(64),now}),/catalog_changed_since_backup/);
   assert.equal((await readCatalog(db,plan)).products.length,0);
-  await operate(db,payload,"stage",plan,{expectedCatalogDigest:catalogDigest(before),now});
+  await operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(before),now});
   await db.execute("UPDATE products SET priceVnd=123 WHERE sku='001'");
   before=await readCatalog(db,plan);
   await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(before),now}),/existing_conflict/);
-  assert.equal((await readCatalog(db,plan)).products.find(p=>p.sku==="001").active,0);
+  assert.equal((await readCatalog(db,plan)).products.find(p=>p.sku==="001").priceVnd,123);
  }finally{close();}
 });
 test("provider pins host and backup source and refuses mismatched target",async()=>{

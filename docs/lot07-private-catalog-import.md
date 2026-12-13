@@ -11,14 +11,38 @@ The first batch is notebook-only, carton-only, no image references; each pack
 price must equal its base/variant price times its confirmed carton quantity.
 The operator provides the SHA-256 of the **uncompressed** JSON in the command.
 The payload can be supplied privately via protected environment secret
-FBMN_CATALOG_PAYLOAD, or the exact-run OIDC input service. Deploy only reviewed infra/catalog-import modules at fbmn-catalog-input; bind the private payload as a secret, exact authorized run ID, main SHA, payload digest, and expiry in the policy. Disable/delete the temporary input service after the job; no public or preview data route. The existing APK/image workers are not modified.
+`FBMN_CATALOG_PAYLOAD`, or the exact-run OIDC input service. Deploy only reviewed
+`infra/catalog-import` modules at `fbmn-catalog-input`. Bind the base64 text as
+the Worker secret `FBMN_CATALOG_PAYLOAD`. The Worker policy digest
+`encodedSha256` is SHA-256 of the **exact base64 text**, NOT the command's
+uncompressed JSON digest. Before allowing access, set `FBMN_CATALOG_INPUT_POLICY`
+with these exact fields:
+
+- `schema: 1`, `environment: "fbmn-instance-production"`;
+- `repository: {fullName: "milktea-cus/FBMN-Order", id: 1487165614, ownerId: 301684921, releaseActorId: 301684921}`;
+- `sourceSha`: reviewed main SHA; `authorizedRunId`: the exact decimal Actions run ID as a string;
+- `encodedSha256`: SHA-256 of the secret's base64 text;
+- `expiresAt`: integer Unix seconds, no more than one hour in the future.
+
+Dispatch the owner command on Issue #2, inspect the actual run event, source SHA,
+actor and workflow, and set its exact run ID in the Worker policy while the
+job prepares. The protected job polls the fixed endpoint for authorization for
+at most two minutes. No other run is authorized. A failed authorization does
+not write data. Disable/delete the temporary input service after the job; remove
+any separately configured payload secret when no longer needed. The existing
+APK/image workers are not modified.
 
 Run only from Issue #2 as the current repository owner on reviewed green main:
 - /catalog check <main SHA> <payload SHA256> — read-only schema and conflict check.
-- /catalog stage <main SHA> <payload SHA256> — insert all rows in one transaction,
-  keep carton packs inactive, never overwrite existing data.
-- /catalog publish <main SHA> <payload SHA256> — create or activate exact rows
-  only on or after the source effective date (UTC+07). No early activation.
+- /catalog publish <main SHA> <payload SHA256> — atomically create the catalog
+  only on or after the source effective date (UTC+07). Never overwrite or
+  reactivate existing products.
+
+There is no DB staging command. Before the effective date, run `check` and keep
+the reviewed payload outside the live catalog. This avoids early customer-visible
+groups, Admin activation/discard bypasses and unbound staged effective dates.
+The exact owner publish command authorizes the payload digest, including its date.
+After publish, normal Admin controls remain available.
 
 The protected environment needs an existing Turso platform credential with
 access to read the exact fbmn-order database, create a recovery copy in its group,
@@ -32,13 +56,14 @@ manifest/owner/main CI and independent environment target, then schema receipts,
 foreign keys and catalog identities. Before any mutation, create a dedicated
 recovery copy fbmn-order-cat-backup-<run ID> seeded from the exact production DB,
 verify its host, group, schema receipts and catalog digest, recheck main and
-catalog under the transaction. Only fixed parameterized inserts or activation
-of exact previously staged carton rows are allowed. Commit and post-commit
+catalog under the transaction. Only fixed parameterized inserts are allowed;
+an exact already-published retry is a no-op. Commit and post-commit
 readback are verified. An ambiguous provider or commit result must be inspected
 before another command. Backups are retained; never restore the whole DB over
 unrelated new orders automatically. The backup is a recovery copy, not a
 preview application or a new production target.
 
-A future-dated stage is visible in Admin only until its exact publish command.
 Excluded or unverified source rows and image assignments are separate. A
-successful check or stage does not prove customer order/device acceptance.
+successful check does not prove customer order/device acceptance. The exact
+operation scope and explicit owner command are documented in the [release
+policy](fbmn-release-policy.md#lot-07--private-catalog-data-maintenance).

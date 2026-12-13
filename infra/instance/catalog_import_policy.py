@@ -31,7 +31,7 @@ def verify(env, event, get=api):
     for actor in (event.get("sender") or {}, comment.get("user") or {}):
         require(actor.get("id") == OWNER and actor.get("type") == "User"
                 and actor.get("login") == env.get("GITHUB_ACTOR"), "catalog actor")
-    match = re.fullmatch(r"/catalog (check|stage|publish) " + sha + r" ([a-f0-9]{64})", comment.get("body") or "")
+    match = re.fullmatch(r"/catalog (check|publish) " + sha + r" ([a-f0-9]{64})", comment.get("body") or "")
     require(match is not None, "catalog command")
     manifest = load_json(ROOT / "config/instance.json")
     validate_instance(manifest)
