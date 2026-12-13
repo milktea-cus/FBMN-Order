@@ -8,5 +8,6 @@ test('reserved provider hostname is not a live deployment',()=>{
  for(const domain of ['','https://evil.invalid','https://reserved.prisma.build@evil.invalid','https://reserved.prisma.build/path'])
   assert.equal(noLive({...row,appEndpointDomain:domain},pin,row.name),false);
  assert.equal(noLive({...row,latestDeploymentId:'cpv_live',appEndpointDomain:null},pin,row.name),false);
+ assert.equal(noLive({...row,latestDeploymentId:undefined,appEndpointDomain:null},pin,row.name),false);
  assert.equal(noLive({...row,id:'cps_other'},pin,row.name),false);
 });
