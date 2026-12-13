@@ -13,7 +13,7 @@ const plan=baselinePlan();
 const row={line:"NOTEBOOK",groupCode:"FTEST",groupName:"Test",sku:"FBMN-TEST",name:"Test notebook",unit:"Quyển",priceVnd:"1200",retailEnabled:"0",active:"1",theme:"Theme A",themeSku:"BASE-001",themePriceVnd:"",themeActive:"1",packSku:"001",packUnit:"Thùng",unitsPerCarton:"100",packPriceVnd:"120000",packActive:"1",imageKey:"",galleryKeys:"",themeImageKey:"",themeGalleryKeys:"",description:"Test"};
 const payload={format:1,effectiveDate:"2027-01-01",rows:[row,{...row,theme:"Theme B",themeSku:"BASE-002",packSku:"002"}]};
 const now=new Date("2027-01-02T00:00:00+07:00");
-const local=async()=>{const dir=mkdtempSync(join(tmpdir(),"fbmn-cat-test-"));const db=createClient({url:"file:"+join(dir,"db.sqlite")});try{await initializeEmptyBaseline(db,plan);return {db,close:()=>{db.close();rmSync(dir,{recursive:true,force:true});}};}catch(e){db.close();rmSync(dir,{recursive:true,force:true});throw e;}};
+const local=async()=>{const dir=mkdtempSync(join(tmpdir(),"fbmn-cat-test-"));const db=createClient({url:"file:"+join(dir,"db.sqlite")});try{await initializeEmptyBaseline(db,plan);await db.execute("UPDATE npp_access_state SET paused=0,revision=revision+1 WHERE id='local'");return {db,close:()=>{db.close();rmSync(dir,{recursive:true,force:true});}};}catch(e){db.close();rmSync(dir,{recursive:true,force:true});throw e;}};
 test("private payload format and digest",()=>{
  const raw=JSON.stringify(payload),digest=createHash("sha256").update(raw).digest("hex"),encoded=gzipSync(raw).toString("base64");
  assert.deepEqual(decodePayload(encoded,digest),payload);
@@ -63,6 +63,29 @@ test("invalid data, duplicate source, wrong backup and edited existing data fail
   before=await readCatalog(db,plan);
   await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(before),now}),/existing_conflict/);
   assert.equal((await readCatalog(db,plan)).products.find(p=>p.sku==="001").priceVnd,123);
+ }finally{close();}
+});
+test("Control pause blocks publication and lifecycle revision invalidates a stale backup",async()=>{
+ const {db,close}=await local();
+ try{
+  const running=await readCatalog(db,plan);
+  await db.execute("UPDATE npp_access_state SET paused=1,revision=revision+1 WHERE id='local'");
+  const paused=await readCatalog(db,plan);
+  assert.equal(paused.nppAccess.paused,1);
+  assert.equal(desired(payload,paused,"check").cartons,2);
+  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(paused),now}),/npp_paused/);
+  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(running),now}),/npp_paused/);
+  assert.deepEqual(await readCatalog(db,plan),paused);
+  await db.execute("UPDATE npp_access_state SET paused=0,revision=revision+1 WHERE id='local'");
+  const resumed=await readCatalog(db,plan);
+  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(running),now}),/catalog_changed_since_backup/);
+  assert.deepEqual(await readCatalog(db,plan),resumed);
+  const receipt=await operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(resumed),now});
+  assert.equal(receipt.cartons,2);
+  await db.execute("UPDATE npp_access_state SET paused=1,revision=revision+1 WHERE id='local'");
+  const stopped=await readCatalog(db,plan);
+  await assert.rejects(operate(db,payload,"publish",plan,{expectedCatalogDigest:catalogDigest(stopped),now}),/npp_paused/);
+  assert.deepEqual(await readCatalog(db,plan),stopped);
  }finally{close();}
 });
 test("provider pins host and backup source and refuses mismatched target",async()=>{

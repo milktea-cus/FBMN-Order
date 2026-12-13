@@ -15,7 +15,7 @@ The catalog-only scope is recorded in [Issue #2, catalog maintenance decision](h
 
 - Only the canonical repository (ID 1487165614), owner (ID 301684921), and protected `fbmn-instance-production` environment are authorized for the exact target `libsql://fbmn-order-milktea.aws-ap-southeast-1.turso.io`. No legacy, alternate or caller-selected DB.
 - `/catalog check <exact-main-sha> <payload-sha256>` is read-only.
-- `/catalog publish <exact-main-sha> <payload-sha256>` authorizes only create-only catalog data in one transaction after the source effective date (Vietnam time) and a verified provider backup; exact retries may be no-ops. No stage, update, deletion, schema, API, APK, or deployment authorization.
+- `/catalog publish <exact-main-sha> <payload-sha256>` authorizes only create-only catalog data in one transaction after the source effective date (Vietnam time) and a verified provider backup; NPP must be running and the lifecycle revision must match the backup under the same transaction. Exact retries may be no-ops. No stage, update, deletion, schema, API, APK, or deployment authorization.
 - The digest covers the private JSON payload, including its effective date; no actual price rows, NET data, or credentials are committed. First catalog is carton-only notebooks with normal sale prices. Keep excluded/unverified rows separate. Runtime policy verifies the exact owner command, protected target, and reviewed main. See [maintenance procedure](lot07-private-catalog-import.md).
 
 ## Separation and safety boundary (original LOT 01 baseline)

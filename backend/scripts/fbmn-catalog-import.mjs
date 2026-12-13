@@ -43,8 +43,21 @@ export function decodePayload(encoded,digest){
 }
 function normal(row,columns){return Object.fromEntries(columns.map(k=>[k,typeof row[k]==="bigint"?Number(row[k]):row[k]]));}
 function ordered(rows,table){const cols=TABLES[table];return rows.map(r=>normal(r,cols)).sort((a,b)=>String(a[PK[table]]).localeCompare(String(b[PK[table]]),"en"));}
+async function readNppAccess(db){
+ const rows=(await db.execute("SELECT id,paused,revision FROM npp_access_state")).rows;
+ const state=rows[0];
+ need(rows.length===1&&state.id==="local"&&(state.paused===0||state.paused===1||state.paused===0n||state.paused===1n)&&
+  Number.isSafeInteger(Number(state.revision))&&Number(state.revision)>=1,"npp_state_invalid");
+ return {paused:Number(state.paused),revision:Number(state.revision)};
+}
+function requireNppRunning(snapshot){
+ need(snapshot.nppAccess?.paused===0,"npp_paused");
+}
 export async function snapshot(db){
- const result={};
+ // Bind the backup and subsequent write to the lifecycle revision as well
+ // as the catalog. A pause/resume during backup must not silently authorize
+ // a write under an obsolete Control decision.
+ const result={nppAccess:await readNppAccess(db)};
  for(const [table,columns] of Object.entries(TABLES)){
   result[table]=ordered((await db.execute("SELECT "+columns.join(",")+" FROM "+table)).rows,table);
  }
@@ -174,10 +187,13 @@ export async function operate(client,payload,mode,plan,{expectedCatalogDigest,no
  try{
   await checkSchema(tx,plan);
   const before=await snapshot(tx);
+  requireNppRunning(before);
   need(catalogDigest(before)===expectedCatalogDigest,"catalog_changed_since_backup");
   const p=desired(payload,before,mode),queries=statements(p,now.toISOString());
   if(queries.length)await tx.batch(queries);
   const after=await snapshot(tx);
+  requireNppRunning(after);
+  need(equal(before.nppAccess,after.nppAccess),"catalog_changed_since_backup");
   need(pending(desired(payload,after,mode))===0,"transaction_readback_failed");
   await checkSchema(tx,plan);
   await tx.commit();committed=true;
@@ -213,7 +229,7 @@ export async function provider(token,request=fetch){
   const actual=await info(name);need(actual.group===source.group,"provider_backup_mismatch");return actual;
  }};
 }
-const safeCodes=new Set(["payload_missing_or_invalid","payload_invalid","payload_digest","payload_columns","payload_amount","payload_sku","payload_flag","payload_sale_policy","payload_text","payload_duplicate_sku","payload_group_conflict","payload_family_conflict","payload_theme","payload_carton_price","payload_pack_name","group_conflict","sku_conflict","existing_conflict","partial_catalog_conflict","invalid_mode","schema_unverified","before_effective_date","backup_unverified","catalog_changed_since_backup","transaction_readback_failed","postcommit_readback_failed","platform_token_missing","provider_request_failed","provider_target_mismatch","provider_token_invalid","provider_backup_mismatch","policy_refused","payload_transfer_failed"]);
+const safeCodes=new Set(["payload_missing_or_invalid","payload_invalid","payload_digest","payload_columns","payload_amount","payload_sku","payload_flag","payload_sale_policy","payload_text","payload_duplicate_sku","payload_group_conflict","payload_family_conflict","payload_theme","payload_carton_price","payload_pack_name","group_conflict","sku_conflict","existing_conflict","partial_catalog_conflict","invalid_mode","schema_unverified","npp_state_invalid","npp_paused","before_effective_date","backup_unverified","catalog_changed_since_backup","transaction_readback_failed","postcommit_readback_failed","platform_token_missing","provider_request_failed","provider_target_mismatch","provider_token_invalid","provider_backup_mismatch","policy_refused","payload_transfer_failed"]);
 function recheck(env){
  const child={PATH:env.PATH,GITHUB_WORKSPACE:env.GITHUB_WORKSPACE,GITHUB_EVENT_PATH:env.GITHUB_EVENT_PATH,GITHUB_REPOSITORY:env.GITHUB_REPOSITORY,GITHUB_REPOSITORY_ID:env.GITHUB_REPOSITORY_ID,GITHUB_REPOSITORY_OWNER_ID:env.GITHUB_REPOSITORY_OWNER_ID,GITHUB_ACTOR:env.GITHUB_ACTOR,GITHUB_ACTOR_ID:env.GITHUB_ACTOR_ID,GITHUB_REF:env.GITHUB_REF,GITHUB_HEAD_REF:env.GITHUB_HEAD_REF??"",GITHUB_RUN_ATTEMPT:env.GITHUB_RUN_ATTEMPT,GITHUB_EVENT_NAME:env.GITHUB_EVENT_NAME,GITHUB_SHA:env.GITHUB_SHA,GH_TOKEN:env.GH_TOKEN,FBMN_POLICY_READ_TOKEN:env.FBMN_POLICY_READ_TOKEN};
  const r=spawnSync("python3",[env.GITHUB_WORKSPACE+"/infra/instance/catalog_import_policy.py"],{env:child,encoding:"utf8",timeout:120000});
@@ -256,8 +272,9 @@ async function main(env){
  let before;
  try{before=await readCatalog(ro,plan);}finally{ro.close();}
  const proposed=desired(payload,before,command.mode);
+ if(command.mode==="publish")requireNppRunning(before);
  if(command.mode==="check"||pending(proposed)===0){
-  console.log("FBMN catalog "+JSON.stringify({mode:command.mode,...report(proposed),written:false}));return;
+  console.log("FBMN catalog "+JSON.stringify({mode:command.mode,...report(proposed),nppPaused:before.nppAccess.paused===1,written:false}));return;
  }
  need(/^[0-9]{1,20}$/.test(env.GITHUB_RUN_ID??""),"policy_refused");
  const backupName="fbmn-order-cat-backup-"+env.GITHUB_RUN_ID;

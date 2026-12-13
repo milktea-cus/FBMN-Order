@@ -55,8 +55,12 @@ Check validates the entire payload before contacting the provider, exact
 manifest/owner/main CI and independent environment target, then schema receipts,
 foreign keys and catalog identities. Before any mutation, create a dedicated
 recovery copy fbmn-order-cat-backup-<run ID> seeded from the exact production DB,
-verify its host, group, schema receipts and catalog digest, recheck main and
-catalog under the transaction. Only fixed parameterized inserts are allowed;
+verify its host, group, schema receipts and catalog/lifecycle digest, recheck main
+and catalog under the transaction. Publication requires the NPP to be running
+both before backup and inside the write transaction; a Control pause or any
+lifecycle revision change invalidates the prior authorization/backup snapshot.
+The read-only check remains available and reports whether the NPP is paused.
+Only fixed parameterized inserts are allowed;
 an exact already-published retry is a no-op. Commit and post-commit
 readback are verified. An ambiguous provider or commit result must be inspected
 before another command. Backups are retained; never restore the whole DB over
