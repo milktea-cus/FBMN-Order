@@ -1,6 +1,7 @@
 package vn.tando.tando
 
 import android.content.Context
+import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -9,6 +10,9 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -19,6 +23,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import io.flutter.FlutterInjector
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.UUID
 
 /** Local public invitation artwork, not a new invitation or a credential.
  * Keep the QR quiet zone white, do not overlay a logo on the modules. */
@@ -102,6 +107,63 @@ object CustomerInviteExport {
             image.recycle()
             throw e
         }
+    }
+
+    internal fun newFilename(format: String): String {
+        require(format in setOf("png", "pdf"))
+        return "fbmn-moi-khach-hang-" + UUID.randomUUID().toString() + "." + format
+    }
+
+    /** Only create fresh app-owned output. Never open or remove an existing
+     * user document. No storage permission or external Activity is needed. */
+    fun saveNew(context: Context, source: File, format: String): String {
+        val filename = newFilename(format)
+        require(source.isFile && source.length() in 1..(24L * 1024 * 1024))
+        if (Build.VERSION.SDK_INT >= 29) {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
+                put(MediaStore.MediaColumns.MIME_TYPE, if (format == "pdf") "application/pdf" else "image/png")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/FBMN Sales")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            // Only this insert's newly allocated row can be removed on failure.
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("Unable to create download")
+            try {
+                val output = resolver.openOutputStream(uri, "w") ?: error("Unable to open download")
+                output.use { out -> source.inputStream().use { input -> check(input.copyTo(out) == source.length()) } }
+                val complete = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                check(resolver.update(uri, complete, null, null) == 1)
+                return "Download/FBMN Sales/" + filename
+            } catch (failure: Throwable) {
+                try { resolver.delete(uri, null, null) } catch (_: Exception) { /* New pending row remains private. */ }
+                throw failure
+            }
+        }
+        // API 23–28: private external Downloads is writable without broad
+        // storage permission and visible to file managers on those releases.
+        // Write a fresh temp file first, publish only a completed copy.
+        val folder = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: error("Downloads unavailable")
+        require(folder.isDirectory || folder.mkdirs())
+        val temporary = File.createTempFile("fbmn-invite-", ".tmp", folder)
+        try {
+            temporary.outputStream().use { out ->
+                source.inputStream().use { input -> check(input.copyTo(out) == source.length()) }
+            }
+            val destination = File(folder, filename)
+            // Exclusive reservation ensures even an unexpected name collision
+            // cannot overwrite an existing document. Only delete our own file.
+            check(destination.createNewFile())
+            try {
+                check(temporary.renameTo(destination))
+            } catch (failure: Throwable) {
+                destination.delete()
+                throw failure
+            }
+            return destination.absolutePath
+        } finally { temporary.delete() }
     }
 
     fun create(context: Context, link: String, name: String, format: String): File {

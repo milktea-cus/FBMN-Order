@@ -27,6 +27,16 @@ class CustomerInviteExportTest {
         }
     }
 
+    @Test fun eachSavedFileHasItsOwnSafeName() {
+        val names = (1..100).map { CustomerInviteExport.newFilename("png") }
+        assertEquals(names.size, names.toSet().size)
+        for (name in names) {
+            assertTrue(Regex("^fbmn-moi-khach-hang-[a-f0-9-]{36}\\.png$").matches(name))
+        }
+        assertTrue(CustomerInviteExport.newFilename("pdf").endsWith(".pdf"))
+        assertTrue(runCatching { CustomerInviteExport.newFilename("../png") }.isFailure)
+    }
+
     @Test fun onlyBoundedPublicLinksAndNames() {
         for (invalid in listOf(null, "", "http://links.example.com/npp/ABC", "https://links.example.com/npp/ABC?x=1",
             "https://user@links.example.com/npp/ABC", "https://links.example.com/npp/../ABC")) {

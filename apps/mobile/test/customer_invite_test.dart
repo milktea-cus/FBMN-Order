@@ -77,7 +77,10 @@ void main(){
     await tester.pumpAndSettle();
     expect(find.text('ABC-123'),findsOneWidget);
     expect(find.text('Mã đang hoạt động'),findsOneWidget);
-    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton,'Lưu ảnh QR (PNG)')).onPressed,isNull);
+    final save=find.byKey(const Key('save-invite-qr'));
+    expect(save,findsOneWidget);
+    expect(tester.widget<FilledButton>(save).onPressed,isNull);
+    await tester.ensureVisible(find.text('Chia sẻ link mời'));
     await tester.tap(find.text('Chia sẻ link mời'));
     await tester.pumpAndSettle();
     expect(calls.where((c)=>c.method=='shareCustomerInvite').single.arguments,

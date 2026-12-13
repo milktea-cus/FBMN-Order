@@ -7,11 +7,9 @@ import androidx.core.content.FileProvider
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.provider.DocumentsContract
 import android.widget.Toast
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.util.concurrent.Executors
 
 /** Bounded, user-selected CSV import and explicit customer contact actions. */
@@ -19,8 +17,8 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var pending: MethodChannel.Result? = null
-    private data class InviteSave(val file: File, val result: MethodChannel.Result, var writing: Boolean = false)
-    private var pendingInviteSave: InviteSave? = null
+    private val invitationExecutor = Executors.newSingleThreadExecutor()
+    private var invitationBusy = false
     private var toast: Toast? = null
     private var sharing = false
     private var bound = true
@@ -113,7 +111,7 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
                     val link = call.argument<String>("link")
                     val name = call.argument<String>("nppName")
                     val action = call.argument<String>("action")
-                    if (activity.packageName != BuildConfig.FBMN_ADMIN_APPLICATION_ID || sharing || pending != null ||
+                    if (activity.packageName != BuildConfig.FBMN_ADMIN_APPLICATION_ID || invitationBusy ||
                         link == null || !CustomerInviteExport.validLink(link) ||
                         name == null || !CustomerInviteExport.validName(name) ||
                         action !in setOf("saveQr", "shareQr", "printQr")) {
@@ -122,20 +120,26 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
                     }
                     val format = if (action == "printQr") "pdf" else "png"
                     val mime = if (format == "pdf") "application/pdf" else "image/png"
-                    sharing = true
+                    val app = activity.applicationContext
+                    invitationBusy = true
                     try {
-                        executor.execute {
-                            val file = try { CustomerInviteExport.create(activity, link, name, format) }
+                        invitationExecutor.execute {
+                            val file = try { CustomerInviteExport.create(app, link, name, format) }
                             catch (_: Exception) { null }
                             catch (_: OutOfMemoryError) { null }
-                            main.post {
-                                if (!bound || activity.isFinishing || activity.isDestroyed || file == null) {
-                                    sharing = false
-                                    file?.parentFile?.deleteRecursively()
+                            if (file == null) {
+                                main.post {
+                                    invitationBusy = false
                                     result.error("invite_unavailable", null, null)
-                                } else {
-                                    try {
-                                        if (action == "shareQr") {
+                                }
+                            } else if (action == "shareQr") {
+                                main.post {
+                                    invitationBusy = false
+                                    if (!bound || activity.isFinishing || activity.isDestroyed) {
+                                        file.parentFile?.deleteRecursively()
+                                        result.error("export_cancelled", null, null)
+                                    } else {
+                                        try {
                                             val uri = FileProvider.getUriForFile(activity, activity.packageName + ".exports", file)
                                             val intent = Intent(Intent.ACTION_SEND).apply {
                                                 type = mime
@@ -144,29 +148,34 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
                                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             }
                                             activity.startActivity(Intent.createChooser(intent, "Chia sẻ ảnh QR"))
-                                            sharing = false
                                             result.success(null)
-                                        } else {
-                                            // SAF works from API 23 without broad storage permissions.
-                                            pendingInviteSave = InviteSave(file, result)
-                                            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                                                addCategory(Intent.CATEGORY_OPENABLE)
-                                                type = mime
-                                                putExtra(Intent.EXTRA_TITLE, file.name)
-                                            }
-                                            activity.startActivityForResult(intent, INVITE_SAVE)
+                                        } catch (_: Exception) {
+                                            file.parentFile?.deleteRecursively()
+                                            result.error("invite_unavailable", null, null)
                                         }
-                                    } catch (_: Exception) {
-                                        pendingInviteSave = null
-                                        sharing = false
-                                        file.parentFile?.deleteRecursively()
+                                    }
+                                }
+                            } else {
+                                // User explicitly requested a new saved file. No destination
+                                // picker, replacement URI, or provider I/O on the order worker.
+                                val location = try { CustomerInviteExport.saveNew(app, file, format) }
+                                catch (_: Exception) { null }
+                                catch (_: OutOfMemoryError) { null }
+                                finally { file.parentFile?.deleteRecursively() }
+                                main.post {
+                                    invitationBusy = false
+                                    if (location != null) {
+                                        Toast.makeText(app, "Đã lưu: " + location, Toast.LENGTH_LONG).show()
+                                        result.success(null)
+                                    } else {
+                                        Toast.makeText(app, "Không thể lưu mã QR.", Toast.LENGTH_SHORT).show()
                                         result.error("invite_unavailable", null, null)
                                     }
                                 }
                             }
                         }
                     } catch (_: Exception) {
-                        sharing = false
+                        invitationBusy = false
                         result.error("invite_unavailable", null, null)
                     }
                 }
@@ -220,7 +229,7 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
                     }
                 }
                 "pickPriceFile" -> {
-                    if (activity.packageName != BuildConfig.FBMN_ADMIN_APPLICATION_ID || pending != null || sharing) {
+                    if (activity.packageName != BuildConfig.FBMN_ADMIN_APPLICATION_ID || pending != null) {
                         result.error("file_unavailable", null, null)
                         return@setMethodCallHandler
                     }
@@ -242,43 +251,6 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
     }
 
     fun activityResult(code: Int, resultCode: Int, data: Intent?) {
-        if (code == INVITE_SAVE) {
-            val save = pendingInviteSave ?: return
-            if (save.writing) return
-            val uri = data?.data
-            if (resultCode != Activity.RESULT_OK || uri == null) { finishInviteSave(false, null); return }
-            if (uri.scheme != "content") { finishInviteSave(false, "invite_unavailable"); return }
-            save.writing = true
-            // Once the user has chosen a destination, finish the accepted
-            // write even if the Activity is destroyed. A cancellation cannot
-            // honestly be reported while a document may still be committed.
-            val resolver = activity.applicationContext.contentResolver
-            fun discardFailedDocument() {
-                // ACTION_CREATE_DOCUMENT returned this newly created URI.
-                // Some providers do not support deletion; failure is best effort.
-                try { DocumentsContract.deleteDocument(resolver, uri) }
-                catch (_: Exception) { /* Provider may require manual removal. */ }
-            }
-            try {
-                executor.execute {
-                    val saved = try {
-                        val output = resolver.openOutputStream(uri, "w") ?: error("No destination")
-                        output.use { out -> save.file.inputStream().use { it.copyTo(out) } }
-                        true
-                    } catch (_: Exception) {
-                        discardFailedDocument()
-                        false
-                    }
-                    main.post {
-                        if (pendingInviteSave === save) finishInviteSave(saved, if (saved) null else "invite_unavailable")
-                    }
-                }
-            } catch (_: Exception) {
-                discardFailedDocument()
-                finishInviteSave(false, "invite_unavailable")
-            }
-            return
-        }
         if (code != REQUEST || pending == null) return
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) { finish(null, null); return }
@@ -307,20 +279,6 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
         } catch (_: Exception) { finish(null, "file_unavailable") }
     }
 
-    private fun finishInviteSave(saved: Boolean, error: String?) {
-        val save = pendingInviteSave ?: return
-        pendingInviteSave = null
-        sharing = false
-        save.file.parentFile?.deleteRecursively()
-        // Report the actual outcome; the app may have detached its channel
-        // meanwhile, but an accepted save is never reported as cancelled.
-        if (saved || (bound && error != null)) {
-            Toast.makeText(activity.applicationContext,
-                if (saved) "Đã lưu mã QR." else "Không thể lưu mã QR. Kiểm tra tệp tại nơi đã chọn.", Toast.LENGTH_SHORT).show()
-        }
-        if (error == null) save.result.success(null) else save.result.error(error, null, null)
-    }
-
     private fun finish(bytes: ByteArray?, error: String?) {
         val result = pending ?: return
         pending = null
@@ -332,15 +290,14 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
         main.removeCallbacks(exportCleanup)
         channel.setMethodCallHandler(null)
         finish(null, "file_cancelled")
-        val saving = pendingInviteSave?.writing == true
-        if (!saving) finishInviteSave(false, "file_cancelled")
         toast?.cancel()
-        // Do not interrupt or remove the staging file of an accepted write.
-        if (saving) executor.shutdown() else executor.shutdownNow()
+        executor.shutdownNow()
+        // Let explicitly requested local saves finish using application context.
+        // Sharing still checks the current Activity before opening a chooser.
+        invitationExecutor.shutdown()
     }
 
     companion object {
         private const val REQUEST = 8492
-        private const val INVITE_SAVE = 8493
     }
 }
