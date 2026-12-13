@@ -1,0 +1,7 @@
+# LOT 06E — QR mời khách hàng trong FBMN Sales
+
+- Owner và nhân viên đang hoạt động của đúng NPP được đọc cùng một mã/link mời hiện hành. Chỉ FBMN Control đổi, vô hiệu hóa hoặc thu hồi mã. Không sinh mã riêng cho nhân viên; QR không dùng để tự động gán khách hàng cho nhân viên.
+- Backend xác thực phiên ADMIN_CHANNEL và kiểm tra quyền, trạng thái NPP trước/sau truy vấn Connector. Owner được xác định từ grant cục bộ; không nhận ownerId/instanceId từ HTTP. Không trả kết quả từ Owner đã thay đổi/khóa. Tên NPP lấy từ inventory triển khai đã xác minh.
+- Màn hình Cài đặt → Mời khách hàng: trạng thái đang hoạt động, tên NPP, mã và link có nút sao chép/chia sẻ, QR phóng to, lưu PNG, chia sẻ PNG qua Android, xuất PDF A4 để in. Mọi thao tác xuất/sao chép/chia sẻ/phóng to đọc lại lời mời hiện hành; không lưu mã vào DB hoặc cache liên phiên.
+- QR được tạo cục bộ bằng ZXing, không đặt logo đè lên vùng mã. Ảnh in có logo FBMN, tên NPP, mã NPP và hướng dẫn quét; PNG 1240×1754. Android Storage Access Framework cho phép chọn nơi lưu, không cần quyền truy cập toàn bộ bộ nhớ. FileProvider chỉ chia sẻ ảnh công khai được người dùng chọn, lưu cache có giới hạn và dọn theo TTL. File PNG/PDF đã lưu có thể in/gửi cho nhân viên; nếu Control thu hồi mã thì ảnh cũ không thể kết nối.
+- Không thay khóa ký/phiên bản Customer, không tạo hạ tầng mới. Control #52 phải live trước Order backend; sau đó phát hành bản Sales đang chờ 0.1.20+28, giữ signer Admin. Kiểm thử thực tế Owner/staff/locked, QR scan bằng Customer, lưu PNG, chia sẻ Zalo, in PDF và thu hồi mã.

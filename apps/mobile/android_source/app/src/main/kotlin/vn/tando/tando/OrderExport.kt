@@ -121,9 +121,19 @@ object OrderExport {
         }
     }
 
-    @Synchronized
     fun create(cache: File, text: String, format: String, styles: List<ReceiptStyle> = emptyList()): File {
         require(text.isNotBlank() && text.length <= 65536 && format in listOf("png", "pdf"))
+        return retain(cache, "don-hang.$format") { file ->
+            val styled = styledText(text, styles)
+            if (format == "png") png(file, styled) else pdf(file, styled)
+        }
+    }
+
+    // Use the same private FileProvider root, bounded retention and cleanup
+    // for invitations; filenames are fixed by native callers.
+    @Synchronized
+    internal fun retain(cache: File, filename: String, render: (File) -> Unit): File {
+        require(filename in setOf("don-hang.png", "don-hang.pdf", "fbmn-moi-khach-hang.png", "fbmn-moi-khach-hang.pdf"))
         val root = File(cache, "tando_exports")
         require(root.isDirectory || root.mkdirs())
         pruneExpired(cache)
@@ -132,10 +142,9 @@ object OrderExport {
         require(retained.size < 32 && retained.sumOf { folder -> folder.listFiles()?.sumOf { it.length() } ?: 0L } < 128L * 1024 * 1024)
         val dir = File(root, UUID.randomUUID().toString())
         require(dir.mkdir())
-        val file = File(dir, "don-hang.$format")
+        val file = File(dir, filename)
         try {
-            val styled = styledText(text, styles)
-            if (format == "png") png(file, styled) else pdf(file, styled)
+            render(file)
             require(file.length() in 1..MAX_FILE)
             // Retention starts after rendering, not before it.
             recordAge(dir, SystemClock.elapsedRealtime())

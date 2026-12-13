@@ -7,6 +7,7 @@ import {randomBytes,randomUUID} from "node:crypto";
 import {once} from "node:events";
 import {createApi} from "../src/server";
 import {createAuthRoutes} from "../src/auth-routes";
+import {customerInviteRoutes} from "../src/customer-invite-routes";
 import {NeonAuth} from "../src/neon-auth";
 import {spawnSync} from "node:child_process";
 import {createDb} from "../src/db";
@@ -132,6 +133,70 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
     assert.equal((await a.controlCommandReceipt.findUniqueOrThrow({where:{commandId:resume.commandId}})).acked,false);
     await runConnectorOnce(a,ca,transport);
     assert.deepEqual(await getCustomerInvitation(a,ca,owner,transport),invitation);
+    // The public invitation is shared by active local Owner and STAFF,
+    // not by Customer, a locked employee, or a browser/foreign account.
+    {
+      const staff=await a.user.create({data:{authSubject:"invite-staff-a",email:"invite-staff@example.com",role:"ADMIN"}});
+      const customer=await a.user.create({data:{authSubject:"invite-customer-a",email:"invite-customer@example.com",role:"CUSTOMER"}});
+      await a.adminGrant.create({data:{userId:staff.id,role:"STAFF",sessionValidAfter:new Date(0)}});
+      const ownerUser=await a.user.findUniqueOrThrow({where:{id:owner}});
+      const sessions=new Map([["owner.signed",ownerUser],["staff.signed",staff],["customer.signed",customer]]);
+      await new Promise(resolve=>setTimeout(resolve,5));
+      const createdAt=new Date();
+      const neon=new NeonAuth({baseUrl:String(ca.inventory.neonAuthUrl),origin:String(ca.inventory.pagesOrigin)},async(_input,init)=>{
+        const session=new Headers(init?.headers).get("cookie")?.split("=")[1]??"";
+        const user=sessions.get(session);
+        if(!user)return Response.json(null);
+        return Response.json({user:{id:user.authSubject,email:user.email,name:"Fixture",emailVerified:true},
+          session:{userId:user.authSubject,createdAt:createdAt.toISOString(),expiresAt:new Date(Date.now()+60000).toISOString()}});
+      });
+      let calls=0,changeOwner=false,lockStaff=false;
+      const invitationTransport:typeof fetch=async(input,init)=>{
+        calls++;
+        const body=JSON.parse(String(init?.body));
+        assert.equal(body.instanceId,ca.instanceId);
+        assert.equal(body.ownerId,owner);
+        if(changeOwner)await a.adminGrant.update({where:{userId:owner},data:{lockRevision:randomUUID()}});
+        if(lockStaff)await a.user.update({where:{id:staff.id},data:{active:false}});
+        return transport(input,init);
+      };
+      const server=createApi(async()=>{},customerInviteRoutes(a,neon,ca,invitationTransport));
+      server.listen(0,"127.0.0.1");await once(server,"listening");
+      const addr=server.address();assert.ok(addr&&typeof addr!=="string");
+      const request=async(token:string,client="android",suffix="")=>{
+        const response=await fetch("http://127.0.0.1:"+addr.port+"/api/v1/admin/customer-invite"+suffix,
+          {headers:{"X-Tando-Client":client,Authorization:"Bearer "+token}});
+        return {status:response.status,data:await response.json()};
+      };
+      try{
+        const expected={status:200,data:{invite:invitation,nppName:ca.inventory.displayName}};
+        assert.deepEqual(await request("owner.signed"),expected);
+        assert.deepEqual(await request("staff.signed"),expected);
+        assert.deepEqual(await request("staff.signed"),expected);
+        assert.equal((await request("customer.signed")).status,403);
+        assert.equal((await request("staff.signed","web")).status,403);
+        assert.equal((await request("staff.signed","android","?ownerId=other")).status,400);
+        assert.equal(calls,3);
+        changeOwner=true;
+        assert.deepEqual(await request("staff.signed"),{status:200,data:{invite:null,nppName:ca.inventory.displayName}});
+        changeOwner=false;
+        await a.user.update({where:{id:owner},data:{active:false}});
+        assert.deepEqual(await request("staff.signed"),{status:200,data:{invite:null,nppName:ca.inventory.displayName}});
+        assert.equal(calls,4);
+        await a.user.update({where:{id:owner},data:{active:true}});
+        await a.nppAccessState.update({where:{id:"local"},data:{paused:true}});
+        assert.equal((await request("staff.signed")).status,503);
+        await a.nppAccessState.update({where:{id:"local"},data:{paused:false}});
+        lockStaff=true;
+        assert.equal((await request("staff.signed")).status,403);
+        assert.equal((await request("staff.signed")).status,403);
+        assert.equal(calls,5);
+      }finally{
+        server.close();await once(server,"close");
+        await a.adminGrant.delete({where:{userId:staff.id}});
+        await a.user.deleteMany({where:{id:{in:[staff.id,customer.id]}}});
+      }
+    }
     invitation={code:"ABC-123",revision:1,link:"https://links.example.com/npp/ABC-123"};
     await assert.rejects(getCustomerInvitation(a,ca,owner,transport));
     invitation={code:"ABC-123",revision:1,link:customerLinkOrigin+"/npp/OTHER"};

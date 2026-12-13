@@ -1,10 +1,6 @@
 package vn.tando.tando
 
 import android.app.Activity
-import android.graphics.Bitmap
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.qrcode.QRCodeWriter
 import android.content.Intent
 import android.content.ClipData
 import androidx.core.content.FileProvider
@@ -14,6 +10,7 @@ import android.os.Looper
 import android.widget.Toast
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.Executors
 
 /** Bounded, user-selected CSV import and explicit customer contact actions. */
@@ -21,6 +18,8 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var pending: MethodChannel.Result? = null
+    private data class InviteSave(val file: File, val result: MethodChannel.Result, var writing: Boolean = false)
+    private var pendingInviteSave: InviteSave? = null
     private var toast: Toast? = null
     private var sharing = false
     private var bound = true
@@ -91,8 +90,8 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
                 }
                 "customerInviteQr", "shareCustomerInvite" -> {
                     val link = call.argument<String>("link")
-                    if (activity.packageName != BuildConfig.FBMN_ADMIN_APPLICATION_ID || link == null ||
-                        link.length > 320 || !Regex("^https://[a-z0-9.-]+/npp/[A-Z0-9][A-Z0-9_-]{2,47}$").matches(link)) {
+                    if (activity.packageName != BuildConfig.FBMN_ADMIN_APPLICATION_ID ||
+                        link == null || !CustomerInviteExport.validLink(link)) {
                         result.error("invalid_invite", null, null)
                     } else {
                         try {
@@ -104,20 +103,70 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
                                 activity.startActivity(Intent.createChooser(intent, "Mời khách hàng"))
                                 result.success(null)
                             } else {
-                                val matrix = QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, 512, 512,
-                                    mapOf(EncodeHintType.MARGIN to 4))
-                                val pixels = IntArray(matrix.width * matrix.height) { index ->
-                                    if (matrix[index % matrix.width, index / matrix.width]) android.graphics.Color.BLACK
-                                    else android.graphics.Color.WHITE
-                                }
-                                val bitmap = Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.ARGB_8888)
-                                try {
-                                    val bytes = ByteArrayOutputStream()
-                                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes))
-                                    result.success(bytes.toByteArray())
-                                } finally { bitmap.recycle() }
+                                result.success(CustomerInviteExport.preview(link))
                             }
                         } catch (_: Exception) { result.error("invite_unavailable", null, null) }
+                    }
+                }
+                "exportCustomerInvite" -> {
+                    val link = call.argument<String>("link")
+                    val name = call.argument<String>("nppName")
+                    val action = call.argument<String>("action")
+                    if (activity.packageName != BuildConfig.FBMN_ADMIN_APPLICATION_ID || sharing || pending != null ||
+                        link == null || !CustomerInviteExport.validLink(link) ||
+                        name == null || !CustomerInviteExport.validName(name) ||
+                        action !in setOf("saveQr", "shareQr", "printQr")) {
+                        result.error("invite_unavailable", null, null)
+                        return@setMethodCallHandler
+                    }
+                    val format = if (action == "printQr") "pdf" else "png"
+                    val mime = if (format == "pdf") "application/pdf" else "image/png"
+                    sharing = true
+                    try {
+                        executor.execute {
+                            val file = try { CustomerInviteExport.create(activity, link, name, format) }
+                            catch (_: Exception) { null }
+                            catch (_: OutOfMemoryError) { null }
+                            main.post {
+                                if (!bound || activity.isFinishing || activity.isDestroyed || file == null) {
+                                    sharing = false
+                                    file?.parentFile?.deleteRecursively()
+                                    result.error("invite_unavailable", null, null)
+                                } else {
+                                    try {
+                                        if (action == "shareQr") {
+                                            val uri = FileProvider.getUriForFile(activity, activity.packageName + ".exports", file)
+                                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                                type = mime
+                                                putExtra(Intent.EXTRA_STREAM, uri)
+                                                clipData = ClipData.newRawUri("QR mời khách hàng", uri)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            activity.startActivity(Intent.createChooser(intent, "Chia sẻ ảnh QR"))
+                                            sharing = false
+                                            result.success(null)
+                                        } else {
+                                            // SAF works from API 23 without broad storage permissions.
+                                            pendingInviteSave = InviteSave(file, result)
+                                            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                                addCategory(Intent.CATEGORY_OPENABLE)
+                                                type = mime
+                                                putExtra(Intent.EXTRA_TITLE, file.name)
+                                            }
+                                            activity.startActivityForResult(intent, INVITE_SAVE)
+                                        }
+                                    } catch (_: Exception) {
+                                        pendingInviteSave = null
+                                        sharing = false
+                                        file.parentFile?.deleteRecursively()
+                                        result.error("invite_unavailable", null, null)
+                                    }
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                        sharing = false
+                        result.error("invite_unavailable", null, null)
                     }
                 }
                 "shareOrder" -> {
@@ -170,7 +219,7 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
                     }
                 }
                 "pickPriceFile" -> {
-                    if (activity.packageName != BuildConfig.FBMN_ADMIN_APPLICATION_ID || pending != null) {
+                    if (activity.packageName != BuildConfig.FBMN_ADMIN_APPLICATION_ID || pending != null || sharing) {
                         result.error("file_unavailable", null, null)
                         return@setMethodCallHandler
                     }
@@ -192,6 +241,27 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
     }
 
     fun activityResult(code: Int, resultCode: Int, data: Intent?) {
+        if (code == INVITE_SAVE) {
+            val save = pendingInviteSave ?: return
+            if (save.writing) return
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) { finishInviteSave(false, null); return }
+            if (uri.scheme != "content") { finishInviteSave(false, "invite_unavailable"); return }
+            save.writing = true
+            try {
+                executor.execute {
+                    val saved = try {
+                        val output = activity.contentResolver.openOutputStream(uri, "w") ?: error("No destination")
+                        output.use { out -> save.file.inputStream().use { it.copyTo(out) } }
+                        true
+                    } catch (_: Exception) { false }
+                    main.post {
+                        if (pendingInviteSave === save) finishInviteSave(saved, if (saved) null else "invite_unavailable")
+                    }
+                }
+            } catch (_: Exception) { finishInviteSave(false, "invite_unavailable") }
+            return
+        }
         if (code != REQUEST || pending == null) return
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) { finish(null, null); return }
@@ -220,6 +290,18 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
         } catch (_: Exception) { finish(null, "file_unavailable") }
     }
 
+    private fun finishInviteSave(saved: Boolean, error: String?) {
+        val save = pendingInviteSave ?: return
+        pendingInviteSave = null
+        sharing = false
+        save.file.parentFile?.deleteRecursively()
+        if (bound && (saved || error != null)) {
+            Toast.makeText(activity.applicationContext,
+                if (saved) "Đã lưu mã QR." else "Không thể lưu mã QR.", Toast.LENGTH_SHORT).show()
+        }
+        if (error == null) save.result.success(null) else save.result.error(error, null, null)
+    }
+
     private fun finish(bytes: ByteArray?, error: String?) {
         val result = pending ?: return
         pending = null
@@ -231,9 +313,13 @@ class UtilityBridge(private val activity: Activity, private val channel: MethodC
         main.removeCallbacks(exportCleanup)
         channel.setMethodCallHandler(null)
         finish(null, "file_cancelled")
+        finishInviteSave(false, "file_cancelled")
         toast?.cancel()
         executor.shutdownNow()
     }
 
-    companion object { private const val REQUEST = 8492 }
+    companion object {
+        private const val REQUEST = 8492
+        private const val INVITE_SAVE = 8493
+    }
 }

@@ -245,16 +245,16 @@ class _FoundationShellState extends State<_FoundationShell> {
                       Card(child:ListTile(leading:const CircleAvatar(child:Icon(Icons.admin_panel_settings_outlined)),
                         title:Text(staff?'Nhân viên':widget.account.adminRole=='OWNER'?'Chủ NPP':'Quản trị viên'),subtitle:Text(widget.account.email))),
                       const SizedBox(height:12),
+                      if (widget.account.adminRole=='OWNER'||staff) Card(child:ListTile(
+                        leading:const Icon(Icons.qr_code_2),title:const Text('Mời khách hàng'),
+                        subtitle:const Text('Mã nhà phân phối, link và QR'),trailing:const Icon(Icons.chevron_right),
+                        onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>CustomerInvitePanel(
+                          api:widget.api,token:widget.token,sessionError:widget.sessionError))))),
                       if (!staff) ...[
                       if (widget.account.adminRole=='OWNER') Card(child:ListTile(
                         leading:const Icon(Icons.groups_outlined),title:const Text('Quản lý nhân viên'),
                         subtitle:const Text('Mời, khóa và phân công khách hàng'),trailing:const Icon(Icons.chevron_right),
                         onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StaffManagementPanel(client:adminClient,sessionError:widget.sessionError))))),
-                      if (widget.account.adminRole=='OWNER') Card(child:ListTile(
-                        leading:const Icon(Icons.qr_code_2),title:const Text('Mời khách hàng'),
-                        subtitle:const Text('Mã nhà phân phối, link và QR'),trailing:const Icon(Icons.chevron_right),
-                        onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>CustomerInvitePanel(
-                          api:widget.api,token:widget.token,sessionError:widget.sessionError))))),
                       Text('Thiết lập cửa hàng',style:Theme.of(context).textTheme.titleSmall),
                       Card(child:ContactSettings(api:widget.api,token:widget.token,sessionError:widget.sessionError)),
                       Card(child:ListTile(leading:const Icon(Icons.dashboard_customize_outlined),
