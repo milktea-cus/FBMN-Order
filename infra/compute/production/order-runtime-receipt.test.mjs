@@ -9,7 +9,8 @@ function fixture(){
   run_attempt:1,actor:{id:301684921},repository:{id:1487165614},head_repository:{id:1487165614},
   status:'in_progress',run_started_at:date,updated_at:date};
  const gh=async(path,init={})=>{
-  if(path==='/actions/runs/1234')return run;
+  if(path==='/actions/runs/1234')return {...run,run_attempt:2,run_started_at:'2026-12-13T15:40:00Z'};
+  if(path==='/actions/runs/1234/attempts/1')return run;
   if(path==='/issues/2/comments'&&init.method==='POST'){
    const c={id:comments.length+1,user:bot,body:JSON.parse(init.body).body,created_at:date,updated_at:date};
    comments.push(c);return c;
@@ -35,4 +36,13 @@ test('rejects altered receipt, wrong workflow or wrong target',async()=>{
  f.run.path='.github/workflows/ci.yml';await assert.rejects(()=>store.latest(),/order_receipt_run/);
  f.run.path='.github/workflows/order-deploy.yml';f.comments[0].updated_at='2026-12-13T15:31:00Z';
  await assert.rejects(()=>store.latest(),/order_receipt_invalid/);
+});
+
+test('retained attempt-one receipt stays valid after a skipped rerun',async()=>{
+ const f=fixture(),store=await f.store;
+ const candidate=await store.save('candidate',entry);
+ f.run.status='completed';f.run.conclusion='success';
+ assert.deepEqual(await store.latest(),candidate);
+ f.run.run_attempt=2;
+ await assert.rejects(()=>store.latest(),/order_receipt_run/);
 });

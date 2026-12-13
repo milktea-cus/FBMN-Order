@@ -26,7 +26,10 @@ function runProof(run,id,head,currentRun){
 }
 export async function receiptStore(gh,{serviceId,currentRun,workflowSha}){
  need(runId(currentRun)&&sha(workflowSha));
- const readRun=async(id,head)=>runProof(await gh('/actions/runs/'+id),id,head,currentRun);
+ // Always verify the immutable attempt that actually authorized the write.
+ // Rerunning a completed workflow changes its aggregate run metadata even
+ // when the owner-only mutation job is skipped on every later attempt.
+ const readRun=async(id,head)=>runProof(await gh('/actions/runs/'+id+'/attempts/1'),id,head,currentRun);
  async function verify(comment){
   need(bot(comment)&&Number.isSafeInteger(comment.id)&&comment.id>0&&typeof comment.body==='string'&&
    comment.body.startsWith(prefix)&&comment.body.length<=4096&&comment.created_at===comment.updated_at);
