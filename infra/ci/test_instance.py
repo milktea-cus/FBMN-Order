@@ -58,9 +58,9 @@ class InstanceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_instance(blank, complete=True)
         self.assertFalse(validate_platform(self.platform)["customer"]["playReleaseEnabled"])
-        self.assertIsNone(self.platform["customer"]["signerSha256"])
-        with self.assertRaises(ValueError):
-            validate_platform(self.platform, complete=True)
+        self.assertEqual(self.platform["customer"]["signerSha256"], load_json(ROOT / "infra/apk-release/signing-contract.json")["signerFingerprints"]["customer-app"])
+        validate_platform(self.platform, complete=True)
+        self.assertNotEqual(self.platform["customer"]["signerSha256"], self.platform["customer"]["uploadSignerSha256"])
 
     def test_first_npp_public_profile_matches_reviewed_manifest_and_registration(self):
         m = validate_instance(load_json(ROOT / "config/instance.json"), complete=True)
@@ -87,7 +87,7 @@ class InstanceTests(unittest.TestCase):
                 self.assertEqual(inv[key], m[section][field], key)
         self.assertEqual(inv["displayName"], m["displayName"])
         self.assertNotEqual(self.platform["customer"]["uploadSignerSha256"], m["admin"]["signerSha256"])
-        self.assertIsNone(self.platform["customer"]["signerSha256"])
+        self.assertEqual(self.platform["customer"]["signerSha256"], load_json(ROOT / "infra/apk-release/signing-contract.json")["signerFingerprints"]["customer-app"])
 
     def test_two_instances_and_no_cross_target(self):
         validate_pair(self.a, self.b, self.platform)
@@ -225,7 +225,7 @@ class InstanceTests(unittest.TestCase):
                 expected = expected[:expected.index("  gate:")]
                 expected[:3] = [
                     "name: FBMN Android signing and Admin production release",
-                    "# Admin APK distribution uses the existing protected signer; other channels stay private.",
+                    "# Sales and Customer APKs use isolated signers; Play upload bundles remain private.",
                 ]
                 expected += [
                     "  bootstrap:",
@@ -254,15 +254,12 @@ class InstanceTests(unittest.TestCase):
                     "          FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}",
                     "        run: |",
                     "          set -euo pipefail",
-                    '          test -x "$JAVA_HOME_17_X64/bin/keytool"',
-                    '          export JAVA_HOME="$JAVA_HOME_17_X64"',
-                    '          export PATH="$JAVA_HOME/bin:$PATH"',
+                    "          test -x \"$JAVA_HOME_17_X64/bin/keytool\"",
+                    "          export JAVA_HOME=\"$JAVA_HOME_17_X64\"",
+                    "          export PATH=\"$JAVA_HOME/bin:$PATH\"",
                     "          python3 apps/mobile/scripts/signer_bootstrap.py production",
-                ]
-            if kind == "admin":
-                expected += [
                     "  build:",
-                    "    if: github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.repository_id == '1487165614' && github.repository_owner_id == '301684921' && github.actor_id == '301684921' && github.event.issue.number == 2 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && (github.event.comment.body == format('/apk publish admin {0}', github.sha) || github.event.comment.body == format('/apk prepare admin {0}', github.sha) || github.event.comment.body == format('/apk prepare customer-upload {0}', github.sha))",
+                    "    if: github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.repository_id == '1487165614' && github.repository_owner_id == '301684921' && github.actor_id == '301684921' && github.event.issue.number == 2 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && (github.event.comment.body == format('/apk publish admin {0}', github.sha) || github.event.comment.body == format('/apk prepare admin {0}', github.sha) || github.event.comment.body == format('/apk prepare customer-upload {0}', github.sha) || github.event.comment.body == format('/apk publish customer-app {0}', github.sha))",
                     "    runs-on: ubuntu-latest",
                     "    timeout-minutes: 45",
                     "    permissions:",
@@ -286,10 +283,10 @@ class InstanceTests(unittest.TestCase):
                     "          channel: stable",
                     "          cache: true",
                     "      - name: Prepare production Admin scaffold",
-                    "        if: \"!startsWith(github.event.comment.body, '/apk prepare customer-upload ')\"",
+                    "        if: \"!startsWith(github.event.comment.body, '/apk prepare customer-upload ') && !startsWith(github.event.comment.body, '/apk publish customer-app ')\"",
                     "        run: bash apps/mobile/scripts/bootstrap_android.sh",
-                    "      - name: Prepare shared Customer Play scaffold",
-                    "        if: startsWith(github.event.comment.body, '/apk prepare customer-upload ')",
+                    "      - name: Prepare shared Customer Play-compatible scaffold",
+                    "        if: startsWith(github.event.comment.body, '/apk prepare customer-upload ') || startsWith(github.event.comment.body, '/apk publish customer-app ')",
                     "        run: bash apps/mobile/scripts/bootstrap_android.sh --play",
                     "      - name: Verify exact target and read public Firebase configuration",
                     "        env:",
@@ -306,6 +303,11 @@ class InstanceTests(unittest.TestCase):
                     "          if [ \"$FBMN_ANDROID_CHANNEL\" = admin ]; then",
                     "            flutter build apk --release --flavor admin -t lib/main_admin.dart --dart-define=FBMN_API_ORIGIN=\"$FBMN_API_ORIGIN\" --dart-define=FBMN_IMAGE_ORIGIN=\"$FBMN_IMAGE_ORIGIN\"",
                     "            cp build/app/outputs/flutter-apk/app-admin-release.apk \"$RUNNER_TEMP/fbmn-unsigned/candidate.apk\"",
+                    "          elif [ \"$FBMN_ANDROID_CHANNEL\" = customer-app ]; then",
+                    "            code=\"$(sed -n 's/^version: .*+\\([0-9]*\\)$/\\1/p' pubspec.yaml)\"",
+                    "            [[ \"$code\" =~ ^[0-9]+$ ]] && [ \"$((code%2))\" = 0 ]",
+                    "            flutter build apk --release --flavor customer -t lib/main_customer.dart --build-number \"$code\" --dart-define=TANDO_PLAY_BUILD=true --dart-define=FBMN_RESOLVER_ORIGIN=\"$FBMN_RESOLVER_ORIGIN\" --dart-define=FBMN_LINK_ORIGIN=\"$FBMN_LINK_ORIGIN\"",
+                    "            cp build/app/outputs/flutter-apk/app-customer-release.apk \"$RUNNER_TEMP/fbmn-unsigned/candidate.apk\"",
                     "          elif [ \"$FBMN_ANDROID_CHANNEL\" = customer-upload ]; then",
                     "            code=\"$(sed -n 's/^version: .*+\\([0-9]*\\)$/\\1/p' pubspec.yaml)\"",
                     "            [[ \"$code\" =~ ^[0-9]+$ ]] && [ \"$((code%2))\" = 0 ]",
@@ -361,7 +363,7 @@ class InstanceTests(unittest.TestCase):
                     "          path: ${{ runner.temp }}/fbmn-signed-output/",
                     "          if-no-files-found: error",
                     "          retention-days: 90",
-                    "          compression-level: 0"
+                    "          compression-level: 0",
                 ]
             actual = (ROOT / ".github/workflows" / filename).read_text().splitlines()
             with self.subTest(workflow=filename):

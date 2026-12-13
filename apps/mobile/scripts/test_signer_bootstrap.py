@@ -35,13 +35,20 @@ class SignerBootstrapTest(unittest.TestCase):
             for key in keys:
                 prior[group][key]=None
         trusted={"target":prior,"inventory":runner.inventory(prior)}
-        with patch.object(runner,"verify_environment",return_value=trusted),patch.object(runner,"verify_reviewed_main") as proof:
+        with patch.object(runner,"verify_environment",return_value=trusted),patch.object(runner,"verify_reviewed_main"):
+            with self.assertRaisesRegex(ValueError,"customer_app_signer_already_pinned"):
+                runner.authorize(env,event)
+        platform["customer"]["signerSha256"]=None
+        def historical_config(path):
+            return copy.deepcopy({ROOT/"config/instance.json":instance,ROOT/"config/platform.json":platform,
+                                  ROOT/"infra/apk-release/signing-contract.json":contract}[path])
+        with patch.object(runner,"load_json",side_effect=historical_config),patch.object(runner,"verify_environment",return_value=trusted),patch.object(runner,"verify_reviewed_main") as proof:
             self.assertEqual(runner.authorize(env,event),"customer-app")
             proof.assert_called_once()
             prior["backend"]["tursoUrl"]="libsql://wrong.turso.io"
             with self.assertRaises(ValueError):
                 runner.authorize(env,event)
-        with patch.object(runner,"verify_environment",return_value={"target":instance,"inventory":runner.inventory(instance)}),patch.object(runner,"verify_reviewed_main"):
+        with patch.object(runner,"load_json",side_effect=historical_config),patch.object(runner,"verify_environment",return_value={"target":instance,"inventory":runner.inventory(instance)}),patch.object(runner,"verify_reviewed_main"):
             self.assertEqual(runner.authorize(env,event),"customer-app")
     def test_restore_real_keytool(self):
         with tempfile.TemporaryDirectory() as d:
