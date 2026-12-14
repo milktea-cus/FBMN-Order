@@ -5,6 +5,7 @@ import 'package:tando/core/customer_home_panel.dart';
 import 'package:tando/core/home_content.dart';
 import 'package:tando/core/catalog_panel.dart';
 import 'package:tando/core/featured_category_grid.dart';
+import 'package:tando/core/catalog_images.dart';
 
 const image = '12345678-1234-4123-8123-123456789abc.jpg';
 final epoch = DateTime.utc(2026, 12, 2, 10);
@@ -28,11 +29,12 @@ class HomeFixture implements AuthApi {
   final bool campaign, cta, promo, personal, multi, categories, featured;
   final List<HomeMap>? featuredItems;
   static const categoryFixtures = [
-    {'id': 'g2', 'name': 'Sinh tố / Mứt', 'active': true},
-    {'id': 'g1', 'name': 'Siro', 'active': true},
-    {'id': 'g3', 'name': 'Trà', 'active': true},
-    {'id': 'g4', 'name': 'Ly / Bao bì', 'active': true},
-    {'id': 'g5', 'name': 'Mỳ cay', 'active': true},
+    {'id': 'g2', 'name': 'Tập Luxury', 'active': true,'line':'NOTEBOOK',
+      'iconKey':'12345678-1234-4123-8123-123456789abc.png'},
+    {'id': 'g1', 'name': 'Bút', 'active': true,'line':'STATIONERY'},
+    {'id': 'g3', 'name': 'Tập học sinh', 'active': true},
+    {'id': 'g4', 'name': 'Giấy', 'active': true},
+    {'id': 'g5', 'name': 'Thước', 'active': true},
   ];
   String? searchedGroup;
   bool failDismiss = false;
@@ -320,8 +322,9 @@ void main() {
       expect(tester.getSize(tiles[i]), tester.getSize(tiles.first));
     }
     expect(tester.getTopLeft(tiles.last).dy, greaterThan(first.dy));
-    expect(find.byIcon(Icons.blender), findsOneWidget);
-    expect(find.byIcon(Icons.local_drink), findsOneWidget);
+    final custom=find.descendant(of:tiles.first,matching:find.byType(CategoryIcon));
+    expect(tester.widget<CategoryIcon>(custom).iconKey,'12345678-1234-4123-8123-123456789abc.png');
+    expect(find.descendant(of:tiles[1],matching:find.byIcon(Icons.edit_outlined)),findsOneWidget);
     expect(find.ancestor(of:find.byType(FeaturedCategoryGrid),matching:find.byType(Card)),findsNothing);
     expect(tester.widget<Material>(tiles.first).color,Colors.transparent);
     await tap(tester, tiles.first);
@@ -344,7 +347,7 @@ void main() {
     final third = find.byKey(const ValueKey('featured-category-g3'));
     expect(tester.getTopLeft(second).dy, tester.getTopLeft(first).dy);
     expect(tester.getTopLeft(third).dy, greaterThan(tester.getTopLeft(first).dy));
-    expect(FeaturedCategoryGrid.iconFor('Danh mục mới'), Icons.category_outlined);
+    expect(CategoryIcon.iconFor(null), Icons.category_outlined);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

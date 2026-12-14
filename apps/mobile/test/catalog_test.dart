@@ -368,6 +368,9 @@ void main() {
     await tester.tap(find.text('Tạo danh mục mới'));
     await tester.pumpAndSettle();
     expect(input('Tên danh mục'),findsOneWidget);
+    expect(find.text('Icon danh mục'),findsOneWidget);
+    expect(find.text('Chọn icon'),findsOneWidget);
+    expect(find.byTooltip('Bỏ icon'),findsOneWidget);
     await tester.enterText(input('Tên danh mục'),'Danh mục thử');
     await tester.ensureVisible(input('Mã danh mục'));
     await tester.enterText(input('Mã danh mục'),'F01');
