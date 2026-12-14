@@ -177,12 +177,13 @@ export async function inspectRegroup(client,plan,map=VPP_MAP,now=new Date().toIS
    await tx.commit();return {...result,status:"grouped_shape",written:false};
   }
   let p;
-  try{p=planRegroup(current,map,now);}
-  catch(e){
+  try{
+   p=planRegroup(current,map,now);
+   await assertNoReferences(tx,p.moved);
+  }catch(e){
    if(!/^regroup_[a-z_]+$/.test(e?.message??""))throw e;
    await tx.commit();return {...result,status:"reconciliation_required",reason:e.message,written:false};
   }
-  await assertNoReferences(tx,p.moved);
   await tx.commit();return {...result,...p.report,status:"unapplied",written:false};
  }finally{tx.close();}
 }

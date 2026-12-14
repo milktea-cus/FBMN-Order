@@ -222,6 +222,17 @@ test("regroup reuses native variants, preserves photos, prices, pack identity an
   const expected=planRegroup(before,map,now.toISOString());
   const preflight=await inspectRegroup(db,plan,map);
   assert.equal(preflight.status,"unapplied");assert.equal(preflight.catalogFingerprint,catalogFingerprint(before));
+  // Simulate a saved Home draft referencing an old retail product after a rollback.
+  const oldId=before.products.find(p=>p.sku==="SYNTH-1").id;
+  await db.execute({sql:"INSERT INTO home_content (id,revision,draftJson,updatedAt) VALUES (?,?,?,?)",args:["regroup-test",1,JSON.stringify({productId:oldId}),now.toISOString()]});
+  const blocked=await inspectRegroup(db,plan,map);
+  assert.equal(blocked.status,"reconciliation_required");
+  assert.equal(blocked.reason,"regroup_existing_references");
+  assert.equal(blocked.catalogFingerprint,preflight.catalogFingerprint);
+  await assert.rejects(checkRegroup(db,plan,map),/regroup_existing_references/);
+  await assert.rejects(applyRegroup(db,plan,fingerprint(before),map),/regroup_existing_references/);
+  assert.deepEqual(await readState(db,plan),before);
+  await db.execute("DELETE FROM home_content WHERE id='regroup-test'");
   let prepared;
   const report=await applyRegroup(db,plan,fingerprint(before),map,now.toISOString(),receipt=>{prepared=receipt;});
   assert.equal(report.families,2);assert.deepEqual(await readState(db,plan),expected.after);
