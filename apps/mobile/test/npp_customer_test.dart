@@ -149,9 +149,10 @@ void main(){
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('malformed sealed binding fails closed without transport or resolver',(tester)async{
-    final memory=Memory()..selection='binding:v2:'+jsonEncode(['NPP-A','npp-a','A',
+    final invalid=jsonEncode(['NPP-A','npp-a','A',
       'https://evil.example.com','https://auth-a.example.com','https://wrong.example.com/auth',
       'https://images-a.example.com',null,1]);
+    final memory=Memory()..selection='binding:v2:$invalid';
     var lookups=0,transports=0;
     await tester.pumpWidget(NppCustomerApp(memory:memory,
       resolver:(_)async{lookups++;return fixture('a',DateTime.now());},

@@ -305,8 +305,10 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
         WidgetsBinding.instance.addPostFrameCallback((_){
           if(!mounted)return;
           final context=navigator.currentContext;
-          if(context!=null&&context.mounted)ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            const SnackBar(content:Text('Đã nhận lời mời. Chọn Đổi nơi đặt hàng để kiểm tra.')));
+          if(context!=null&&context.mounted){
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+              const SnackBar(content:Text('Đã nhận lời mời. Chọn Đổi nơi đặt hàng để kiểm tra.')));
+          }
         });
       }
       return;
