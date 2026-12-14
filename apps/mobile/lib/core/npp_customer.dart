@@ -238,7 +238,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
   NppRoute? candidate,active;
   NppBoundApi? api;
   SessionStore? store;
-  bool busy=false,restoreSelection=false,memoryReady=false;
+  bool busy=false,restoreSelection=false,memoryReady=false,recoveryPrompt=false;
   String? error,pendingLink;
   _SavedSelection? savedSelection;
   int serial=0;
@@ -325,7 +325,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
   Future<void> requestRecovery(BuildContext dialogContext)async{
     if(busy||memoryReady||active!=null)return;
     final request=++serial;
-    setState(()=>busy=true);
+    setState((){busy=true;recoveryPrompt=true;});
     final confirmed=await showDialog<bool>(context:dialogContext,builder:(context)=>AlertDialog(
       title:const Text('Khôi phục nơi đặt hàng?'),
       content:const Text('Ứng dụng sẽ xóa các phiên đăng nhập khách hàng đã lưu trên thiết bị này. '
@@ -336,7 +336,8 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
       ],
     ));
     if(!mounted||request!=serial)return;
-    if(confirmed!=true){setState(()=>busy=false);return;}
+    setState((){recoveryPrompt=false;if(confirmed!=true)busy=false;});
+    if(confirmed!=true)return;
     try{
       await widget.memory.recover();
       if(!mounted||request!=serial)return;
@@ -484,7 +485,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
                 onChanged:(_){restoreSelection=false;if(candidate!=null||error!=null)setState((){candidate=null;error=null;});}),
               FilledButton(onPressed:busy||!memoryReady?null:lookup,child:const Text('Tiếp tục')),
               OutlinedButton.icon(onPressed:busy||!memoryReady?null:scan,icon:const Icon(Icons.qr_code_scanner),label:const Text('Quét QR')),
-              if(busy)const LinearProgressIndicator(),
+              if(busy&&!recoveryPrompt)const LinearProgressIndicator(),
               if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
               if(candidate!=null)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(children:[
                 CatalogImageScope(origin:candidate!.imageOrigin,
