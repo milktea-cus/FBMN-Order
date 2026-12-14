@@ -11,6 +11,13 @@ const product={'id':'p1','groupId':'g1','groupName':'Siro','sku':'P1','name':'Si
 const line={'productId':'p1','variantId':'v1','quantity':2,'name':'Siro dâu','variantName':'Dâu'};
 
 void main(){
+  test('offline category projection preserves a safe icon key, not arbitrary URLs',(){
+    const group={'id':'g1','name':'Tập','active':true,'sortOrder':0,'line':'NOTEBOOK'};
+    const key='12345678-1234-4123-8123-123456789abc.png';
+    expect(offlineGroups([<String,dynamic>{...group,'iconKey':key}]).single['iconKey'],key);
+    expect(offlineGroups([<String,dynamic>{...group,'iconKey':'https://other.example/x.png'}]).single['iconKey'],isNull);
+    expect(offlineGroups([<String,dynamic>{...group}]).single.containsKey('iconKey'),isFalse);
+  });
   test('offline catalog and draft preserve independent pack identity',(){
     final pack={'productId':'carton','baseVariantId':'v1','sku':'DAU-THUNG',
       'unit':'Thùng','unitsPerCarton':6,'priceVnd':60000};

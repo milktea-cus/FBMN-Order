@@ -129,9 +129,9 @@ void main(){
     expect(memory.code,'NPP-A');
     expect(stores,isEmpty);
     offline=false;
-    await tester.tap(find.text('Tra cứu NPP'));
+    await tester.tap(find.text('Tiếp tục'));
     await tester.pumpAndSettle();
-    expect(find.text('Xác nhận nhà phân phối'),findsNothing);
+    expect(find.text('Xác nhận'),findsNothing);
     expect(stores.keys,['npp-a']);
     expect(stores['npp-a']!.clears,0);
     expect(memory.code,'NPP-A');
@@ -145,7 +145,7 @@ void main(){
       storeFactory:(route)=>stores.putIfAbsent(route.id,Store.new),
       apiFactory:(route)=>Api(route.id)));
     await tester.pumpAndSettle();
-    expect(find.text('Xác nhận nhà phân phối'),findsOneWidget);
+    expect(find.text('Xác nhận'),findsOneWidget);
     expect(memory.code,'NPP-A');
     expect(stores,isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -161,8 +161,8 @@ void main(){
       },storeFactory:(route)=>stores.putIfAbsent(route.id,Store.new),apiFactory:(_)=>Api('a')));
     await tester.pumpAndSettle();
     offline=false;
-    await tester.tap(find.text('Tra cứu NPP'));await tester.pumpAndSettle();
-    expect(find.text('Xác nhận nhà phân phối'),findsOneWidget);
+    await tester.tap(find.text('Tiếp tục'));await tester.pumpAndSettle();
+    expect(find.text('Xác nhận'),findsOneWidget);
     expect(stores,isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -181,7 +181,7 @@ void main(){
     await tester.pumpAndSettle();
     expect(api.checks,1);
     await tester.tap(find.text('Switch fixture'));await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton,'Đổi NPP'));await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton,'Đổi nơi đặt hàng'));await tester.pump();
     final attempt=session!.checkoutAttempt;
     await expectLater(attempt.submit({'id':'fixture'},(_)async=>throw StateError('must not dispatch')),
       throwsA(isA<AuthFailure>().having((e)=>e.code,'code','session_check')));
@@ -219,7 +219,7 @@ void main(){
         storeFactory:(route)=>stores.putIfAbsent(route.id,Store.new),
         apiFactory:(route)=>Api(route.id)));
       await tester.pumpAndSettle();
-      expect(find.text('Xác nhận nhà phân phối'),findsOneWidget);
+      expect(find.text('Xác nhận'),findsOneWidget);
       expect(stores,isEmpty);
       expect(memory.selection,entry.$1);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -231,11 +231,11 @@ void main(){
     await tester.pumpWidget(NppCustomerApp(memory:memory,
       resolver:(_)async=>fixture('a',DateTime.now()),storeFactory:(_)=>store,apiFactory:(_)=>Api('a')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Đổi NPP'));await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton,'Đổi NPP'));await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Đổi nơi đặt hàng'));await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton,'Đổi nơi đặt hàng'));await tester.pumpAndSettle();
     expect(memory.code,'NPP-A');
     expect(store.clears,0);
-    expect(find.byTooltip('Đổi NPP'),findsOneWidget);
+    expect(find.byTooltip('Đổi nơi đặt hàng'),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('interrupted switch clears only the old scope before permitting route choice',(tester)async{
@@ -251,7 +251,7 @@ void main(){
     await tester.pumpAndSettle();
     expect(memory.selection,'cleanup:${old.namespace}');
     expect(find.text('Thử lại'),findsOneWidget);
-    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton,'Tra cứu NPP')).onPressed,isNull);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton,'Tiếp tục')).onPressed,isNull);
     expect(a.token,'old.signed');
     a.failClear=false;
     await tester.tap(find.text('Thử lại'));await tester.pumpAndSettle();
@@ -260,8 +260,8 @@ void main(){
     expect(b.token,'other.signed');
     expect(other.namespace,isNot(old.namespace));
     expect(memory.selection,isNull);
-    expect(find.text('Xác nhận nhà phân phối'),findsOneWidget);
-    await tester.tap(find.text('Xác nhận nhà phân phối'));await tester.pumpAndSettle();
+    expect(find.text('Xác nhận'),findsOneWidget);
+    await tester.tap(find.text('Xác nhận'));await tester.pumpAndSettle();
     expect(find.widgetWithText(FilledButton,'Đăng nhập'),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -273,19 +273,19 @@ void main(){
       apiFactory:(route)=>api.putIfAbsent(route.id,()=>Api(route.id))));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField),'NPP-A');
-    await tester.tap(find.text('Tra cứu NPP'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Tiếp tục'));await tester.pumpAndSettle();
     expect(find.text('NPP a'),findsOneWidget);
-    await tester.tap(find.text('Xác nhận nhà phân phối'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Xác nhận'));await tester.pumpAndSettle();
     expect(memory.code,'NPP-A');
     expect(stores.keys,['npp-a']);
     stores['npp-a']!.beforeClear=()=>expect(memory.selection,'cleanup:${fixture('a',DateTime.now()).namespace}');
-    await tester.tap(find.byTooltip('Đổi NPP'));await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton,'Đổi NPP'));await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Đổi nơi đặt hàng'));await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton,'Đổi nơi đặt hàng'));await tester.pumpAndSettle();
     expect(stores['npp-a']!.clears,1);
     expect(memory.code,isNull);
     await tester.tap(find.text('Quét QR'));await tester.pumpAndSettle();
     expect(find.text('NPP b'),findsOneWidget);
-    await tester.tap(find.text('Xác nhận nhà phân phối'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Xác nhận'));await tester.pumpAndSettle();
     expect(memory.code,'NPP-B');
     expect(stores.keys,['npp-a','npp-b']);
     expect(identical(stores['npp-a'],stores['npp-b']),isFalse);

@@ -301,6 +301,10 @@ class CustomerHomeSnapshot {
       final item = _map(v);
       if (item['active'] != true) return _invalid('Mục nổi bật không hợp lệ.');
       final result = <String, dynamic>{'id': _id(item['id']), 'name': _text(item['name'], 160)};
+      if (!product) {
+        if(item.containsKey('iconKey'))result['iconKey']=CatalogImages.valid(item['iconKey'])?item['iconKey']:null;
+        if(const ['NOTEBOOK','STATIONERY'].contains(item['line']))result['line']=item['line'];
+      }
       if (product) {
         final hidden = m['canViewPrice']==false;
         if(hidden&&(item['minPriceVnd']!=null||item['maxPriceVnd']!=null||item['minUnitPriceVnd']!=null||item['maxUnitPriceVnd']!=null||item['unitPriceVnd']!=null||item['packPrices']!=null)){

@@ -55,7 +55,7 @@ void main(){
     expect(api.requests,5);
     expect(exports.length,3);
     expect(find.text('Chia sẻ ảnh QR'),findsNothing);
-    expect(find.text('Mã nhà phân phối chưa kích hoạt hoặc không còn khả dụng.'),findsOneWidget);
+    expect(find.text('Mã mời chưa kích hoạt hoặc không còn khả dụng.'),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('legacy backend retains invitation and link sharing without named artwork',(tester)async{

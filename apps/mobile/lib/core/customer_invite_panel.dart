@@ -75,7 +75,7 @@ class _CustomerInvitePanelState extends State<CustomerInvitePanel> with WidgetsB
       final next=parseCustomerInvite(reply.data['invite']);
       final name=reply.data.containsKey('nppName')?parseInvitationNppName(reply.data['nppName']):null;
       if(next==null){
-        setState((){expanded=false;message='Mã nhà phân phối chưa kích hoạt hoặc không còn khả dụng.';});
+        setState((){expanded=false;message='Mã mời chưa kích hoạt hoặc không còn khả dụng.';});
         return;
       }
       // Copy/share must revalidate instead of using a previously displayed code.
@@ -88,7 +88,7 @@ class _CustomerInvitePanelState extends State<CustomerInvitePanel> with WidgetsB
         if(name==null){
           // Older compatible Order releases do not provide a verified name.
           // Never manufacture a distributor name on a printable invitation.
-          setState(()=>message='Máy chủ chưa hỗ trợ xuất ảnh QR có tên NPP.');
+          setState(()=>message='Máy chủ chưa hỗ trợ xuất ảnh QR có tên cửa hàng.');
         }else{
           await utilityChannel.invokeMethod<void>('exportCustomerInvite', {
             'link':next.link,'nppName':name,'action':action,
@@ -163,7 +163,7 @@ class _CustomerInvitePanelState extends State<CustomerInvitePanel> with WidgetsB
           Text('Mã đang hoạt động'),
         ]),
         const SizedBox(height:16),
-        const Text('Mã nhà phân phối'),
+        const Text('Mã mời'),
         Text(active.code,style:theme.textTheme.headlineSmall),
         OutlinedButton.icon(onPressed:()=>unawaited(load(action:'code')),icon:const Icon(Icons.copy),label:const Text('Sao chép mã')),
         const SizedBox(height:12),
@@ -180,10 +180,10 @@ class _CustomerInvitePanelState extends State<CustomerInvitePanel> with WidgetsB
         FilledButton.icon(key:const Key('save-invite-qr'),onPressed:nppName==null?null:()=>unawaited(load(action:'saveQr')),icon:const Icon(Icons.download_outlined),label:const Text('Lưu ảnh QR (PNG)')),
         FilledButton.tonalIcon(onPressed:nppName==null?null:()=>unawaited(load(action:'shareQr')),icon:const Icon(Icons.share_outlined),label:const Text('Chia sẻ ảnh QR')),
         OutlinedButton.icon(onPressed:nppName==null?null:()=>unawaited(load(action:'printQr')),icon:const Icon(Icons.print_outlined),label:const Text('Xuất PDF để in')),
-        if(nppName==null)const Text('Máy chủ chưa hỗ trợ xuất ảnh QR có tên NPP. Vẫn có thể dùng mã và chia sẻ link.'),
+        if(nppName==null)const Text('Máy chủ chưa hỗ trợ xuất ảnh QR có tên cửa hàng. Vẫn có thể dùng mã và chia sẻ link.'),
         const Text('Ảnh và PDF được lưu vào thư mục Tải xuống trên Android 10 trở lên; Android cũ lưu trong thư mục tải xuống riêng của FBMN Sales.'),
         const SizedBox(height:12),
-        const Text('Dùng chung mã này cho mọi khách hàng của NPP. Mã chỉ thay đổi khi FBMN Control đổi hoặc thu hồi.'),
+        const Text('Dùng chung mã này cho mọi khách hàng. Mã chỉ thay đổi khi FBMN Control đổi hoặc thu hồi.'),
         const Text('Khách hàng có thể nhập mã hoặc quét QR trong FBMN Order.'),
       ],
     ]));

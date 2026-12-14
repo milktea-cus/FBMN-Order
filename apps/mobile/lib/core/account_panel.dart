@@ -145,8 +145,8 @@ class _AccountPanelState extends State<AccountPanel> with RetainedReads<AccountP
       subtitle:Text(widget.account.email),
     )),
     if(widget.changeNpp!=null) Card(child:ListTile(
-      leading:const Icon(Icons.swap_horiz),title:const Text('Đổi nhà phân phối'),
-      subtitle:Text(widget.nppName??'Nhà phân phối hiện tại',maxLines:2,overflow:TextOverflow.ellipsis),
+      leading:const Icon(Icons.swap_horiz),title:const Text('Đổi nơi đặt hàng'),
+      subtitle:Text(widget.nppName??'Nơi đặt hàng hiện tại',maxLines:2,overflow:TextOverflow.ellipsis),
       trailing:const Icon(Icons.chevron_right),onTap:widget.changeNpp)),
     if(busy) const LinearProgressIndicator(),
     if(message!=null) Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(message!)),

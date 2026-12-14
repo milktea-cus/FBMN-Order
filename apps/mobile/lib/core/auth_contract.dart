@@ -18,8 +18,8 @@ class AuthFailure implements Exception {
       (status == 409 && code == 'account_conflict');
   String get message => switch (code) {
     'browser_unsupported' => 'Trình duyệt chưa hỗ trợ phiên bảo mật. Vui lòng cập nhật Safari hoặc Chrome.',
-    'invalid_npp_route' => 'Thông tin nhà phân phối không hợp lệ hoặc hết hạn.',
-    'npp_route_unavailable' => 'Nhà phân phối chưa kích hoạt hoặc không còn khả dụng.',
+    'invalid_npp_route' => 'Mã mời không hợp lệ hoặc hết hạn.',
+    'npp_route_unavailable' => 'Mã mời chưa được kích hoạt hoặc không còn khả dụng.',
     'not_configured' => 'Chưa cấu hình máy chủ FBMN.',
     'email_not_verified' => 'Vui lòng xác thực email bằng mã OTP.',
     'unauthorized' || 'auth_rejected' => 'Thông tin không hợp lệ hoặc phiên đã hết hạn.',
@@ -29,18 +29,19 @@ class AuthFailure implements Exception {
     'activation_expired' => 'Yêu cầu kích hoạt đã hết hạn. Liên hệ quản trị để mở lại.',
     'customer_already_linked' => 'Khách đã có tài khoản. Tải lại hồ sơ.',
     'customer_changed' || 'customer_conflict' => 'Hồ sơ đã thay đổi hoặc yêu cầu bị trùng. Tải lại dữ liệu.',
-    'price_approval_required' => 'Tài khoản đang chờ duyệt xem giá. Vui lòng liên hệ nhà phân phối.',
+    'price_approval_required' => 'Tài khoản đang chờ duyệt xem giá. Vui lòng liên hệ nơi đặt hàng.',
     'customer_push_relay_required' => 'Thông báo đẩy cho khách hàng chưa được kích hoạt.',
-    'catalog_owner_required' => 'Chỉ chủ nhà phân phối được cập nhật ảnh danh mục.',
+    'catalog_owner_required' => 'Chỉ chủ tài khoản được cập nhật ảnh danh mục.',
     'price_access_not_ready' => 'Chưa sẵn sàng quản lý quyền xem giá. Vui lòng thử lại.',
     'direct_sales_not_ready' => 'Chưa sẵn sàng bán hàng trực tiếp. Vui lòng thử lại.',
-    'npp_paused' => 'Nhà phân phối đang tạm ngừng hoạt động. Vui lòng thử lại sau.',
+    'npp_paused' => 'Nơi đặt hàng đang tạm ngừng hoạt động. Vui lòng thử lại sau.',
     'staff_price_override' => 'Nhân viên chỉ được dùng giá bán do hệ thống xác định.',
     'staff_already_enrolled' => 'Nhân viên đã đăng ký thành công. Hãy khóa tài khoản trong danh sách nhân viên nếu cần.',
     'access_conflict' => 'Quyền hoặc phân công đã thay đổi. Vui lòng tải lại.',
     'try_later' => 'Thao tác quá nhiều. Hãy thử lại sau.',
     'invalid_field' || 'invalid_email' || 'invalid_otp' || 'invalid_coordinates' ||
       'invalid_sku' || 'invalid_group' || 'invalid_group_line' || 'invalid_group_code' || 'invalid_pack_unit' || 'invalid_variants' || 'invalid_image' => 'Kiểm tra lại thông tin nhập.',
+    'category_icon_changed' => 'Icon danh mục đã thay đổi. Tải lại danh mục trước khi lưu.',
     'duplicate_group' => 'Tên danh mục đã tồn tại. Vui lòng chọn tên khác.',
     'duplicate_sku' || 'duplicate_variant' => 'Mã sản phẩm hoặc mã phân loại bị trùng.',
     'invalid_phone' => 'Nhập số điện thoại Việt Nam hợp lệ hoặc để trống.',
@@ -163,3 +164,6 @@ abstract interface class BrowserSessionStore implements SessionStore {
   // Automatic recovery still requires readable and removable durable intents.
   Future<void> finishLogout({bool allowUnavailable = false});
 }
+
+final _catalogMediaKey = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpg|png)$');
+bool validCatalogMediaKey(Object? key) => key is String && _catalogMediaKey.firstMatch(key)?.group(0) == key;

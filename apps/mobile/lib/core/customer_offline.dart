@@ -38,7 +38,8 @@ OfflineRow _group(OfflineRow g){
   if(g['line']!=null&&!const ['NOTEBOOK','STATIONERY'].contains(g['line']))_bad();
   if(g['code']!=null&&!_text(g['code'],32))_bad();
   return {for(final k in ['id','name','active','sortOrder']) k:g[k],
-    for(final k in ['line','code'])if(g.containsKey(k))k:g[k]};
+    for(final k in ['line','code'])if(g.containsKey(k))k:g[k],
+    if(g.containsKey('iconKey'))'iconKey':validCatalogMediaKey(g['iconKey'])?g['iconKey']:null};
 }
 List<OfflineRow> offlineCatalog(Object? raw,{bool hidePrices=false}){
   final rows=_rows(raw);

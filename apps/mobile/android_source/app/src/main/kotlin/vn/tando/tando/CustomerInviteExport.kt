@@ -99,9 +99,9 @@ object CustomerInviteExport {
                 canvas.drawBitmap(qr, ((1240 - qr.width) / 2).toFloat(), qrTop.toInt().toFloat(), null)
             } finally { qr.recycle() }
             val codeTop = qrTop + 920f
-            val codeHeight = text(canvas, "Mã NPP: " + link.substringAfterLast('/'), codeTop, 30f, true)
+            val codeHeight = text(canvas, "Mã mời: " + link.substringAfterLast('/'), codeTop, 30f, true)
             val instructionsTop = codeTop + codeHeight + 18f
-            val instructionsHeight = text(canvas, "Mở FBMN Order → Quét QR → Chọn nhà phân phối", instructionsTop, 32f)
+            val instructionsHeight = text(canvas, "Mở FBMN Order → Quét QR → Xác nhận", instructionsTop, 32f)
             require(instructionsTop + instructionsHeight <= 1710f)
             return image
         } catch (e: Throwable) {
