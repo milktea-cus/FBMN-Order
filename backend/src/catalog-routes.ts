@@ -8,7 +8,8 @@ import { ApiError, NeonAuth, checkOrigin, sessionToken } from "./neon-auth";
 import { json, keys, field, optionalField } from "./request-fields";
 import {retailAllowed,allowedPackUnit,maxSalePrice} from "./sale-policy";
 import {unitPriceVisibility,setUnitPriceVisibility} from "./catalog-unit-price";
-import {assertCurrentAdmin,assertNppRunning} from "./admin-access";
+import {assertCurrentAdmin,assertNppRunning,requireOwner} from "./admin-access";
+import {parseCategoryIcon,setCategoryIcon,withCategoryIcons} from "./category-icons";
 import {assertLegacyProductEdit,listPacks,stagePack,editPack,discardPack,hasPackSchema,catalogPacks,groupedSearchPageIds,loadPackLinks,packImage} from "./product-packs";
 
 type Send = (res: ServerResponse, status: number, data: Record<string, unknown>) => void;
@@ -574,20 +575,31 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
     } else if(priceImport) {
       send(res,200,await importPrices(db,await json(req,65536),user));
     } else if(path==="groups" && method==="GET") {
-      const groups=await db.productGroup.findMany({where:admin?{}:{active:true},select:groupSelect,
-        orderBy:[{sortOrder:"asc"},{name:"asc"}],take:300});
+      const groups=await db.$transaction(async tx=>withCategoryIcons(tx,await tx.productGroup.findMany({
+        where:admin?{}:{active:true},select:groupSelect,orderBy:[{sortOrder:"asc"},{name:"asc"}],take:300})));
       send(res,200,{groups});
     } else if(path==="groups" || groupId) {
       const body=await json(req);
-      keys(body,["name","active","sortOrder","code","line"]);
+      keys(body,["name","active","sortOrder","code","line","iconKey","expectedIconKey"]);
+      const iconKey=body.iconKey===undefined?undefined:parseCategoryIcon(body.iconKey);
+      const expectedIconKey=body.expectedIconKey===undefined?undefined:parseCategoryIcon(body.expectedIconKey);
+      if((groupId&&iconKey!==undefined&&expectedIconKey===undefined)||
+        (expectedIconKey!==undefined&&(!groupId||iconKey===undefined)))throw new ApiError(400,"invalid_field");
+      if(iconKey!==undefined){
+        if(user.adminRole!=="OWNER")throw new ApiError(403,"catalog_owner_required");
+        if(iconKey!==null&&iconKey!==expectedIconKey)await verify([iconKey]);
+      }
       const data={name:field(body,"name",120),active:active(body),sortOrder:integer(body.sortOrder,0,100000)};
       const classification=body.code===undefined&&body.line===undefined&&groupId?{}:{code:groupCode(body),line:parseLine(body.line)};
       try {
         const group=await db.$transaction(async tx=>{
           await assertNppRunning(tx);await assertCurrentAdmin(tx,user);
           if(groupId&&!await tx.productGroup.findUnique({where:{id:groupId}}))throw new ApiError(404,"not_found");
-          return groupId?tx.productGroup.update({where:{id:groupId},data:{...data,...classification},select:groupSelect}):
-            tx.productGroup.create({data:{...data,...classification},select:groupSelect});
+          if(iconKey!==undefined)await requireOwner(tx,user.id);
+          const saved=groupId?await tx.productGroup.update({where:{id:groupId},data:{...data,...classification},select:groupSelect}):
+            await tx.productGroup.create({data:{...data,...classification},select:groupSelect});
+          if(iconKey!==undefined)await setCategoryIcon(tx,saved.id,iconKey,expectedIconKey??null);
+          return (await withCategoryIcons(tx,[saved]))[0]!;
         });
         send(res,groupId?200:201,{group});
       } catch (error) {

@@ -72,7 +72,10 @@ test("home draft/publish, roles, schedule boundaries, account cooldown and catal
     const pending=duringVerification;duringVerification=undefined;
     if(pending)await pending();
   }});
-  const catalog=catalogRoutes(db,neon,home.invalidate);
+  const categoryVerified:string[]=[];
+  const catalog=catalogRoutes(db,neon,home.invalidate,async keys=>{
+    categoryVerified.push(...keys.filter((key):key is string=>typeof key==="string"));
+  });
   const fallback=createAuthRoutes(db,neon);
   const server=createApi(async()=>{},async(req,res,send)=>{
     if(req.url?.startsWith("/api/v1/admin/catalog/"))return catalog(req,res,send);
@@ -133,6 +136,24 @@ test("home draft/publish, roles, schedule boundaries, account cooldown and catal
     assert.equal((await call(admin+"/publish","admin","POST",{revision:2})).data.revision,3);
     assert.deepEqual(verified.at(-1),[image]);
     const live=(await call(customer,"one")).data;
+    const categoryKey="12345678-1234-4123-8123-123456789abc.png";
+    const groupPath="/admin/catalog/groups/"+group.id;
+    const iconEdit={name:prefix,sortOrder:0,active:true};
+    assert.equal(live.featuredCategories[0].iconKey,null);
+    assert.equal((await call(groupPath,"one","PUT",{...iconEdit,iconKey:categoryKey,expectedIconKey:null})).status,403);
+    assert.equal((await call(groupPath,"admin","PUT",{...iconEdit,iconKey:"https://evil.example/icon.png",expectedIconKey:null})).status,400);
+    assert.equal((await call(groupPath,"admin","PUT",{...iconEdit,iconKey:categoryKey,expectedIconKey:null})).data.group.iconKey,categoryKey);
+    assert.deepEqual(categoryVerified,[categoryKey]);
+    assert.equal((await call(customer,"one")).data.featuredCategories[0].iconKey,categoryKey);
+    assert.equal((await call("/catalog/groups","one")).data.groups.find((g:{id:string})=>g.id===group.id).iconKey,categoryKey);
+    // Old clients omit the field, and unchanged images do not require HEAD.
+    assert.equal((await call(groupPath,"admin","PUT",iconEdit)).data.group.iconKey,categoryKey);
+    assert.equal((await call(groupPath,"admin","PUT",{...iconEdit,iconKey:categoryKey,expectedIconKey:categoryKey})).status,200);
+    assert.deepEqual(categoryVerified,[categoryKey]);
+    assert.equal((await call(groupPath,"admin","PUT",{...iconEdit,name:"Must roll back",iconKey:null,expectedIconKey:null})).status,409);
+    assert.equal((await db.productGroup.findUniqueOrThrow({where:{id:group.id}})).name,prefix);
+    assert.equal((await call(groupPath,"admin","PUT",{...iconEdit,iconKey:null,expectedIconKey:categoryKey})).data.group.iconKey,null);
+    assert.equal((await call(customer,"one")).data.featuredCategories[0].iconKey,null);
     assert.deepEqual(live.blocks,["featuredCategories","hero","promotions","featuredProducts","popup"]);
     assert.equal(live.nextChangeAt,at(start+1000));
     assert.equal(live.banners.length,1);
@@ -221,7 +242,8 @@ test("home draft/publish, roles, schedule boundaries, account cooldown and catal
     await db.nppAccessState.updateMany({where:{id:"local",paused:true},data:{paused:false,revision:{increment:1}}});
     await db.accessAudit.deleteMany({where:{actorId:prefix}});
     await db.homePopupDismissal.deleteMany({where:{user:{authSubject:{startsWith:prefix}}}});
-    await db.homeContent.deleteMany({where:{id:"home"}});
+    const testGroups=await db.productGroup.findMany({where:{name:prefix},select:{id:true}});
+    await db.homeContent.deleteMany({where:{id:{in:["home",...testGroups.map(g=>"category-icon:"+g.id)]}}});
     await db.product.deleteMany({where:{sku:{startsWith:prefix}}});
     await db.productGroup.deleteMany({where:{name:prefix}});
     await db.customer.deleteMany({where:{user:{authSubject:{startsWith:prefix}}}});

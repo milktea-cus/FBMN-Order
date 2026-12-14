@@ -8,6 +8,7 @@ import { json, keys } from "./request-fields";
 import { presentSummary, summarySelect, retailVisible, withCatalogPacks, verifyImages, groupSelect } from "./catalog-routes";
 import {catalogPacks,hasPackSchema} from "./product-packs";
 import {unitPriceVisibility} from "./catalog-unit-price";
+import {withCategoryIcons} from "./category-icons";
 import { activeAt, catalogIds, emptyHome, enabledBlock, homeId, homeImages, homeInteger, parseHome, visibleAction, type HomeContent } from "./home-content";
 
 type Send=(res:ServerResponse,status:number,data:Record<string,unknown>)=>void;
@@ -16,7 +17,7 @@ const CUSTOMER="/api/v1/me/home";
 const HOME="home";
 const TTL=15000;
 const MAX_BODY=512*1024;
-type Group={id:string,name:string,active:boolean,sortOrder:number};
+type Group={id:string,name:string,active:boolean,sortOrder:number,iconKey:string|null,line:string|null};
 type Snapshot={content:HomeContent,revision:number|null,products:ReturnType<typeof presentSummary>[],categories:Group[]};
 type Options={now?:()=>number,verify?:typeof verifyImages};
 const conflict=():never=>{throw new ApiError(409,"home_revision_conflict");};
@@ -63,7 +64,7 @@ export function homeRoutes(db:PrismaClient,neon:NeonAuth,options:Options={}){
       const {packs:_packs,...base}=summary;
       return [{...base,...(Object.keys(packPrices).length?{packPrices}:{})}];
     });
-    return {content,revision:row.publishedRevision,products:summaries,categories};
+    return {content,revision:row.publishedRevision,products:summaries,categories:await withCategoryIcons(tx,categories)};
     });
   }
   // Only shared published content/catalog is cached; never an account, token or
