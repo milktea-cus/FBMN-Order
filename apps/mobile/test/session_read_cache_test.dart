@@ -252,6 +252,18 @@ void main(){
     await session.close();
   });
 
+  test('reopening customer detail reads the current reference price',()async{
+    final api=_Transport(),s=_session(api);
+    var visible=false;
+    api.respond=(path,method,body)async=>AuthReply({'product':{'unitPriceVnd':visible?9800:null}});
+    const path='/api/v1/catalog/products/p1';
+    expect((await s.call(path,token:s.handle)).data['product']['unitPriceVnd'],isNull);
+    visible=true;
+    expect((await s.call(path,token:s.handle)).data['product']['unitPriceVnd'],9800);
+    expect(api.calls.length,2);
+    await s.close();
+  });
+
   test('expired filter keys are pruned once without invalidating fresh keys', () async {
     var clock = Duration.zero;
     final api = _Transport(), session = _session(api, now: () => clock);

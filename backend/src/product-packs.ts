@@ -136,7 +136,7 @@ export async function listPacks(tx:Tx,baseProductId:string,admin:boolean){
 
 // Stage only: independent SKU, never activated by this endpoint. A zero price
 // never becomes orderable. Preserve the explicit source selling unit.
-export async function stagePack(tx:Tx,baseProductId:string,input:StageInput){
+export async function stagePack(tx:Tx,baseProductId:string,input:StageInput,options:{requireNew?:boolean}={}){
   if(!await hasPackSchema(tx))throw new ApiError(503,"pack_schema_unavailable");
   const unit=input.unit??"Thùng";
   if(!packUnits.has(unit)||!/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(input.sku)||!Number.isSafeInteger(input.unitsPerCarton)||
@@ -151,6 +151,9 @@ export async function stagePack(tx:Tx,baseProductId:string,input:StageInput){
     SELECT 1 AS conflict FROM products WHERE UPPER(TRIM(sku,char(9,10,11,12,13,32)))=${input.sku}
     UNION ALL SELECT 1 AS conflict FROM product_variants WHERE UPPER(TRIM(sku,char(9,10,11,12,13,32)))=${input.sku} LIMIT 1`);
   if(conflicts.length){
+    // Bundled creates may immediately activate a pack. They must never
+    // adopt an existing inactive SKU, even when its terms match exactly.
+    if(options.requireNew)throw new ApiError(400,"duplicate_sku");
     // A lost response to an identical stage request is safe to retry; never
     // change a reserved SKU, an activated carton, or a different base link.
     const prior=await tx.product.findUnique({where:{sku:input.sku},include:{cartonPack:true,variants:true}});

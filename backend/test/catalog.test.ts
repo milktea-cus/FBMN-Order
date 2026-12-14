@@ -407,6 +407,109 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     assert.equal((await call("/me/contact","customer","PUT",{phone:"0910000000"})).status,405);
     assert.equal((await call("/admin/settings/contact","admin","PUT",{phone:""})).status,200);
     assert.deepEqual(await (await call("/me/contact","customer")).json(),{phone:""});
+    // New theme and independent pack are saved atomically, using existing
+    // pack guards. An invalid pack or stale edit rolls back the entire write.
+    const atomicGroup=await call("/admin/catalog/groups","admin","POST",
+      {name:prefix+"-ATOMIC",code:prefix+"-ATOMIC",line:"STATIONERY",active:true,sortOrder:0});
+    assert.equal(atomicGroup.status,201);
+    const atomic={...input,groupId:(await atomicGroup.json()).group.id,sku:prefix+"-ATOMIC",
+      retailEnabled:false,showUnitPrice:true,variants:[{...input.variants[0]!,sku:prefix+"-ATOMIC-A"}]};
+    const atomicPack={kind:"create",sku:prefix+"-ATOMIC-BOX",baseVariantSku:prefix+"-ATOMIC-A",
+      unit:"Cây",unitsPerCarton:6,priceVnd:420000,active:true};
+    assert.equal((await call("/admin/catalog/products","admin","POST",{...atomic,
+      packChanges:[{...atomicPack,priceVnd:0}]})).status,400);
+    assert.equal(await db.product.findUnique({where:{sku:atomic.sku}}),null);
+    assert.equal((await call("/admin/catalog/products","admin","POST",{...atomic,
+      packChanges:[{...atomicPack,baseVariantSku:prefix+"-UNKNOWN"}]})).status,400);
+    assert.equal(await db.product.findUnique({where:{sku:atomic.sku}}),null);
+    const atomicResponse=await call("/admin/catalog/products","admin","POST",{...atomic,packChanges:[atomicPack]});
+    assert.equal(atomicResponse.status,201);
+    const atomicSaved=(await atomicResponse.json()).product;
+    const atomicPath="/admin/catalog/products/"+atomicSaved.id;
+    const atomicDetail=(await (await call(atomicPath,"admin")).json()).product;
+    assert.equal(atomicDetail.adminPacks.length,1);
+    const independent=atomicDetail.adminPacks[0];
+    assert.equal(independent.active,true);assert.equal(independent.available,true);
+    assert.equal(independent.baseVariantId,atomicSaved.variants[0].id);
+    const customerAtomic=(await (await call("/catalog/products/"+atomicSaved.id,"customer")).json()).product;
+    assert.equal(customerAtomic.retailOrderable,false);assert.equal(customerAtomic.minUnitPriceVnd,95000);
+    assert.equal(customerAtomic.packs[0].priceVnd,420000);
+    assert.equal(customerAtomic.adminPacks,undefined);
+    const editAtomic={...atomic,variants:[{...atomic.variants[0]!,id:atomicSaved.variants[0].id}],
+      expectedPriceRevision:atomicDetail.priceRevision};
+    const editChange={kind:"edit",productId:independent.productId,priceVnd:430000,expectedPriceVnd:420000,
+      active:true,expectedActive:true,unitsPerCarton:8,expectedUnitsPerCarton:6};
+    assert.equal((await call(atomicPath,"admin","PUT",{...editAtomic,showUnitPrice:undefined,
+      name:"Must roll back",packChanges:[{...editChange,expectedPriceVnd:1}]})).status,409);
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:atomicSaved.id}})).name,atomic.name);
+    assert.equal((await call(atomicPath,"admin","PUT",{...editAtomic,showUnitPrice:undefined,
+      retailEnabled:true,packChanges:[editChange]})).status,200);
+    const both=(await (await call("/catalog/products/"+atomicSaved.id,"customer")).json()).product;
+    assert.equal(both.retailOrderable,true);assert.equal(both.packs[0].priceVnd,430000);
+    assert.equal(both.packs[0].unitsPerCarton,8);
+    // A create-and-activate request cannot adopt a matching inactive SKU.
+    // This preserves another admin's explicit pack-level stop-sale.
+    const beforePackStop=(await (await call(atomicPath,"admin")).json()).product;
+    await db.product.update({where:{id:independent.productId},data:{active:false}});
+    const staleCreate={...editAtomic,showUnitPrice:undefined,retailEnabled:true,
+      expectedPriceRevision:beforePackStop.priceRevision,name:"Must not reopen",
+      packChanges:[{...atomicPack,priceVnd:430000,unitsPerCarton:8}]};
+    const duplicatePack=await call(atomicPath,"admin","PUT",staleCreate);
+    assert.equal(duplicatePack.status,400);
+    assert.deepEqual(await duplicatePack.json(),{error:"duplicate_sku"});
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:independent.productId}})).active,false);
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:atomicSaved.id}})).name,atomic.name);
+    // Existing mixed-case variant identities must be echoed, not normalized
+    // while editing independent pack prices; new SKUs still normalize.
+    const legacyVariantSku=prefix+"-atomic-a";
+    await db.productVariant.update({where:{id:atomicSaved.variants[0].id},data:{sku:legacyVariantSku}});
+    const legacyDetail=(await (await call(atomicPath,"admin")).json()).product;
+    const legacyEdit={...editAtomic,showUnitPrice:undefined,retailEnabled:true,
+      expectedPriceRevision:legacyDetail.priceRevision,
+      variants:[{...editAtomic.variants[0]!,sku:legacyVariantSku}],
+      packChanges:[{...editChange,expectedActive:false,expectedPriceVnd:430000,expectedUnitsPerCarton:8}]};
+    const badSpelling=await call(atomicPath,"admin","PUT",{...legacyEdit,
+      variants:[{...legacyEdit.variants[0]!,sku:legacyVariantSku.toUpperCase()}]});
+    assert.equal(badSpelling.status,400);
+    assert.deepEqual(await badSpelling.json(),{error:"variant_identity_immutable"});
+    assert.equal((await call(atomicPath,"admin","PUT",legacyEdit)).status,200);
+    assert.equal((await db.productVariant.findUniqueOrThrow({where:{id:atomicSaved.variants[0].id}})).sku,legacyVariantSku);
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:independent.productId}})).active,true);
+    const beforeStop=(await (await call(atomicPath,"admin")).json()).product;
+    const freshPack={...editChange,expectedPriceVnd:430000,expectedUnitsPerCarton:8};
+    const staleBody={...legacyEdit,expectedPriceRevision:beforeStop.priceRevision,packChanges:[freshPack]};
+    assert.equal((await call(atomicPath,"admin","PUT",{...staleBody,expectedPriceRevision:undefined})).status,400);
+    // Another admin stops just the theme, then the product itself. A stale
+    // pack edit must not restore either selling flag or modify the pack.
+    const variantId=atomicSaved.variants[0].id;
+    await db.productVariant.update({where:{id:variantId},data:{active:false}});
+    assert.equal((await call(atomicPath,"admin","PUT",staleBody)).status,409);
+    assert.equal((await db.productVariant.findUniqueOrThrow({where:{id:variantId}})).active,false);
+    await db.productVariant.update({where:{id:variantId},data:{active:true}});
+    await db.product.update({where:{id:atomicSaved.id},data:{active:false}});
+    assert.equal((await call(atomicPath,"admin","PUT",staleBody)).status,409);
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:atomicSaved.id}})).active,false);
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:independent.productId}})).priceVnd,430000n);
+    // This test server intentionally has no configured image origin. Existing
+    // stored media must not prevent a pack stop, but new references still fail.
+    const imageA="11111111-1111-4111-8111-111111111111.jpg";
+    const imageB="22222222-2222-4222-8222-222222222222.jpg";
+    const imageC="33333333-3333-4333-8333-333333333333.jpg";
+    await db.product.update({where:{id:atomicSaved.id},data:{active:true,imageKey:imageA,galleryJson:JSON.stringify([imageB])}});
+    await db.productVariant.update({where:{id:variantId},data:{imageKey:imageB,galleryJson:JSON.stringify([imageA])}});
+    const mediaDetail=(await (await call(atomicPath,"admin")).json()).product;
+    const stopWithMedia={...legacyEdit,imageKey:imageA,galleryKeys:[imageB],
+      variants:[{...legacyEdit.variants[0]!,imageKey:imageB,galleryKeys:[imageA]}],
+      expectedPriceRevision:mediaDetail.priceRevision,
+      packChanges:[{...freshPack,active:false}]};
+    const invalidMedia=await call(atomicPath,"admin","PUT",{...stopWithMedia,imageKey:imageC});
+    assert.equal(invalidMedia.status,503);
+    assert.deepEqual(await invalidMedia.json(),{error:"image_unavailable"});
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:independent.productId}})).active,true);
+    assert.equal((await call(atomicPath,"admin","PUT",stopWithMedia)).status,200);
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:independent.productId}})).active,false);
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:atomicSaved.id}})).imageKey,imageA);
+    assert.equal((await db.productVariant.findUniqueOrThrow({where:{id:variantId}})).imageKey,imageB);
   }finally{
     await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));
     await db.productPack.deleteMany({where:{cartonProduct:{sku:{startsWith:prefix}}}});

@@ -137,12 +137,13 @@ export function presentSummary(product:SummaryItem,admin:boolean,showUnitPrice=t
     priceVnd:admin||retailPrices.length?Number(product.priceVnd):null,minPriceVnd:min===null?null:Number(min),maxPriceVnd:max===null?null:Number(max),
     hasVariants:product.variants.length>0};
 }
-// The editing token covers stored base and override prices, not a calculated
-// carton/unit ratio. Legacy clients may omit it for existing edit operations;
-// changing the new display preference always requires the token.
+// Guard prices AND selling state so a stale combined save cannot reopen
+// a product or theme that another admin has stopped. Legacy product-only
+// edits may omit the token; reference visibility and bundled packs require it.
 function priceRevision(product:Item,showUnitPrice:boolean){
   return createHash("sha256").update(JSON.stringify([product.id,product.priceVnd.toString(),showUnitPrice,
-    [...product.variants].sort((a,b)=>a.id.localeCompare(b.id)).map(v=>[v.id,v.priceVnd?.toString()??null])
+    product.active,product.retailEnabled,product.groupId,product.unit,
+    [...product.variants].sort((a,b)=>a.id.localeCompare(b.id)).map(v=>[v.id,v.priceVnd?.toString()??null,v.active])
   ])).digest("hex");
 }
 function present(product:Item,admin:boolean,detail:boolean,showUnitPrice=true) {
@@ -170,8 +171,43 @@ export function withCatalogPacks<T extends {id:string;retailOrderable:boolean;mi
     ...(!admin&&!p.retailOrderable&&list.length?{minPriceVnd:Math.min(...list.map(x=>x.priceVnd)),maxPriceVnd:Math.max(...list.map(x=>x.priceVnd))}:{})};
 }
 
+// Explicit changes share the product transaction. Omitted changes preserve
+// existing pack identities, prices and activation.
+function parsePackChanges(raw:unknown){
+  if(raw===undefined)return [];
+  if(!Array.isArray(raw)||raw.length>200)throw new ApiError(400,"invalid_field");
+  const seen=new Set<string>();
+  return raw.map(value=>{
+    const p=record(value);
+    if(p.kind==="create"){
+      keys(p,["kind","sku","baseVariantSku","unit","priceVnd","unitsPerCarton","active"]);
+      const code=sku(p),key="sku:"+code;
+      if(seen.has(key))throw new ApiError(400,"duplicate_sku");
+      seen.add(key);
+      const baseVariantSku=p.baseVariantSku===null?null:canonicalSku(field(p,"baseVariantSku",65536,0,false));
+      const priceVnd=integer(p.priceVnd,0,1_000_000_000_000),isActive=active(p);
+      if(isActive&&priceVnd===0)throw new ApiError(400,"pack_price_required");
+      return {kind:"create" as const,sku:code,baseVariantSku,unit:field(p,"unit",40),
+        priceVnd,unitsPerCarton:integer(p.unitsPerCarton,1,1_000_000),active:isActive};
+    }
+    const productId=id(p,"productId"),key="id:"+productId;
+    if(seen.has(key))throw new ApiError(400,"invalid_field");
+    seen.add(key);
+    const expectedPriceVnd=integer(p.expectedPriceVnd,0,1_000_000_000_000);
+    if(p.kind==="discard"){
+      keys(p,["kind","productId","expectedPriceVnd"]);
+      return {kind:"discard" as const,productId,expectedPriceVnd};
+    }
+    if(p.kind!=="edit")throw new ApiError(400,"invalid_field");
+    keys(p,["kind","productId","expectedPriceVnd","priceVnd","active","expectedActive","unitsPerCarton","expectedUnitsPerCarton"]);
+    return {kind:"edit" as const,productId,expectedPriceVnd,priceVnd:integer(p.priceVnd,0,1_000_000_000_000),
+      active:active(p),expectedActive:active({active:p.expectedActive}),
+      unitsPerCarton:integer(p.unitsPerCarton,1,1_000_000),expectedUnitsPerCarton:integer(p.expectedUnitsPerCarton,1,1_000_000)};
+  });
+}
+
 function parseProduct(body:Record<string,unknown>, editing:boolean) {
-  keys(body,["groupId","sku","name","unit","priceVnd","active","description","optionName1","optionName2","variants","imageKey","galleryKeys","retailEnabled","showUnitPrice","expectedShowUnitPrice","expectedPriceRevision"]);
+  keys(body,["groupId","sku","name","unit","priceVnd","active","description","optionName1","optionName2","variants","imageKey","galleryKeys","retailEnabled","showUnitPrice","expectedShowUnitPrice","expectedPriceRevision","packChanges"]);
   const optionName1=optionalField(body,"optionName1",40)??null;
   const optionName2=optionalField(body,"optionName2",40)??null;
   if(optionName2 && (!optionName1 || optionName1===optionName2)) throw new ApiError(400,"invalid_field");
@@ -183,7 +219,7 @@ function parseProduct(body:Record<string,unknown>, editing:boolean) {
     const value1=field(v,"value1",60);
     const value2=optionName2?field(v,"value2",60):field(v,"value2",60,0);
     if(!optionName2 && value2) throw new ApiError(400,"invalid_variants");
-    return {id:v.id===undefined?undefined:id(v,"id"),sku:sku(v),value1,value2,active:active(v),
+    return {id:v.id===undefined?undefined:id(v,"id"),sku:v.id===undefined?sku(v):field(v,"sku",65536,0,false),value1,value2,active:active(v),
       sortOrder:index,imageKey:imageKey(v),galleryKeys:gallery(v),priceVnd:v.priceOverrideVnd===null?null:price(v.priceOverrideVnd)};
   });
   // The original schema allowed arbitrary SKU spelling. Updates must echo
@@ -204,17 +240,38 @@ function parseProduct(body:Record<string,unknown>, editing:boolean) {
     throw new ApiError(400,"duplicate_variant");
   const galleryKeys=gallery(body);
   if((galleryKeys?.length??0)+variants.reduce((n,v)=>n+(v.galleryKeys?.length??0),0)>80)throw new ApiError(400,"invalid_image");
-  return {product,galleryKeys,showUnitPrice:body.showUnitPrice as boolean|undefined,expectedShowUnitPrice:body.expectedShowUnitPrice as boolean|undefined,expectedPriceRevision:body.expectedPriceRevision as string|undefined,details:{description:field(body,"description",1000,0),optionName1,optionName2},variants};
+  const packChanges=parsePackChanges(body.packChanges);
+  if(editing&&packChanges.length&&body.expectedPriceRevision===undefined)throw new ApiError(400,"invalid_field");
+  return {product,galleryKeys,packChanges,showUnitPrice:body.showUnitPrice as boolean|undefined,expectedShowUnitPrice:body.expectedShowUnitPrice as boolean|undefined,expectedPriceRevision:body.expectedPriceRevision as string|undefined,details:{description:field(body,"description",1000,0),optionName1,optionName2},variants};
 }
 
 async function saveProduct(db:PrismaClient, productId:string|undefined, body:Record<string,unknown>, verify:typeof verifyImages,actor:Account) {
   const data=parseProduct(body,productId!==undefined);
-  await verify([data.product.imageKey,...(data.galleryKeys??[]),...data.variants.flatMap(v=>[v.imageKey,...(v.galleryKeys??[])])]);
+  // Stored media is immutable and already accepted. Only new references
+  // need R2 verification, so stopping a sale does not depend on image uptime.
+  // Match the owning product/theme, never trust an arbitrary key from a client.
+  function newImages(current:Item|null){
+    const introduced=(image:string|null|undefined,gallery:string[]|undefined,
+      prior:{imageKey:string|null;galleryJson:string}|null|undefined)=>{
+      const known=new Set([prior?.imageKey,...(prior?galleryView(prior.galleryJson):[])]);
+      return [image,...(gallery??[])].filter((key):key is string=>typeof key==="string"&&!known.has(key));
+    };
+    return [...introduced(data.product.imageKey,data.galleryKeys,current),
+      ...data.variants.flatMap(v=>introduced(v.imageKey,v.galleryKeys,
+        v.id?current?.variants.find(old=>old.id===v.id):undefined))];
+  }
+  const snapshot=productId?await db.product.findUnique({where:{id:productId},include:includes}):null;
+  if(productId&&!snapshot)throw new ApiError(404,"not_found");
+  const verified=new Set(newImages(snapshot));
+  await verify([...verified]);
   return db.$transaction(async tx=>{
     await assertNppRunning(tx);await assertCurrentAdmin(tx,actor);
     if(!await tx.productGroup.findUnique({where:{id:data.product.groupId}})) throw new ApiError(400,"invalid_group");
     const existing=productId?await tx.product.findUnique({where:{id:productId},include:includes}):null;
     if(productId&&!existing) throw new ApiError(404,"not_found");
+    // Recheck the exemption against the transactional state. A concurrently
+    // replaced image cannot be restored without verification.
+    if(newImages(existing).some(key=>!verified.has(key)))throw new ApiError(409,"product_changed");
     if(existing&&existing.sku!==data.product.sku) throw new ApiError(400,"sku_immutable");
     if(existing&&data.expectedPriceRevision!==undefined){
       const show=(await unitPriceVisibility(tx,[existing.id])).get(existing.id)??false;
@@ -258,6 +315,23 @@ async function saveProduct(db:PrismaClient, productId:string|undefined, body:Rec
       else await tx.productVariant.create({data:{productId:saved.id,...v}});
     }
     const product=await tx.product.findUniqueOrThrow({where:{id:saved.id},include:includes});
+    // Resolve newly created theme IDs in the same transaction and reuse
+    // all existing pack and historical-order guards.
+    for(const change of data.packChanges){
+      if(change.kind==="discard"){
+        await discardPack(tx,saved.id,change.productId,change.expectedPriceVnd);
+      }else if(change.kind==="edit"){
+        await editPack(tx,saved.id,change.productId,change);
+      }else{
+        const variant=product.variants.find(v=>canonicalSku(v.sku)===change.baseVariantSku);
+        if(change.baseVariantSku!==null&&!variant)throw new ApiError(400,"invalid_pack_base");
+        const staged=await stagePack(tx,saved.id,{sku:change.sku,baseVariantId:variant?.id??null,
+          unit:change.unit,unitsPerCarton:change.unitsPerCarton,priceVnd:change.priceVnd},{requireNew:true});
+        if(change.active)await editPack(tx,saved.id,staged.productId,{
+          priceVnd:change.priceVnd,expectedPriceVnd:change.priceVnd,active:true,expectedActive:false,
+          unitsPerCarton:change.unitsPerCarton,expectedUnitsPerCarton:change.unitsPerCarton});
+      }
+    }
     return {product,showUnitPrice:(await unitPriceVisibility(tx,[saved.id])).get(saved.id)??false};
   });
 }
@@ -610,7 +684,11 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
         const showUnitPrice=(await unitPriceVisibility(tx,[product.id])).get(product.id)??false;
         const result=withCatalogPacks(present(product,admin,true,showUnitPrice),packs,admin);
         if(!admin&&!result.sellableAvailable)throw new ApiError(404,"not_found");
-        return {...result,...(pack?{packBaseProductId:pack.baseProductId,imageKey:publicImage(packImage(pack))}:{})};
+        // The Admin editor also needs inactive and zero-price packs.
+        // Never expose this management projection to Customer.
+        const adminPacks=admin&&schema&&!pack?await listPacks(tx,product.id,true):undefined;
+        return {...result,...(adminPacks===undefined?{}:{adminPacks}),
+          ...(pack?{packBaseProductId:pack.baseProductId,imageKey:publicImage(packImage(pack))}:{})};
       });
       send(res,200,{product:projected});
     } else {
