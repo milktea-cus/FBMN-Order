@@ -447,6 +447,22 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     const both=(await (await call("/catalog/products/"+atomicSaved.id,"customer")).json()).product;
     assert.equal(both.retailOrderable,true);assert.equal(both.packs[0].priceVnd,430000);
     assert.equal(both.packs[0].unitsPerCarton,8);
+    const beforeStop=(await (await call(atomicPath,"admin")).json()).product;
+    const freshPack={...editChange,expectedPriceVnd:430000,expectedUnitsPerCarton:8};
+    const staleBody={...editAtomic,showUnitPrice:undefined,retailEnabled:true,
+      expectedPriceRevision:beforeStop.priceRevision,packChanges:[freshPack]};
+    assert.equal((await call(atomicPath,"admin","PUT",{...staleBody,expectedPriceRevision:undefined})).status,400);
+    // Another admin stops just the theme, then the product itself. A stale
+    // pack edit must not restore either selling flag or modify the pack.
+    const variantId=atomicSaved.variants[0].id;
+    await db.productVariant.update({where:{id:variantId},data:{active:false}});
+    assert.equal((await call(atomicPath,"admin","PUT",staleBody)).status,409);
+    assert.equal((await db.productVariant.findUniqueOrThrow({where:{id:variantId}})).active,false);
+    await db.productVariant.update({where:{id:variantId},data:{active:true}});
+    await db.product.update({where:{id:atomicSaved.id},data:{active:false}});
+    assert.equal((await call(atomicPath,"admin","PUT",staleBody)).status,409);
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:atomicSaved.id}})).active,false);
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:independent.productId}})).priceVnd,430000n);
   }finally{
     await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));
     await db.productPack.deleteMany({where:{cartonProduct:{sku:{startsWith:prefix}}}});

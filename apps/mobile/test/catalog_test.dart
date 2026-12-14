@@ -446,6 +446,49 @@ void main() {
     expect(find.byType(AlertDialog),findsNothing);
   });
 
+  testWidgets('pack conflict refreshes expected values without discarding product name',(tester)async{
+    await tester.binding.setSurfaceSize(const Size(800,1200));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    final api=VisibilityConflictFixture(packConflict:true);
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:CatalogPanel(
+      admin:true,api:api,token:'fixture.signed',sessionError:(_)=>fail('unexpected session failure')))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mặt hàng thử'));await tester.pumpAndSettle();
+    Finder input(String label)=>find.byWidgetPredicate((w)=>w is TextField&&w.decoration?.labelText==label);
+    final name=input('Tên sản phẩm'), price=input('Giá quy cách (đ)');
+    final save=find.widgetWithText(FilledButton,'Lưu sản phẩm');
+    await tester.ensureVisible(name);await tester.enterText(name,'Tên mới');
+    await tester.ensureVisible(price);await tester.enterText(price,'55000');
+    FocusManager.instance.primaryFocus?.unfocus();await tester.pumpAndSettle();
+    await tester.ensureVisible(save);await tester.tap(save);await tester.pumpAndSettle();
+    expect(api.writes,hasLength(1));
+    expect((api.writes.first['packChanges'] as List).single['expectedPriceVnd'],50000);
+    expect(tester.widget<TextField>(name).controller!.text,'Tên mới');
+    expect(tester.widget<TextField>(price).controller!.text,'60000');
+    await tester.ensureVisible(price);await tester.enterText(price,'65000');
+    FocusManager.instance.primaryFocus?.unfocus();await tester.pumpAndSettle();
+    await tester.ensureVisible(save);await tester.tap(save);await tester.pumpAndSettle();
+    expect(api.writes,hasLength(2));
+    expect((api.writes.last['packChanges'] as List).single['expectedPriceVnd'],60000);
+    expect(api.writes.last['name'],'Tên mới');
+    expect(find.byType(AlertDialog),findsNothing);
+  });
+
+  testWidgets('ambiguous save cannot resend until editor is closed and catalog reloaded',(tester)async{
+    final api=VisibilityConflictFixture(ambiguous:true);
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:CatalogPanel(
+      admin:true,api:api,token:'fixture.signed',sessionError:(_)=>fail('unexpected session failure')))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mặt hàng thử'));await tester.pumpAndSettle();
+    final save=find.widgetWithText(FilledButton,'Lưu sản phẩm');
+    await tester.ensureVisible(save);await tester.tap(save);await tester.pumpAndSettle();
+    expect(api.writes,hasLength(1));
+    expect(tester.widget<FilledButton>(save).onPressed,isNull);
+    await tester.tap(find.text('Đóng để kiểm tra'));await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog),findsNothing);
+    expect(api.writes,hasLength(1));
+  });
+
   testWidgets('theme preview is large on the left, resets gallery and never borrows another cover',(tester)async{
     await tester.binding.setSurfaceSize(const Size(390,820));
     addTearDown(()=>tester.binding.setSurfaceSize(null));
@@ -595,6 +638,8 @@ class AdminCatalogFixture implements AuthApi {
 }
 
 class VisibilityConflictFixture implements AuthApi {
+  VisibilityConflictFixture({this.packConflict=false,this.ambiguous=false});
+  final bool packConflict,ambiguous;
   int detailReads=0;
   final writes=<Map<String,Object?>>[];
   static const product=<String,dynamic>{'id':'p','groupId':'g','groupName':'Vở','sku':'BOOK',
@@ -612,12 +657,21 @@ class VisibilityConflictFixture implements AuthApi {
     if(path=='/api/v1/admin/catalog/products/p'){
       if(method=='GET'){
         detailReads++;
-        return AuthReply({'product':{...product,'showUnitPrice':detailReads==1,
-          'priceRevision':detailReads==1?'a':'b','priceVnd':detailReads==1?9800:12000}});
+        return AuthReply({'product':{...product,'showUnitPrice':packConflict||detailReads==1,
+          'priceRevision':packConflict||detailReads==1?'a':'b',
+          'priceVnd':packConflict||detailReads==1?9800:12000,
+          'adminPacks':[
+            if(packConflict){'productId':'pack1','baseVariantId':null,'sku':'BOOK-T',
+              'unit':'Thùng','unitsPerCarton':10,'priceVnd':detailReads==1?50000:60000,
+              'active':true,'available':true}
+          ]}});
       }
       if(method=='PUT'){
         writes.add(Map.of(body!));
-        if(writes.length==1)throw const AuthFailure('product_changed',409);
+        if(writes.length==1){
+          if(ambiguous){throw const AuthFailure('invalid_response');}
+          throw AuthFailure(packConflict?'pack_changed':'product_changed',409);
+        }
         return const AuthReply({'product':product});
       }
     }

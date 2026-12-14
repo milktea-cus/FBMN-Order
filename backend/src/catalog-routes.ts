@@ -137,12 +137,13 @@ export function presentSummary(product:SummaryItem,admin:boolean,showUnitPrice=t
     priceVnd:admin||retailPrices.length?Number(product.priceVnd):null,minPriceVnd:min===null?null:Number(min),maxPriceVnd:max===null?null:Number(max),
     hasVariants:product.variants.length>0};
 }
-// The editing token covers stored base and override prices, not a calculated
-// carton/unit ratio. Legacy clients may omit it for existing edit operations;
-// changing the new display preference always requires the token.
+// Guard prices AND selling state so a stale combined save cannot reopen
+// a product or theme that another admin has stopped. Legacy product-only
+// edits may omit the token; reference visibility and bundled packs require it.
 function priceRevision(product:Item,showUnitPrice:boolean){
   return createHash("sha256").update(JSON.stringify([product.id,product.priceVnd.toString(),showUnitPrice,
-    [...product.variants].sort((a,b)=>a.id.localeCompare(b.id)).map(v=>[v.id,v.priceVnd?.toString()??null])
+    product.active,product.retailEnabled,product.groupId,product.unit,
+    [...product.variants].sort((a,b)=>a.id.localeCompare(b.id)).map(v=>[v.id,v.priceVnd?.toString()??null,v.active])
   ])).digest("hex");
 }
 function present(product:Item,admin:boolean,detail:boolean,showUnitPrice=true) {
@@ -239,7 +240,9 @@ function parseProduct(body:Record<string,unknown>, editing:boolean) {
     throw new ApiError(400,"duplicate_variant");
   const galleryKeys=gallery(body);
   if((galleryKeys?.length??0)+variants.reduce((n,v)=>n+(v.galleryKeys?.length??0),0)>80)throw new ApiError(400,"invalid_image");
-  return {product,galleryKeys,packChanges:parsePackChanges(body.packChanges),showUnitPrice:body.showUnitPrice as boolean|undefined,expectedShowUnitPrice:body.expectedShowUnitPrice as boolean|undefined,expectedPriceRevision:body.expectedPriceRevision as string|undefined,details:{description:field(body,"description",1000,0),optionName1,optionName2},variants};
+  const packChanges=parsePackChanges(body.packChanges);
+  if(editing&&packChanges.length&&body.expectedPriceRevision===undefined)throw new ApiError(400,"invalid_field");
+  return {product,galleryKeys,packChanges,showUnitPrice:body.showUnitPrice as boolean|undefined,expectedShowUnitPrice:body.expectedShowUnitPrice as boolean|undefined,expectedPriceRevision:body.expectedPriceRevision as string|undefined,details:{description:field(body,"description",1000,0),optionName1,optionName2},variants};
 }
 
 async function saveProduct(db:PrismaClient, productId:string|undefined, body:Record<string,unknown>, verify:typeof verifyImages,actor:Account) {

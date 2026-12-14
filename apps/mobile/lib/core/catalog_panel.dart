@@ -740,8 +740,10 @@ class _SalePackDraft {
   void dispose(){sku.dispose();factor.dispose();price.dispose();}
   Map<String,Object?>? change(){
     final old=source;
-    if(old!=null&&discard)return {'kind':'discard','productId':old['productId'],
-      'expectedPriceVnd':old['priceVnd']};
+    if(old!=null&&discard){
+      return {'kind':'discard','productId':old['productId'],
+        'expectedPriceVnd':old['priceVnd']};
+    }
     final amount=int.tryParse(price.text.trim()),count=int.tryParse(factor.text.trim());
     if(amount==null||amount<0||amount>1000000000000||count==null||count<1||count>1000000){
       throw const FormatException('pack');
@@ -811,6 +813,7 @@ class _ProductEditorState extends State<_ProductEditor> {
   late bool _showUnitPrice=_expectedShowUnitPrice;
   bool get _notebook=>_groups.any((g)=>itemId(g)==_group&&g['line']=='NOTEBOOK');
   bool _uploading = false;
+  String? _saveBlocked;
   bool get _locked => _busy || _uploading;
   late final List<_VariantDraft> _variants = [
     for (final v in rows(widget.product?['variants'] ?? [])) _VariantDraft(v),
@@ -910,12 +913,34 @@ class _ProductEditorState extends State<_ProductEditor> {
           ],
         ]),
       )),
-    ),
     OutlinedButton.icon(onPressed:_locked||_packs.length>=200?null:()=>setState(()=>_packs.add(_SalePackDraft(base))),
       icon:const Icon(Icons.add),label:const Text('Thêm quy cách')),
   ]);
+  // Only changed/removed persisted packs lose their draft edits. New packs
+  // and unrelated product text stay in the editor for explicit review.
+  void _refreshPackDrafts(List<Map<String,dynamic>> current){
+    final previous={for(final p in _packs.where((p)=>p.saved)) p.source!['productId']:p};
+    final next=<_SalePackDraft>[];
+    for(final p in current){
+      final prior=previous[p['productId']];
+      final base=_variants.where((v)=>v.id!=null&&v.id==p['baseVariantId']).firstOrNull;
+      if(prior!=null&&identical(prior.base,base)&&
+          ['sku','unit','baseVariantId','priceVnd','unitsPerCarton','active','available']
+            .every((key)=>prior.source![key]==p[key])){
+        next.add(prior);
+      }else{
+        next.add(_SalePackDraft(base,p));
+      }
+    }
+    final removed=_packs.where((p)=>p.saved&&!next.contains(p)).toList();
+    final unsaved=_packs.where((p)=>!p.saved).toList();
+    _packs..clear()..addAll(next)..addAll(unsaved);
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      for(final p in removed){p.dispose();}
+    });
+  }
   Future<void> _save() async {
-    if (_locked) return;
+    if (_locked||_saveBlocked!=null) return;
     if (_group == null) { tandoToast(context, 'Chọn hoặc tạo danh mục trước khi lưu sản phẩm.', error: true); return; }
     final price = int.tryParse(_price.text.trim());
     if (price == null || price < 0 || [_name, _unit].any((c) => c.text.trim().isEmpty) ||
@@ -959,36 +984,58 @@ class _ProductEditorState extends State<_ProductEditor> {
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
       final existing=widget.product;
-      if(error is AuthFailure&&error.code=='product_changed'&&error.status==409&&existing!=null){
+      if(error is AuthFailure&&const {'product_changed','pack_changed'}.contains(error.code)&&
+          error.status==409&&existing!=null){
         try{
           refreshReads(widget.api,{ReadDomain.products});
           final reply=await widget.call('products/${itemId(existing)}');
           final latest=reply.data['product'];
           if(latest is! Map||latest['id']!=itemId(existing)||latest['showUnitPrice'] is! bool||
-              latest['priceVnd'] is! int||latest['priceRevision'] is! String){
+              latest['priceVnd'] is! int||latest['priceRevision'] is! String||
+              latest['active'] is! bool||latest['retailEnabled'] is! bool||
+              latest['unit'] is! String||!_groups.any((g)=>itemId(g)==latest['groupId'])){
             throw const AuthFailure('invalid_response');
           }
           final currentVariants=rows(latest['variants']??[]);
-          final overrides={for(final v in currentVariants)itemId(v):v['priceOverrideVnd']};
-          if(_variants.any((v)=>v.id!=null&&!overrides.containsKey(v.id))){
+          final savedVariants={for(final v in currentVariants)itemId(v):v};
+          if(_variants.where((v)=>v.id!=null).length!=savedVariants.length||
+              _variants.any((v)=>v.id!=null&&!savedVariants.containsKey(v.id))){
+            throw const AuthFailure('invalid_response');
+          }
+          final currentPacks=rows(latest['adminPacks']??[]);
+          if(latest['adminPacks']==null&&(_packs.any((p)=>p.saved)||error.code=='pack_changed')){
             throw const AuthFailure('invalid_response');
           }
           if(!mounted)return;
           setState((){
-            _expectedPriceRevision=latest['priceRevision'] as String;
-            _expectedShowUnitPrice=latest['showUnitPrice'] as bool;
-            _showUnitPrice=_expectedShowUnitPrice;
-            _price.text=asText(latest['priceVnd']);
-            for(final variant in _variants){
-              if(variant.id!=null){variant.price.text=asText(overrides[variant.id]);}
+            if(_expectedPriceRevision!=latest['priceRevision']||error.code=='product_changed'){
+              _expectedPriceRevision=latest['priceRevision'] as String;
+              _expectedShowUnitPrice=latest['showUnitPrice'] as bool;
+              _showUnitPrice=_expectedShowUnitPrice;
+              _price.text=asText(latest['priceVnd']);
+              _active=latest['active'] as bool;
+              _retailEnabled=latest['retailEnabled'] as bool;
+              _group=latest['groupId'] as String;
+              _unit.text=asText(latest['unit']);
+              for(final variant in _variants){
+                final stored=savedVariants[variant.id];
+                if(stored!=null){
+                  variant.price.text=asText(stored['priceOverrideVnd']);
+                  variant.active=stored['active']==true;
+                }
+              }
             }
+            _refreshPackDrafts(currentPacks);
             _busy=false;
           });
-          tandoToast(context,'Giá hoặc thiết lập giá đã thay đổi. Đã tải lại giá và công tắc; kiểm tra trước khi lưu. Nội dung khác vẫn được giữ.',error:true);
+          tandoToast(context,'Giá hoặc trạng thái bán đã thay đổi. Đã tải lại dữ liệu liên quan; kiểm tra trước khi lưu. Nội dung không xung đột vẫn được giữ.',error:true);
           return;
         }catch(refreshError){
           if(mounted){
-            setState(()=>_busy=false);
+            setState((){
+              _busy=false;
+              _saveBlocked='Không thể tải lại dữ liệu mới. Đóng và mở lại sản phẩm trước khi lưu.';
+            });
             tandoToast(context,authMessage(refreshError),error:true);
           }
           if(refreshError is AuthFailure&&refreshError.invalidSession)widget.sessionError(refreshError);
@@ -996,7 +1043,15 @@ class _ProductEditorState extends State<_ProductEditor> {
         }
       }
       if (mounted) {
-        setState(() => _busy = false);
+        setState(() {
+          _busy=false;
+          // A lost response may hide an already committed product/pack
+          // change. Never offer another submission of the same draft.
+          if(error is! AuthFailure||error.status<400||error.status>=500||
+              error.code=='invalid_response'){
+            _saveBlocked='Chưa xác nhận được kết quả lưu. Đóng, tải lại danh mục và kiểm tra sản phẩm theo SKU trước khi thử lại.';
+          }
+        });
         tandoToast(context, authMessage(error), error: true);
       }
       if (error is AuthFailure && error.invalidSession) widget.sessionError(error);
@@ -1085,8 +1140,13 @@ class _ProductEditorState extends State<_ProductEditor> {
           if (_locked) const LinearProgressIndicator(),
       ],
     ))),
-    actions: [TextButton(onPressed: _locked ? null : () => Navigator.pop(context), child: const Text('Hủy')),
-      FilledButton(onPressed: _locked ? null : _save, child: const Text('Lưu sản phẩm'))],
+    actions: [
+      if(_saveBlocked!=null)Text(_saveBlocked!),
+      TextButton(onPressed: _locked ? null : (){
+        if(_saveBlocked!=null){refreshReads(widget.api,{ReadDomain.products});}
+        Navigator.pop(context);
+      }, child: Text(_saveBlocked==null?'Hủy':'Đóng để kiểm tra')),
+      FilledButton(onPressed: _locked||_saveBlocked!=null ? null : _save, child: const Text('Lưu sản phẩm'))],
   ));
 }
 
