@@ -11,7 +11,7 @@ import {customerInviteRoutes} from "../src/customer-invite-routes";
 import {NeonAuth} from "../src/neon-auth";
 import {spawnSync} from "node:child_process";
 import {createDb} from "../src/db";
-import {readConnectorConfig,prepareConnector,runConnectorOnce,getCustomerInvitation,customerLinkOrigin,type ConnectorConfig} from "../src/control-connector";
+import {readConnectorConfig,prepareConnector,runConnectorOnce,connectorSyncState,getCustomerInvitation,customerLinkOrigin,type ConnectorConfig} from "../src/control-connector";
 import {applyControlCommand,claimControlOwner} from "../src/control-commands";
 
 test("Invitation origin agrees with shared Customer build pin",()=>{
@@ -65,6 +65,9 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
   const queued=new Map<string,ReturnType<typeof cmd>>();
   const receipts=new Map<string,string>();
   let dropEnroll=true,dropRotate=true,dropAck=false,outage=false;
+  let oldControl=false,forceFull=false;
+  const syncCalls:boolean[]=[];
+  const endpoints:string[]=[];
   let invitation:unknown={code:"ABC-123",revision:1,link:customerLinkOrigin+"/npp/ABC-123"};
   const transport:typeof fetch=async(input,init)=>{
     if(outage)throw Error("offline");
@@ -76,6 +79,7 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
     const current=credentials.get(instanceId);
     const json=(extra:Record<string,unknown>={})=>new Response(JSON.stringify({protocolVersion,instanceId,requestId,credentialId,generation,ok:true,...extra}),{headers:{"content-type":"application/json"}});
     const endpoint=path.pathname.split("/").pop();
+    if(endpoint)endpoints.push(endpoint);
     if(endpoint==="enroll"){
       if(current||pairing.get(instanceId)!==secret||!pairing.has(instanceId))return new Response(null,{status:401});
       credentials.set(instanceId,{id:credentialId,generation,secret:body.credential});pairing.delete(instanceId);
@@ -87,6 +91,13 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
       credentials.set(instanceId,{id:body.nextCredentialId,generation:body.nextGeneration,secret:body.nextCredential});
       if(dropRotate){dropRotate=false;throw Error("response lost");}
       return json({nextCredentialId:body.nextCredentialId});
+    }
+    if(endpoint==="sync"){
+      if(oldControl)return new Response(null,{status:400});
+      assert.equal(body.inventory===null||body.inventory.repoId===(instanceId===ca.instanceId?1:2),true);
+      const full=body.inventory!==null;syncCalls.push(full);
+      if(!full&&forceFull){forceFull=false;return json({needsHeartbeat:true,command:null});}
+      return json({needsHeartbeat:false,command:queued.get(instanceId)??null});
     }
     if(endpoint==="heartbeat"){
       assert.equal(body.inventory.repoId,instanceId===ca.instanceId?1:2);
@@ -133,6 +144,20 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
     assert.equal((await a.controlCommandReceipt.findUniqueOrThrow({where:{commandId:resume.commandId}})).acked,false);
     await runConnectorOnce(a,ca,transport);
     assert.deepEqual(await getCustomerInvitation(a,ca,owner,transport),invitation);
+    const sync=connectorSyncState();
+    await runConnectorOnce(a,ca,transport,undefined,sync);
+    await runConnectorOnce(a,ca,transport,undefined,sync);
+    assert.deepEqual(syncCalls,[true,false]);
+    sync.lastFullAt-=300001;
+    await runConnectorOnce(a,ca,transport,undefined,sync);
+    forceFull=true;
+    await runConnectorOnce(a,ca,transport,undefined,sync);
+    assert.deepEqual(syncCalls,[true,false,true,false,true]);
+    oldControl=true;const legacy=connectorSyncState();const beforeLegacy=endpoints.length;
+    await runConnectorOnce(a,ca,transport,undefined,legacy);
+    await runConnectorOnce(a,ca,transport,undefined,legacy);
+    assert.deepEqual(endpoints.slice(beforeLegacy),["sync","heartbeat","poll","heartbeat","poll"]);
+    oldControl=false;
     // The public invitation is shared by active local Owner and STAFF,
     // not by Customer, a locked employee, or a browser/foreign account.
     {
@@ -209,8 +234,11 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
     // A live replacement reserves the exact incoming Owner email even against
     // the current Owner's customer activation / staff invitation writes.
     const incomingEmail="next-owner@example.com";
-    await send(cmd(ca.instanceId,3,"OWNER_REPLACE",{expectedOwnerId:owner,email:incomingEmail,
+    queued.set(ca.instanceId,cmd(ca.instanceId,3,"OWNER_REPLACE",{expectedOwnerId:owner,email:incomingEmail,
       subject:"neon-owner-next",claimUntil:new Date(Date.now()+3600000).toISOString()}));
+    const beforeCommand=endpoints.length;
+    await runConnectorOnce(a,ca,transport,undefined,sync);
+    assert.deepEqual(endpoints.slice(beforeCommand),["sync","ack","heartbeat"]);
     const customer=await a.customer.create({data:{name:"Manual customer"}});
     // Preserve the actual issuance time for each session and use a controllable
     // clock so the strict post-transfer session fence is deterministic.

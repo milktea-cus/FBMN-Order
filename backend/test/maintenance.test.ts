@@ -12,17 +12,17 @@ test("external wake shares timer flight, rate limit and resumed wall clock",asyn
   });},{now:()=>clock,schedule:(ms,cb)=>{delay=ms;scheduled=cb;return ()=>{cancelled++;};}});
   const first=loop.runNow();assert.equal(first,loop.runNow());
   await Promise.resolve();assert.equal(calls,1);
-  resolveRun();assert.equal(await first,true);assert.equal(delay,15000);
+  resolveRun();assert.equal(await first,true);assert.equal(delay,45000);
   for(let i=0;i<10;i++)assert.equal(await loop.runNow(),true);
   assert.equal(calls,1);
   clock+=100000;
   const resumed=loop.runNow();await Promise.resolve();assert.equal(calls,2);
-  assert.ok(cancelled>0);rejectRun();assert.equal(await resumed,false);assert.equal(delay,30000);
+  assert.ok(cancelled>0);rejectRun();assert.equal(await resumed,false);assert.equal(delay,90000);
   assert.equal(await loop.runNow(),false);assert.equal(calls,2);
-  clock+=30000;scheduled();const third=loop.runNow();await Promise.resolve();assert.equal(calls,3);
-  rejectRun();assert.equal(await third,false);assert.equal(delay,45000);
-  clock+=45000;const fourth=loop.runNow();await Promise.resolve();resolveRun();assert.equal(await fourth,true);
-  assert.equal(delay,15000);await loop.stop();assert.equal(await loop.runNow(),false);
+  clock+=90000;scheduled();const third=loop.runNow();await Promise.resolve();assert.equal(calls,3);
+  rejectRun();assert.equal(await third,false);assert.equal(delay,180000);
+  clock+=180000;const fourth=loop.runNow();await Promise.resolve();resolveRun();assert.equal(await fourth,true);
+  assert.equal(delay,45000);await loop.stop();assert.equal(await loop.runNow(),false);
 });
 test("readiness retries only read and shares unresolved work",async()=>{
   let calls=0,release:()=>void=()=>{};

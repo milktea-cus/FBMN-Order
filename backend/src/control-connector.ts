@@ -166,7 +166,7 @@ async function responseObject(response:Response):Promise<Record<string,unknown>>
     return object(JSON.parse(Buffer.concat(chunks).toString("utf8")));
   }finally{reader.releaseLock();}
 }
-type Endpoint="confirm"|"enroll"|"rotate"|"heartbeat"|"poll"|"ack"|"customer-invite";
+type Endpoint="confirm"|"enroll"|"rotate"|"heartbeat"|"poll"|"sync"|"ack"|"customer-invite";
 async function call(c:ConnectorConfig,endpoint:Endpoint,a:Auth,payload:Record<string,unknown>,transport:typeof fetch,signal?:AbortSignal){
   const requestId=randomUUID();
   const header={protocolVersion:1,instanceId:c.instanceId,requestId,credentialId:a.credentialId,generation:a.generation};
@@ -180,9 +180,10 @@ async function call(c:ConnectorConfig,endpoint:Endpoint,a:Auth,payload:Record<st
     });
   }catch{throw new ControlTransportFailure();}
   const result=await responseObject(response);
-  exact(result,[...Object.keys(header),"ok",...(endpoint==="poll"?["command"]:endpoint==="rotate"?["nextCredentialId"]:endpoint==="customer-invite"?["invite"]:[])]);
+  exact(result,[...Object.keys(header),"ok",...(endpoint==="poll"?["command"]:endpoint==="sync"?["needsHeartbeat","command"]:endpoint==="rotate"?["nextCredentialId"]:endpoint==="customer-invite"?["invite"]:[])]);
   if(result.ok!==true||Object.entries(header).some(([k,v])=>result[k]!==v))throw invalid();
   if(endpoint==="rotate"&&result.nextCredentialId!==payload.nextCredentialId)throw invalid();
+  if(endpoint==="sync"&&(typeof result.needsHeartbeat!=="boolean"||result.needsHeartbeat&&result.command!==null))throw invalid();
   return result;
 }
 // Read current public invitation only; no cached or fallback code during outage.
@@ -245,7 +246,12 @@ async function ack(db:PrismaClient,c:ConnectorConfig,a:Auth,transport:typeof fet
   await call(c,"ack",a,{commandId:pending.commandId,revision:pending.revision,status:pending.status,errorCode:pending.errorCode},transport,signal);
   await db.controlCommandReceipt.updateMany({where:{commandId:pending.commandId,fingerprint:pending.fingerprint,acked:false},data:{acked:true}});
 }
-export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transport:typeof fetch=fetch,signal?:AbortSignal){
+// Per-process scheduling metadata only. Restart always sends a full heartbeat.
+export type ConnectorSyncState={lastFullAt:number;lastFullSnapshot:string|null;legacyUntil:number};
+export function connectorSyncState():ConnectorSyncState{return {lastFullAt:0,lastFullSnapshot:null,legacyUntil:0};}
+const fullHeartbeatMs=300000;
+const pollIntervalMs=45000;
+export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transport:typeof fetch=fetch,signal?:AbortSignal,sync?:ConnectorSyncState){
   let phase="load";
   try{
   let state=await db.controlConnectorState.findUniqueOrThrow({where:{id:local}});
@@ -263,7 +269,7 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
   phase="ack";
   await ack(db,c,a,transport,signal);
   phase="snapshot";
-  const snapshot=await db.$transaction(async tx=>{
+  const readSnapshot=()=>db.$transaction(async tx=>{
     const access=await tx.nppAccessState.findUniqueOrThrow({where:{id:local}});
     const connector=await tx.controlConnectorState.findUniqueOrThrow({where:{id:local}});
     const owner=await tx.adminGrant.findUnique({where:{ownerSlot:"OWNER"},include:{user:{select:{id:true,email:true,active:true}}}});
@@ -271,16 +277,55 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
     return {cursor:connector.cursor,paused:access.paused,accessRevision:access.revision,
       owner:owner?owner.user:null,pendingOwner:invite&&invite.expiresAt.getTime()>Date.now()?{commandId:invite.commandId,expiresAt:invite.expiresAt.toISOString()}:null};
   });
-  phase="heartbeat";
-  await call(c,"heartbeat",a,{schemaVersion:1,inventory:c.inventory,buildSha:c.buildSha,apiVersion:1,...snapshot},transport,signal);
-  phase="poll";
-  const result=await call(c,"poll",a,{cursor:snapshot.cursor},transport,signal);
+  const snapshot=await readSnapshot();
+  const fullPayload={schemaVersion:1,inventory:c.inventory,buildSha:c.buildSha,apiVersion:1,...snapshot};
+  const fingerprint=JSON.stringify(fullPayload);
+  let result:Record<string,unknown>|undefined,usedSync=false;
+  if(sync&&Date.now()>=sync.legacyUntil){
+    phase="sync";
+    const now=Date.now();
+    let full=sync.lastFullSnapshot!==fingerprint||now<sync.lastFullAt||now-sync.lastFullAt>=fullHeartbeatMs;
+    try{
+      result=await call(c,"sync",a,{...fullPayload,inventory:full?c.inventory:null},transport,signal);
+    }catch(error){
+      // Older Control rejects an unknown endpoint. Only explicit 400/404
+      // responses may fall back; never retry an uncertain transport failure.
+      if(!(error instanceof ControlHttpFailure)||![400,404].includes(error.status))throw error;
+      sync.legacyUntil=now+fullHeartbeatMs;sync.lastFullSnapshot=null;
+    }
+    if(result){
+      if(result.needsHeartbeat){
+        if(full)throw invalid();
+        result=await call(c,"sync",a,fullPayload,transport,signal);
+        if(result.needsHeartbeat)throw invalid();
+        full=true;
+      }
+      if(full){sync.lastFullAt=Date.now();sync.lastFullSnapshot=fingerprint;}
+      usedSync=true;
+    }
+  }
+  if(!result){
+    phase="heartbeat";
+    await call(c,"heartbeat",a,fullPayload,transport,signal);
+    phase="poll";
+    result=await call(c,"poll",a,{cursor:snapshot.cursor},transport,signal);
+  }
   if(result.command!==null){
     phase="apply";
     const receipt=await applyControlCommand(db,c.instanceId,result.command);
     phase="ack";
     if(!receipt.acked)await ack(db,c,a,transport,signal);
     else await call(c,"ack",a,{commandId:receipt.commandId,revision:receipt.revision,status:receipt.status,errorCode:receipt.errorCode},transport,signal);
+    if(sync&&usedSync){
+      // Report the committed command's actual state immediately rather
+      // than waiting for the next pulse. Failed reporting is recoverable.
+      sync.lastFullSnapshot=null;
+      phase="snapshot";
+      const updated={schemaVersion:1,inventory:c.inventory,buildSha:c.buildSha,apiVersion:1,...await readSnapshot()};
+      phase="heartbeat";
+      await call(c,"heartbeat",a,updated,transport,signal);
+      sync.lastFullAt=Date.now();sync.lastFullSnapshot=JSON.stringify(updated);
+    }
   }
   }catch(error){throw cycleFailure(phase,error);}
 }
@@ -315,7 +360,7 @@ export function startConnectorLoop(run:(signal:AbortSignal)=>Promise<void>,{
         return false;
       }).finally(()=>{
         active=undefined;
-        nextAt=now()+Math.min(45000,15000*2**failures);
+        nextAt=now()+pollIntervalMs*2**failures;
         plan();
       });
     return active;
@@ -324,7 +369,8 @@ export function startConnectorLoop(run:(signal:AbortSignal)=>Promise<void>,{
   return {runNow,stop:async()=>{controller.abort();cancel?.();cancel=undefined;await active;}};
 }
 export function startControlConnector(db:PrismaClient,c:ConnectorConfig){
-  return startConnectorLoop(signal=>runConnectorOnce(db,c,fetch,signal),{
+  const sync=connectorSyncState();
+  return startConnectorLoop(signal=>runConnectorOnce(db,c,fetch,signal,sync),{
     onError:error=>{
       // Fixed stage, classification and status only. Never provider body,
       // raw exception, credential, command payload or owner identity.
