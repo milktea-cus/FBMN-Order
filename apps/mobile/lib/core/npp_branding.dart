@@ -133,7 +133,7 @@ class _CustomerNppHeaderState extends State<CustomerNppHeader> with WidgetsBindi
   }
   @override Widget build(BuildContext context){
     final raw=widget.fallbackName?.trim();
-    final fallback=raw==null||raw.isEmpty||raw=='FBMN Order'?'Nhà phân phối':raw;
+    final fallback=raw==null||raw.isEmpty||raw=='FBMN Order'?'Cửa hàng':raw;
     return NppHeaderLayout(name:branding.shortName.isEmpty?fallback:branding.shortName,
       logoKey:branding.revision==0?widget.fallbackLogo:branding.logoKey,
       actions:widget.actions,back:widget.back);
@@ -188,16 +188,16 @@ class _NppBrandingSettingsState extends State<NppBrandingSettings>{
       final value=NppBranding.parse(reply.data);
       if(mounted){
         setState((){revision=value.revision;name.text=value.shortName;logo=value.logoKey;});
-        tandoToast(context,'Đã lưu nhận diện nhà phân phối.');
+        tandoToast(context,'Đã lưu nhận diện thương hiệu.');
       }
     }catch(e){failed(e);}
     finally{if(mounted)setState(()=>busy=false);}
   }
   @override Widget build(BuildContext context){
     final normalized=normalizeHeaderName(name.text),valid=validHeaderName(name.text);
-    return Scaffold(appBar:AppBar(title:const Text('Nhận diện nhà phân phối')),
+    return Scaffold(appBar:AppBar(title:const Text('Nhận diện thương hiệu')),
       body:ListView(padding:const EdgeInsets.all(12),children:[
-        const Text('Logo NPP và tên ngắn trên thanh menu app khách. Logo FBMN bên phải luôn cố định.'),
+        const Text('Logo và tên ngắn trên thanh menu app khách. Logo FBMN bên phải luôn cố định.'),
         const SizedBox(height:12),
         if(error!=null)Text(error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
         if(busy)const LinearProgressIndicator(),
@@ -220,7 +220,7 @@ class _NppBrandingSettingsState extends State<NppBrandingSettings>{
           const SizedBox(height:8),
           SizedBox(height:56,child:ColoredBox(color:Theme.of(context).colorScheme.surfaceContainer,
             child:Padding(padding:const EdgeInsets.symmetric(horizontal:4),child:NppHeaderLayout(
-              name:normalized.isEmpty?'Nhà phân phối':normalized,logoKey:logo,actions:const [
+              name:normalized.isEmpty?'Cửa hàng':normalized,logoKey:logo,actions:const [
                 Icon(Icons.notifications_none),Icon(Icons.phone_outlined),Icon(Icons.shopping_cart_outlined),
               ])))),
           const SizedBox(height:16),

@@ -226,7 +226,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
         pendingLink=code;
         final context=navigator.currentContext;
         if(context!=null&&context.mounted){ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content:Text('Đã nhận lời mời. Chọn Đổi NPP để kiểm tra.')));}
+          const SnackBar(content:Text('Đã nhận lời mời. Chọn Đổi nơi đặt hàng để kiểm tra.')));}
       }else if(!busy&&memoryReady){
         restoreSelection=false;
         input.text=code;
@@ -254,7 +254,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
         stored=null;
       }
     }catch(_){
-      if(mounted&&start==serial)setState(()=>error='Chưa thể khôi phục trạng thái NPP an toàn. Hãy thử lại.');
+      if(mounted&&start==serial)setState(()=>error='Chưa thể khôi phục nơi đặt hàng an toàn. Hãy thử lại.');
       if(mounted&&start==serial)setState(()=>busy=false);
       return;
     }
@@ -282,7 +282,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
   Future<void> lookup()async{
     if(active!=null||busy||!memoryReady){return;}
     final code=nppCode(input.text,linkOrigin:widget.linkOrigin);
-    if(code==null){setState(()=>error='Mã nhà phân phối hoặc link mời không hợp lệ.');return;}
+    if(code==null){setState(()=>error='Mã mời hoặc link mời không hợp lệ.');return;}
     final automatic=restoreSelection&&savedSelection?.code==code;
     final request=++serial;
     setState((){busy=true;candidate=null;error=null;});
@@ -363,7 +363,7 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
       // record only now; failure leaves selection locked until restore retries.
       await widget.memory.clear();
     }catch(_){
-      if(mounted)setState((){busy=false;error='Chưa thể hoàn tất đổi NPP. Hãy thử lại.';});
+      if(mounted)setState((){busy=false;error='Chưa thể hoàn tất đổi nơi đặt hàng. Hãy thử lại.';});
       return;
     }
     if(!mounted)return;
@@ -381,18 +381,18 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
       nppLogoKey:route.logoKey,navigatorKey:navigator,beforeChangeNpp:prepareChange,onChangeNpp:change);}
     return MaterialApp(debugShowCheckedModeBanner:false,title:'FBMN Order',
       theme:ThemeData(useMaterial3:true,colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xFF7041B2))),
-      home:Scaffold(appBar:AppBar(title:const Text('Chọn nhà phân phối')),
+      home:Scaffold(appBar:AppBar(title:const Text('Nhập mã mời')),
         body:SafeArea(child:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(20),
           child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:440),child:Column(
             crossAxisAlignment:CrossAxisAlignment.stretch,children:[
               const Center(child:TandoBrandLogo(admin:false,size:96)),
               const SizedBox(height:12),
-              const Text('Nhập mã nhà phân phối, dán link mời hoặc quét QR.'),
+              const Text('Nhập mã, dán link mời hoặc quét QR để bắt đầu đặt hàng.'),
               if(!memoryReady&&!busy)FilledButton(onPressed:restore,child:const Text('Thử lại')),
               TextField(controller:input,enabled:!busy&&memoryReady,maxLength:350,
-                decoration:const InputDecoration(labelText:'Mã nhà phân phối / link mời'),onSubmitted:(_)=>lookup(),
+                decoration:const InputDecoration(labelText:'Mã mời hoặc link mời'),onSubmitted:(_)=>lookup(),
                 onChanged:(_){restoreSelection=false;if(candidate!=null||error!=null)setState((){candidate=null;error=null;});}),
-              FilledButton(onPressed:busy||!memoryReady?null:lookup,child:const Text('Tra cứu NPP')),
+              FilledButton(onPressed:busy||!memoryReady?null:lookup,child:const Text('Tiếp tục')),
               OutlinedButton.icon(onPressed:busy||!memoryReady?null:scan,icon:const Icon(Icons.qr_code_scanner),label:const Text('Quét QR')),
               if(busy)const LinearProgressIndicator(),
               if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
@@ -400,8 +400,8 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
                 CatalogImageScope(origin:candidate!.imageOrigin,
                   child:NppBrandLogo(logoKey:candidate!.logoKey,size:80)),
                 Text(candidate!.name,style:const TextStyle(fontWeight:FontWeight.bold,fontSize:20)),
-                Text('Mã: ${candidate!.code}'),
-                FilledButton(onPressed:busy?null:confirm,child:const Text('Xác nhận nhà phân phối')),
+                Text('Mã mời: ${candidate!.code}'),
+                FilledButton(onPressed:busy?null:confirm,child:const Text('Xác nhận')),
               ]))),
             ],
           ))))),

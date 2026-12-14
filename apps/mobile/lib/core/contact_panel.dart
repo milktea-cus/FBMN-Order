@@ -173,7 +173,7 @@ class _ContactButtonState extends State<ContactButton> {
         titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
         contentPadding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
         actionsPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-        title: const Text('Liên hệ nhà phân phối'),
+        title: const Text('Liên hệ'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           if (NativeChannel.available) ...[
             Text(phone),

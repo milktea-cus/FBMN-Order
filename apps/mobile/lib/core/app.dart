@@ -243,11 +243,11 @@ class _FoundationShellState extends State<_FoundationShell> {
                     CatalogPanel(admin:true,readOnly:staff,api:widget.api,token:widget.token,sessionError:widget.sessionError),
                     ListView(padding:const EdgeInsets.all(12),children:[
                       Card(child:ListTile(leading:const CircleAvatar(child:Icon(Icons.admin_panel_settings_outlined)),
-                        title:Text(staff?'Nhân viên':widget.account.adminRole=='OWNER'?'Chủ NPP':'Quản trị viên'),subtitle:Text(widget.account.email))),
+                        title:Text(staff?'Nhân viên':widget.account.adminRole=='OWNER'?'Chủ tài khoản':'Quản trị viên'),subtitle:Text(widget.account.email))),
                       const SizedBox(height:12),
                       if (widget.account.adminRole=='OWNER'||staff) Card(child:ListTile(
                         leading:const Icon(Icons.qr_code_2),title:const Text('Mời khách hàng'),
-                        subtitle:const Text('Mã nhà phân phối, link và QR'),trailing:const Icon(Icons.chevron_right),
+                        subtitle:const Text('Mã mời, link và QR'),trailing:const Icon(Icons.chevron_right),
                         onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>CustomerInvitePanel(
                           api:widget.api,token:widget.token,sessionError:widget.sessionError))))),
                       if (!staff) ...[
@@ -257,7 +257,7 @@ class _FoundationShellState extends State<_FoundationShell> {
                         onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StaffManagementPanel(client:adminClient,sessionError:widget.sessionError))))),
                       Text('Thiết lập cửa hàng',style:Theme.of(context).textTheme.titleSmall),
                       if(widget.account.adminRole=='OWNER') Card(child:ListTile(
-                        leading:const Icon(Icons.storefront_outlined),title:const Text('Nhận diện nhà phân phối'),
+                        leading:const Icon(Icons.storefront_outlined),title:const Text('Nhận diện thương hiệu'),
                         subtitle:const Text('Logo và tên hiển thị trên app khách'),trailing:const Icon(Icons.chevron_right),
                         onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>NppBrandingSettings(
                           api:widget.api,token:widget.token,sessionError:widget.sessionError))))),

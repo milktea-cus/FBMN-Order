@@ -557,19 +557,19 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     if(_nppSwitchPending){await _restore();return;}
     final checkout=_scope?.checkoutAttempt;
     if(checkout?.pending!=null||checkout?.sending==true){
-      tandoToast(context,'Hãy kiểm tra kết quả đơn đang gửi trước khi đổi NPP.',error:true);
+      tandoToast(context,'Hãy kiểm tra kết quả đơn đang gửi trước khi đổi nơi đặt hàng.',error:true);
       return;
     }
     final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
-      title:const Text('Đổi nhà phân phối?'),
-      content:const Text('Ứng dụng sẽ đăng xuất khỏi NPP hiện tại và xóa phiên, giỏ nháp/cache trên thiết bị. Giỏ online và các đơn đã gửi vẫn thuộc NPP cũ; không chuyển sang NPP mới.'),
+      title:const Text('Đổi nơi đặt hàng?'),
+      content:const Text('Ứng dụng sẽ đăng xuất khỏi nơi đặt hàng hiện tại và xóa phiên, giỏ nháp và bộ nhớ tạm trên thiết bị. Giỏ online và các đơn đã gửi vẫn thuộc nơi đặt hàng cũ, không chuyển sang nơi mới.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Hủy')),
-        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Đổi NPP'))]));
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Đổi nơi đặt hàng'))]));
     if(!mounted||yes!=true||_busy)return;
     final switchingScope=_scope;
     final attempt=switchingScope?.checkoutAttempt;
     if(attempt!=null&&!attempt.tryFenceForSwitch()){
-      tandoToast(context,'Hãy kiểm tra kết quả đơn đang gửi trước khi đổi NPP.',error:true);
+      tandoToast(context,'Hãy kiểm tra kết quả đơn đang gửi trước khi đổi nơi đặt hàng.',error:true);
       return;
     }
     _closeDialogs();
@@ -594,7 +594,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     }catch(error){
       if(mounted){
         setState(()=>_message=authMessage(error));
-        if(!prepared)tandoToast(context,'Chưa thể lưu trạng thái đổi NPP. Hãy thử lại.',error:true);
+        if(!prepared)tandoToast(context,'Chưa thể lưu trạng thái đổi nơi đặt hàng. Hãy thử lại.',error:true);
       }
     }finally{
       if(!prepared)attempt?.releaseSwitchFence();
@@ -759,7 +759,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       appBar: AppBar(title: widget.admin ? null : Text(_title), backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent, elevation: 0, scrolledUnderElevation: 0,
         flexibleSpace: const GlassSurface(radius: 0), actions: [
-        if(widget.onChangeNpp!=null)IconButton(tooltip:'Đổi NPP',onPressed:_busy?null:_changeNpp,icon:const Icon(Icons.swap_horiz)),
+        if(widget.onChangeNpp!=null)IconButton(tooltip:'Đổi nơi đặt hàng',onPressed:_busy?null:_changeNpp,icon:const Icon(Icons.swap_horiz)),
         if (widget.checkUpdate != null)
           IconButton(tooltip: 'Kiểm tra cập nhật', onPressed: widget.checkUpdate,
               icon: const Icon(Icons.system_update_outlined)),
