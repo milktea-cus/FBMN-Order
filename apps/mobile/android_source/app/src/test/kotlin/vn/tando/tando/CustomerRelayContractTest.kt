@@ -8,6 +8,16 @@ import java.security.spec.ECGenParameterSpec
 
 class CustomerRelayContractTest {
     private val installation="a".repeat(64)
+    @Test fun recoverySnapshotContainsOnlyFreshInactiveState() {
+        val generation="f1712ad1-98fe-4c01-a71e-c3cc6e9e21ee"
+        assertEquals("""{"schemaVersion":1,"generation":"$generation","active":false,"bindingRevision":0}""",
+            CustomerRelayContract.inactiveSnapshot(generation))
+        assertNotEquals(CustomerRelayContract.inactiveSnapshot(generation),
+            CustomerRelayContract.inactiveSnapshot("f1712ad1-98fe-4c01-a71e-c3cc6e9e21ef"))
+        assertThrows(IllegalArgumentException::class.java) {
+            CustomerRelayContract.inactiveSnapshot("corrupt")
+        }
+    }
     @Test fun canonicalArrayMatchesRelayAndUsesDerEcdsa() {
         val text=CustomerRelayContract.canonical("status","npp-a","request-a","2026-12-09T00:00:00.000Z",installation,"customer-a",0,null)
         assertEquals("[\"fbmn-relay-v1\",\"status\",\"npp-a\",\"request-a\",\"2026-12-09T00:00:00.000Z\",\"$installation\",\"customer-a\",0,null]",text)

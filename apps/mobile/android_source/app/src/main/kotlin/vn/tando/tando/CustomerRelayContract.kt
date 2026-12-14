@@ -1,6 +1,7 @@
 package vn.tando.tando
 
 import java.net.URI
+import java.util.UUID
 
 /** Pure wire contract shared by the Keystore bridge and JVM regression tests. */
 internal object CustomerRelayContract {
@@ -10,6 +11,12 @@ internal object CustomerRelayContract {
     val token = Regex("^[A-Za-z0-9:_-]{20,4096}$")
     private val nonce = Regex("^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
     private val timestamp = Regex("^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$")
+    // A reset snapshot is built from a fresh generation alone: no scope,
+    // installation metadata, token hash, marker or previous revision survives.
+    fun inactiveSnapshot(generation: String): String {
+        require(UUID.fromString(generation).toString() == generation)
+        return """{"schemaVersion":1,"generation":"$generation","active":false,"bindingRevision":0}"""
+    }
     fun scopeInstance(scope: String): String {
         require(scope.length <= 640)
         val parts = scope.split('|')
