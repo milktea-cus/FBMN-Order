@@ -6,11 +6,14 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 from order_pages_policy import ROOT, PROJECT_ID, PROJECT, ORIGIN, API_ORIGIN, authorize
-from order_pages_release import EDGE, EXPECTED, project_env, prepare_project, verify_canonical, compatible, live_backend
+from order_pages_release import (EDGE, EXPECTED, PROVIDER_URL, CLOUDFLARE_API, provider,
+                                 credential_diagnostic, error_codes, project_env,
+                                 prepare_project, verify_canonical, compatible, live_backend)
 from order_pages_artifact import producer_attempt, unpack, sha256, UPLOAD_STEP
 
 sys.path.insert(0, str(ROOT / "infra/ci"))
@@ -58,6 +61,41 @@ def fixture(with_edge=False):
                                    "preview": {"env_vars": {}}}}
 
 class ProviderTests(unittest.TestCase):
+    def test_provider_permission_diagnostic_reports_method_status_and_codes_only(self):
+        token = "cfut_fixture_secret"
+        raw = json.dumps({"success":False,"errors":[{"code":9109,"message":token},
+                                                    {"code":"secret","message":"private"}]}).encode()
+        for method, status in (("GET",401),("PATCH",403)):
+            read = Mock(return_value=(status,raw))
+            diag = Mock()
+            output = io.StringIO()
+            with redirect_stdout(output), self.assertRaisesRegex(ValueError,"pages_cloudflare_permission"):
+                provider(token,method,read=read,diagnose=diag)
+            read.assert_called_once_with(PROVIDER_URL,token,method,None)
+            diag.assert_called_once_with(token)
+            self.assertIn(f"{method}: HTTP {status}; codes=9109",output.getvalue())
+            self.assertNotIn(token,output.getvalue())
+            self.assertNotIn("private",output.getvalue())
+
+    def test_verification_reads_only_issuer_and_never_logs_token_or_token_id(self):
+        token = "cfut_fixture_secret"
+        raw = json.dumps({"success":True,"result":{"status":"active","id":token}}).encode()
+        read = Mock(return_value=(200,raw))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            credential_diagnostic(token,read)
+        read.assert_called_once_with(CLOUDFLARE_API+"/user/tokens/verify",token)
+        self.assertIn("HTTP 200; status=active",output.getvalue())
+        self.assertNotIn(token,output.getvalue())
+        self.assertEqual(error_codes(b"<html>private error</html>"),"none")
+
+    def test_project_success_does_not_require_token_verification(self):
+        read = Mock(return_value=(200,json.dumps({"success":True,"result":fixture()}).encode()))
+        diag = Mock()
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(provider("token",read=read,diagnose=diag),fixture())
+        diag.assert_not_called()
+
     def test_only_existing_production_target(self):
         for key,value in (("id","other"),("production_branch","dev"),("source",{}),("name","tando-web")):
             with self.assertRaises(ValueError):

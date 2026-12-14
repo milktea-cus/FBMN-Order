@@ -15,7 +15,8 @@ from order_pages_policy import (ACCOUNT, PROJECT, PROJECT_ID, ORIGIN, API_ORIGIN
 from production_check import request, verify_live_api, verify_edge_proof, verify_package, smoke, NoRedirect
 
 EDGE = "FBMN_WEB_PUSH_EDGE_KEY"
-PROVIDER_URL = "https://api.cloudflare.com/client/v4/accounts/" + ACCOUNT + "/pages/projects/" + PROJECT
+CLOUDFLARE_API = "https://api.cloudflare.com/client/v4"
+PROVIDER_URL = CLOUDFLARE_API + "/accounts/" + ACCOUNT + "/pages/projects/" + PROJECT
 EXPECTED = {"FBMN_API_ORIGIN": API_ORIGIN, "FBMN_WEB_ORIGIN": ORIGIN}
 # Compare complete reviewed runtime inputs, not a historical rollout log. A
 # frontend-only merge can reuse the running backend; runtime changes must
@@ -51,22 +52,79 @@ def live_backend(source, edge, read=request, compare=compatible):
     need(status == 400 and isinstance(json.loads(body).get("error"), str), "pages_auth_origin")
     return rev
 
-def provider(token, method="GET", body=None):
-    need(bool(token), "pages_missing_cloudflare_token")
-    req = urllib.request.Request(PROVIDER_URL, method=method,
+def error_codes(raw):
+    """Only fixed numeric Cloudflare error codes may enter Actions logs."""
+    try:
+        errors = json.loads(raw).get("errors")
+        if isinstance(errors, list):
+            codes = sorted({e["code"] for e in errors[:16] if isinstance(e, dict)
+                            and type(e.get("code")) is int and 0 < e["code"] <= 999999})
+            if codes:
+                return ",".join(map(str, codes))
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return "none"
+
+def cf_request(url, token, method="GET", body=None):
+    req = urllib.request.Request(url, method=method,
                                  headers={"Authorization": "Bearer " + token,
-                                          "Content-Type": "application/json", "User-Agent": "FBMN-release/1.0"},
+                                          "Content-Type": "application/json", "Accept": "application/json",
+                                          "User-Agent": "FBMN-release/1.0"},
                                  data=json.dumps(body).encode() if body is not None else None)
     try:
-        with urllib.request.build_opener(NoRedirect()).open(req, timeout=30) as res:
-            raw = res.read(2*1024*1024+1)
-            need(res.status == 200 and len(raw) <= 2*1024*1024, "pages_provider_response")
+        response = urllib.request.build_opener(NoRedirect()).open(req, timeout=30)
     except urllib.error.HTTPError as exc:
-        code = exc.code
-        exc.close()
-        raise ValueError("pages_cloudflare_permission" if code in (401,403) else "pages_provider_response") from None
+        response = exc
+    with response:
+        raw = response.read(2*1024*1024+1)
+        need(len(raw) <= 2*1024*1024, "pages_provider_response")
+        return response.status, raw
+
+def credential_diagnostic(token, read=cf_request):
+    """A failed project authorization gets a read-only token-status probe.
+
+    Never print token values, response text, account IDs from an untrusted
+    response, token IDs, or error messages. No additional permission gate:
+    success on the pinned project API is the authoritative deployment check.
+    """
+    # Support both user and account-owned Cloudflare API tokens; only the
+    # token's intended issuer is queried when its public format is known.
+    endpoints = [("user", CLOUDFLARE_API + "/user/tokens/verify"),
+                 ("account", CLOUDFLARE_API + "/accounts/" + ACCOUNT + "/tokens/verify")]
+    if token.startswith("cfut_"):
+        endpoints = endpoints[:1]
+    elif token.startswith("cfat_"):
+        endpoints = endpoints[1:]
+    for kind, url in endpoints:
+        try:
+            status, raw = read(url, token)
+            state = "unverified"
+            try:
+                payload = json.loads(raw)
+                result = payload.get("result") or {}
+                if status == 200 and payload.get("success") is True and isinstance(result, dict):
+                    state = result.get("status")
+                    if state not in ("active", "disabled", "expired"):
+                        state = "unknown"
+            except (ValueError, TypeError, AttributeError):
+                pass
+            print(f"Cloudflare {kind} token verification: HTTP {status}; status={state}; codes={error_codes(raw)}", flush=True)
+        except (OSError, ValueError):
+            print(f"Cloudflare {kind} token verification: unavailable", flush=True)
+
+def provider(token, method="GET", body=None, read=cf_request, diagnose=credential_diagnostic):
+    need(bool(token), "pages_missing_cloudflare_token")
+    need(method in ("GET", "PATCH"), "pages_provider_method")
+    status, raw = read(PROVIDER_URL, token, method, body)
+    if status != 200:
+        print(f"Cloudflare Pages project {method}: HTTP {status}; codes={error_codes(raw)}", flush=True)
+        if status in (401, 403):
+            diagnose(token)
+            raise ValueError("pages_cloudflare_permission")
+        raise ValueError("pages_provider_response")
     reply = json.loads(raw)
     need(reply.get("success") is True and isinstance(reply.get("result"), dict), "pages_provider_response")
+    print(f"Cloudflare Pages project {method}: HTTP 200", flush=True)
     return reply["result"]
 
 def project_env(project):
@@ -116,7 +174,9 @@ def release(env):
     temp = Path(env["RUNNER_TEMP"])
     directory = temp / "fbmn-pwa"
     verify_package(directory)
-    token = env.get("CLOUDFLARE_API_TOKEN", "")
+    token = env.get("CLOUDFLARE_API_TOKEN", "").strip()
+    need(bool(token), "pages_missing_cloudflare_token")
+    need(not any(ch.isspace() for ch in token), "pages_cloudflare_token_format")
     edge = env.get("FBMN_ORDER_WEB_PUSH_EDGE_KEY", "")
     live = live_backend(source, edge)
     prepare_project(token, edge, live, recheck=lambda: current_main(source))
