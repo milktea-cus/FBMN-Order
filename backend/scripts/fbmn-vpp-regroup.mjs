@@ -131,9 +131,10 @@ export async function applyRegroup(client,plan,expected,map=VPP_MAP,now=new Date
   need(fingerprint(before)===expected,"regroup_changed_since_backup");
   const p=planRegroup(before,map,now);
   await assertNoReferences(tx,p.moved);
-  for(const query of p.queries){
-   const result=await tx.execute(query);
-   need(result.rowsAffected===1,"regroup_write_count");
+  // Keep the entire operation in one transaction, but batch remote calls.
+  for(let i=0;i<p.queries.length;i+=50){
+   const batch=p.queries.slice(i,i+50),results=await tx.batch(batch);
+   need(results.length===batch.length&&results.every(result=>result.rowsAffected===1),"regroup_write_count");
   }
   const after=await state(tx,plan);
   need(equal(p.after,after),"regroup_transaction_readback");
