@@ -193,6 +193,19 @@ jobs:
           node --test *.test.mjs
           python3 production_check.py package
           python3 -m unittest discover -s . -p 'test_production*.py'
+      - name: Seal tested PWA package and source receipt
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        working-directory: infra/customer-web
+        run: python3 order_pages_artifact.py pack
+      - name: Retain exactly the tested Customer PWA
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fbmn-pwa-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fbmn-pwa.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
   android:
     needs: scope
     if: needs.scope.outputs.android == 'true'

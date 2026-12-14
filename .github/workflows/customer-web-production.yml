@@ -1,6 +1,4 @@
-name: FBMN Customer PWA production preflight
-# LOT 01: read-only; no provider credentials or mutation jobs.
-# Actual provider verification and production enablement are LOT 05/07.
+name: FBMN Customer PWA production
 on:
   issue_comment:
     types: [created]
@@ -11,17 +9,53 @@ permissions:
   pull-requests: read
   issues: read
 jobs:
-  gate:
-    if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.event.issue.pull_request == null && github.event.issue.state == 'open' && startsWith(github.event.comment.body, '/deploy web production ') }}
+  publish:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.repository_id == '1487165614' && github.repository_owner_id == '301684921' && github.actor_id == '301684921' && github.event.issue.number == 2 && github.event.issue.state == 'open' && github.event.issue.pull_request == null && github.event.comment.body == format('/deploy web production {0}', github.sha)
+    environment: fbmn-instance-production
+    concurrency:
+      group: fbmn-first-schema
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
+    outputs:
+      smoke: ${{ steps.smoke.outcome }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Read-only protected policy and reviewed main preflight
+      - name: Verify exact owner, protected Order target and reviewed main
         env:
           GH_TOKEN: ${{ github.token }}
           FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}
-        run: python3 infra/instance/release_policy.py web
+        run: python3 infra/customer-web/order_pages_policy.py
+      - name: Retrieve and verify exact tested main PWA artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}
+        run: python3 infra/customer-web/order_pages_artifact.py retrieve
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install pinned Pages uploader without provider credentials
+        run: npm install --prefix "$RUNNER_TEMP/fbmn-pages-cli" --no-save --no-audit --no-fund wrangler@4.169.1
+      - name: Upload versioned package with Pages Functions (production only)
+        id: smoke
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_POLICY_READ_TOKEN: ${{ secrets.FBMN_POLICY_READ_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.FBMN_PAGES_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          FBMN_ORDER_WEB_PUSH_EDGE_KEY: ${{ secrets.FBMN_ORDER_WEB_PUSH_EDGE_KEY }}
+        run: python3 infra/customer-web/order_pages_release.py
+  publication-proof:
+    needs: publish
+    if: needs.publish.result == 'success' && needs.publish.outputs.smoke == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Record actual successful production smoke
+        env:
+          SMOKE_OUTCOME: ${{ needs.publish.outputs.smoke }}
+        run: test "$SMOKE_OUTCOME" = success

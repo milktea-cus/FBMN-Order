@@ -11,11 +11,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from package_pwa import REQUIRED, MAX_FILE, MAX_TOTAL, MAX_FILES, PUBLIC_FILES
-from production_gate import expected_push_state
 
-ORIGIN = "https://tando-web-4kk.pages.dev"
-ACCOUNT = "5ee87140bed4c1c37a2f66dfee6436eb"
-PROJECT = "tando-web"
+ORIGIN = "https://fbmn-order.pages.dev"
+ACCOUNT = "e29ec156139b3750d875a9c45ed477ec"
+PROJECT = "fbmn-order"
 # Public Pages rejects the default Python-urllib user agent (HTTP 403),
 # whereas the ordinary Chrome client serves the exact reviewed bytes.
 # Scope these browser-compatible headers to the canonical public Pages host.
@@ -113,7 +112,7 @@ def expected_revision():
     return revision
 
 def expected_api_revision():
-    revision = os.environ.get("TANDO_API_REVISION", "")
+    revision = os.environ.get("FBMN_API_REVISION", "")
     require(re.fullmatch(r"[a-f0-9]{40}", revision), "missing verified live API revision")
     return revision
 
@@ -122,41 +121,6 @@ def verify_live_api(origin, revision):
     require(status == 200 and headers.get("X-Tando-Revision") == revision
             and json.loads(body) == {"status": "ok", "service": "tando-api"},
             "live Compute revision differs from reviewed main")
-
-def verify_project(expected_api):
-    require(re.fullmatch(r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)*\.prisma\.build", expected_api or ""),
-            "missing approved API origin")
-    verify_live_api(expected_api, expected_api_revision())
-    token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
-    require(bool(token), "missing Pages deployment token")
-    status, _, body = request("https://api.cloudflare.com/client/v4/accounts/" + ACCOUNT + "/pages/projects/" + PROJECT,
-                              {"Authorization": "Bearer " + token}, limit=2*1024*1024)
-    require(status == 200, "Pages project read failed")
-    envelope = json.loads(body)
-    require(envelope.get("success") is True, "Pages project read failed")
-    project = envelope["result"]
-    require(project.get("name") == PROJECT and project.get("subdomain") == ORIGIN.removeprefix("https://")
-            and project.get("production_branch") == "main" and project.get("source") is None, "wrong Pages project or branch")
-    env = project.get("deployment_configs", {}).get("production", {}).get("env_vars") or {}
-    require(env.get("TANDO_API_ORIGIN", {}).get("type") == "plain_text"
-            and env["TANDO_API_ORIGIN"].get("value") == expected_api, "incorrect Pages API binding")
-    auth = env.get("TANDO_AUTH_ORIGIN", {})
-    require(auth.get("type") == "plain_text" and re.fullmatch(r"https://[A-Za-z0-9.-]+", auth.get("value") or ""),
-            "missing Pages auth origin")
-    require(env.get("TANDO_WEB_PUSH_EDGE_KEY", {}).get("type") == "secret_text", "missing encrypted Pages push binding")
-    # Empty login is rejected before provider/network mutation; proves the
-    # configured upstream's exact Origin contract without test credentials.
-    status, headers, body = request(expected_api + "/api/v1/auth/login", {
-        "X-Tando-Client": "web", "Origin": auth["value"], "Content-Type": "application/json"
-    }, b"{}", limit=65536)
-    require(status == 400 and "application/json" in headers.get("Content-Type", ""), "upstream auth origin rejected")
-    require(isinstance(json.loads(body).get("error"), str), "unexpected upstream auth response")
-    # Auto-release must not activate a new build without an authenticated
-    # ready-state proof from the existing production edge. An explicit owner
-    # command remains the recovery path if that old edge needs repair; the
-    # exact authorized push state is still mandatory in post-upload smoke.
-    verify_automatic_push_preflight(os.environ, expected_api_revision())
-    print("Production Pages target and upstream auth contract verified")
 
 def verify_edge_proof(revision, expected_state="ready"):
     require(expected_state in ("ready", "paused"), "invalid expected Web Push state")
@@ -184,6 +148,7 @@ def smoke(directory, expected_state="ready"):
         (prefix+"tando_auth.js", "javascript", "immutable"),
         (prefix+"tando_offline.js", "javascript", "immutable"),
         (prefix+"tando_capabilities.js", "javascript", "immutable"),
+        (prefix+"main.dart.js", "javascript", "immutable"),
         (prefix+"canvaskit/canvaskit.wasm", "application/wasm", "immutable"),
     ]:
         local = directory / ("index.html" if path == "/" else path[1:])
@@ -222,28 +187,11 @@ def smoke(directory, expected_state="ready"):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("package", "project", "smoke"))
+    parser.add_argument("mode", choices=("package",))
     parser.add_argument("--directory", type=Path, default=ROOT / "apps/mobile/build/pwa")
     args = parser.parse_args()
-    if args.mode != "package":
-        parser.error("Inherited live Pages checks are disabled pending verified FBMN production targets")
     try:
-        if args.mode == "package":
-            print("Reviewed package verified:", verify_package(args.directory))
-        elif args.mode == "project":
-            verify_project(os.environ.get("TANDO_API_ORIGIN"))
-        else:
-            with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
-                state = expected_push_state(os.environ, json.load(f))
-            # Allow CDN propagation; no redeploy or preview fallback.
-            for attempt in range(6):
-                try:
-                    smoke(args.directory, state)
-                    break
-                except (RuntimeError, OSError, ValueError):
-                    if attempt == 5:
-                        raise
-                    time.sleep(10)
+        print("Reviewed package verified:", verify_package(args.directory))
     except Exception as exc:
-        print("Pages check failed:", str(exc) if type(exc) is RuntimeError else type(exc).__name__)
+        print("Pages package check failed:", str(exc) if type(exc) is RuntimeError else type(exc).__name__)
         sys.exit(1)
