@@ -37,14 +37,26 @@ class GateApi implements AuthApi{
 }
 class Memory extends NppRouteMemory{
   String? selection,link;
-  bool failClear=false;
+  bool failClear=false,failRead=false,failRecovery=false;
+  int recoveries=0;
+  VoidCallback? onRecover;
   String? get code{
     final value=selection;
     if(value==null||value.startsWith('cleanup:'))return null;
     final raw=value.startsWith('binding:v2:')?value.substring('binding:v2:'.length):value;
     return raw.startsWith('[')?(jsonDecode(raw) as List).first as String:raw;
   }
-  @override Future<String?> read()async=>selection;
+  @override Future<String?> read()async{
+    if(failRead)throw StateError('route key unavailable');
+    return selection;
+  }
+  @override Future<void> recover()async{
+    recoveries++;
+    if(failRecovery)throw StateError('reset interrupted');
+    onRecover?.call();
+    selection=null;
+    failRead=false;
+  }
   @override Future<void> write(String value)async{
     if(value.startsWith('cleanup:')&&failClear)throw StateError('selection storage unavailable');
     selection=value;
@@ -160,6 +172,41 @@ void main(){
     await tester.pumpAndSettle();
     expect(lookups,0);expect(transports,0);
     expect(find.text('Thử lại'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('unreadable binding recovery requires consent and a successful wipe',(tester)async{
+    final old=fixture('a',DateTime.now()),next=fixture('b',DateTime.now());
+    final a=Store()..token='old.signed';
+    final b=Store()..token='other.signed';
+    final memory=Memory()..selection=old.sealedSelection..failRead=true..failRecovery=true;
+    memory.onRecover=(){a.token=null;b.token=null;};
+    var lookups=0,transports=0;
+    await tester.pumpWidget(NppCustomerApp(memory:memory,
+      resolver:(code)async{lookups++;expect(code,'NPP-B');return next;},
+      storeFactory:(_)=>b,apiFactory:(_){transports++;return GateApi();}));
+    await tester.pumpAndSettle();
+    expect(lookups,0);expect(transports,0);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton,'Tiếp tục')).onPressed,isNull);
+    await tester.tap(find.text('Khôi phục nơi đặt hàng'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Hủy'));await tester.pumpAndSettle();
+    expect(memory.recoveries,0);expect(a.token,'old.signed');expect(b.token,'other.signed');
+    await tester.tap(find.text('Khôi phục nơi đặt hàng'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Xóa phiên và khôi phục'));await tester.pumpAndSettle();
+    expect(memory.recoveries,1);expect(lookups,0);expect(transports,0);
+    expect(a.token,'old.signed');expect(memory.selection,old.sealedSelection);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton,'Tiếp tục')).onPressed,isNull);
+    memory.failRecovery=false;
+    await tester.tap(find.text('Khôi phục nơi đặt hàng'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Xóa phiên và khôi phục'));await tester.pumpAndSettle();
+    expect(memory.recoveries,2);expect(memory.selection,isNull);
+    expect(a.token,isNull);expect(b.token,isNull);
+    expect(lookups,0);expect(transports,0);
+    await tester.enterText(find.byType(TextField),'NPP-B');
+    await tester.tap(find.text('Tiếp tục'));await tester.pumpAndSettle();
+    expect(lookups,1);expect(transports,0);
+    await tester.tap(find.text('Xác nhận'));await tester.pumpAndSettle();
+    expect(memory.selection,next.sealedSelection);expect(transports,1);
+    expect(find.widgetWithText(FilledButton,'Đăng nhập'),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('legacy cold start requires a fresh route before secure migration',(tester)async{

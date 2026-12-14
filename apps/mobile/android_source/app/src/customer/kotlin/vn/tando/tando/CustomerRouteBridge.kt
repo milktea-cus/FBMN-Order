@@ -12,6 +12,7 @@ import java.io.File
 import java.io.FileNotFoundException
 import org.json.JSONArray
 import java.security.KeyStore
+import java.util.Collections
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -24,6 +25,9 @@ internal class CustomerRouteBridge(private val activity: MainActivity, private v
     private val valid = Regex("^[A-Z0-9][A-Z0-9_-]{2,47}$")
     private val prefix = "binding:v2:"
     private val alias = "fbmn-confirmed-route-v2"
+    private val sessionAlias = Regex("^fbmn-auth-[a-f0-9]{64}$")
+    private val sessionFile = Regex("^fbmn-auth-[a-f0-9]{64}(?:\\.(?:bak|new))?$")
+    private val recoveryMarker = "reset:v2".toByteArray(Charsets.UTF_8)
     private val aad get() = ("${activity.packageName}|confirmed-npp|v2").toByteArray(Charsets.UTF_8)
     private fun key(create: Boolean): SecretKey {
         require(activity.packageName == "vn.fbmn.order")
@@ -43,6 +47,8 @@ internal class CustomerRouteBridge(private val activity: MainActivity, private v
         val bytes = try { file.readFully() } catch (_: FileNotFoundException) { return null }
         if (bytes.isEmpty()) return null
         require(bytes.size <= 4125)
+        // Interrupted recovery is neither a legacy code nor a confirmed binding.
+        check(!bytes.contentEquals(recoveryMarker))
         if (bytes[0] == 2.toByte()) {
             require(bytes.size >= 29)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -87,7 +93,9 @@ internal class CustomerRouteBridge(private val activity: MainActivity, private v
         cipher.updateAAD(aad)
         val iv = cipher.iv
         require(iv.size == 12)
-        val bytes = byteArrayOf(2) + iv + cipher.doFinal(plain)
+        persistBytes(byteArrayOf(2) + iv + cipher.doFinal(plain))
+    }
+    private fun persistBytes(bytes: ByteArray) {
         val out = file.startWrite()
         try {
             out.write(bytes)
@@ -100,6 +108,34 @@ internal class CustomerRouteBridge(private val activity: MainActivity, private v
         }
         file.finishWrite(out)
         check(file.readFully().contentEquals(bytes)) { "Selection commit failed" }
+    }
+    /**
+     * Explicit recovery only. The old namespace may be unreadable: erase all
+     * Customer scoped credentials in this app package, never derive a network
+     * target from damaged metadata. A durable marker fences interrupted resets.
+     */
+    private fun recoverSelection() {
+        require(activity.packageName == "vn.fbmn.order")
+        persistBytes(recoveryMarker)
+        // Disable local push generation before dropping credentials. If any
+        // step fails the marker remains and the selection UI stays locked.
+        PushState.invalidate(activity)
+        val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        for (name in Collections.list(keys.aliases()).filter { sessionAlias.matches(it) }) {
+            keys.deleteEntry(name)
+        }
+        check(Collections.list(keys.aliases()).none { sessionAlias.matches(it) })
+        val dir = activity.noBackupFilesDir
+        for (entry in (dir.listFiles() ?: error("Storage unavailable")).filter { sessionFile.matches(it.name) }) {
+            // AtomicFile.delete removes the base, backup and pending write.
+            AtomicFile(File(dir, entry.name.substringBefore('.'))).delete()
+        }
+        check((dir.listFiles() ?: error("Storage unavailable")).none { sessionFile.matches(it.name) })
+        if (keys.containsAlias(alias)) keys.deleteEntry(alias)
+        check(!keys.containsAlias(alias))
+        // Empty means no selection, never trusted routing data. Commit only
+        // after the credential wipe and notification invalidation succeeded.
+        persistBytes(byteArrayOf())
     }
     private var pending = link(activity.intent)
     private var scanResult: MethodChannel.Result? = null
@@ -129,8 +165,12 @@ internal class CustomerRouteBridge(private val activity: MainActivity, private v
                     }
                     "clearCode" -> {
                         // Only after the scoped credential wipe succeeds.
-                        // Keep the same sync/readback guarantee for this sentinel.
-                        persist("")
+                        // No binding remains, so no Keystore key is needed.
+                        persistBytes(byteArrayOf())
+                        result.success(null)
+                    }
+                    "recoverSelection" -> {
+                        recoverSelection()
                         result.success(null)
                     }
                     "scan" -> {

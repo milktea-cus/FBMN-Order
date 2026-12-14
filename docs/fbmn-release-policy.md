@@ -53,3 +53,18 @@ The actual repo numeric ID/owner type/owner ID/main, explicitly authorized human
 Read actual provider resource identities with independently scoped credentials, compare exact inventory with protected policy, and confirm credential scope through provider management metadata. Do not merely compare caller-supplied URLs. Confirm actual Prisma project/service/origin and Turso DB/connection scope; Neon issuer; account-specific Pages project, Worker names, private R2 bucket bindings and origin, no public bucket; Firebase project/app/package; Admin signer, and canonical Play listing/app-signing and upload certificate fingerprints (separate fields). Restrict OIDC to repo + owner + authorized human actor + instance-specific audience + exact main workflow/environment, fresh run, and permitted operation. Confirm actual provider binding before and after deploy; verify backup/restore before any risky write, exact source revision and compatibility/receipts before release. Do not distribute Customer signing or FCM service credentials to NPP clones. Activate only after Control pairing and the required LOT gates.
 
 The application IDs remain `vn.fbmn.order` for the common Customer, `vn.fbmn.sales` for the first Admin (clones set unique Admin IDs), and `vn.fbmn.control` for Control. Real Play Console package availability, upload/app-signing fingerprints and credential permissions are unverified. No production target or signing material is invented.
+
+
+### Customer confirmed-binding storage compatibility (Issue #62)
+
+After a Customer build writes the authenticated v2 selection, every higher-version
+recovery or forward rollback build must retain a v2-capable Android reader,
+authenticated cleanup handling and explicit local recovery. Repackaging a
+pre-v2 reader with a higher versionCode is not a compatible rollback. Never
+treat a corrupted or interrupted reset as an empty selection. The recovery
+action explicitly clears all Customer scoped local credentials (the old scope
+may be unreadable), invalidates local notification state, and only then permits
+a fresh invitation and login; it does not delete server-side business data.
+Verify recovery on a real Customer device before publishing. An already
+confirmed backend/issuer is not reassigned: retire or disable its original
+endpoint if necessary, never transfer that HTTPS origin to another NPP.

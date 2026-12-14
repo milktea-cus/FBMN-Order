@@ -199,6 +199,9 @@ class NppRouteMemory{
   Future<String?> read()=>channel.invokeMethod<String>('readSelection');
   Future<void> write(String selection)=>channel.invokeMethod<void>('writeSelection',selection);
   Future<void> clear()=>channel.invokeMethod<void>('clearCode');
+  // Native recovery fences interrupted resets and wipes every local Customer
+  // session before allowing a new selection; no stored origin is contacted.
+  Future<void> recover()=>channel.invokeMethod<void>('recoverSelection');
   Future<void> beginSwitch(String namespace)=>write('$_cleanupPrefix$namespace');
   Future<String?> initialLink()=>channel.invokeMethod<String>('takeLink');
   Future<String?> scan()=>channel.invokeMethod<String>('scan');
@@ -318,6 +321,38 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
     restoreSelection=raw==null&&savedSelection!=null;
     input.text=selected;
     await lookup();
+  }
+  Future<void> requestRecovery(BuildContext dialogContext)async{
+    if(busy||memoryReady||active!=null)return;
+    final request=++serial;
+    setState(()=>busy=true);
+    final confirmed=await showDialog<bool>(context:dialogContext,builder:(context)=>AlertDialog(
+      title:const Text('Khôi phục nơi đặt hàng?'),
+      content:const Text('Ứng dụng sẽ xóa các phiên đăng nhập khách hàng đã lưu trên thiết bị này. '
+        'Đơn hàng và tài khoản trên máy chủ không bị xóa. Bạn cần mã mời hợp lệ và đăng nhập lại.'),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('Hủy')),
+        FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('Xóa phiên và khôi phục')),
+      ],
+    ));
+    if(!mounted||request!=serial)return;
+    if(confirmed!=true){setState(()=>busy=false);return;}
+    try{
+      await widget.memory.recover();
+      if(!mounted||request!=serial)return;
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+      setState((){
+        savedSelection=null;candidate=null;restoreSelection=false;
+        input.clear();busy=false;memoryReady=false;error=null;
+      });
+      // Re-read the committed empty state before admitting any new invite.
+      await restore();
+    }catch(_){
+      if(mounted&&request==serial){
+        setState((){busy=false;memoryReady=false;error='Chưa hoàn tất khôi phục an toàn. Hãy thử lại.';});
+      }
+    }
   }
   @override
   void dispose(){
@@ -439,7 +474,11 @@ class _NppCustomerAppState extends State<NppCustomerApp>{
               const Center(child:TandoBrandLogo(admin:false,size:96)),
               const SizedBox(height:12),
               const Text('Nhập mã, dán link mời hoặc quét QR để bắt đầu đặt hàng.'),
-              if(!memoryReady&&!busy)FilledButton(onPressed:restore,child:const Text('Thử lại')),
+              if(!memoryReady&&!busy)...[
+                FilledButton(onPressed:restore,child:const Text('Thử lại')),
+                Builder(builder:(context)=>OutlinedButton(
+                  onPressed:()=>requestRecovery(context),child:const Text('Khôi phục nơi đặt hàng'))),
+              ],
               TextField(controller:input,enabled:!busy&&memoryReady,maxLength:350,
                 decoration:const InputDecoration(labelText:'Mã mời hoặc link mời'),onSubmitted:(_)=>lookup(),
                 onChanged:(_){restoreSelection=false;if(candidate!=null||error!=null)setState((){candidate=null;error=null;});}),
