@@ -11,24 +11,32 @@ const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==="object"?Object.fro
 const equal=(a,b)=>JSON.stringify(stable(a))===JSON.stringify(stable(b));
 export const regroupDigest=hash("FBMN_VPP_REGROUP_V1\n"+JSON.stringify(VPP_MAP));
 export const fingerprint=s=>hash(JSON.stringify(stable(s)));
+// Exclude lifecycle state from the recovery receipt: a later pause must not
+// prevent read-only diagnosis or change the fingerprint of the catalog itself.
+export const catalogFingerprint=({access,...catalog})=>fingerprint(catalog);
 const keys={product_groups:"id",products:"id",product_details:"productId",product_variants:"id",product_packs:"cartonProductId"};
 const sorted=(rows,key)=>rows.sort((a,b)=>a[key]<b[key]?-1:a[key]>b[key]?1:0);
 function rows(result){return result.rows.map(r=>stable(Object.fromEntries(result.columns.map(k=>[k,r[k]]))));}
-async function state(tx,plan){
+async function state(tx,plan,requireRunning=true){
  need((await inspectBaseline(tx,plan)).state==="INITIALIZED","regroup_schema");
  const s={};
  for(const [table,key] of Object.entries(keys))s[table]=sorted(rows(await tx.execute("SELECT * FROM "+table)),key);
  s.access=rows(await tx.execute("SELECT id,paused,revision FROM npp_access_state"));
- need(s.access.length===1&&s.access[0].id==="local"&&s.access[0].paused===0,"regroup_paused");
+ need(s.access.length===1&&s.access[0].id==="local"&&[0,1].includes(s.access[0].paused),"regroup_access_state");
+ if(requireRunning)need(s.access[0].paused===0,"regroup_paused");
  return s;
 }
-export async function readState(client,plan){
+export async function readState(client,plan,requireRunning=true){
  const tx=await client.transaction("read");
- try{const s=await state(tx,plan);await tx.commit();return s;}finally{tx.close();}
+ try{const s=await state(tx,plan,requireRunning);await tx.commit();return s;}finally{tx.close();}
 }
 const canon=s=>s.trim().toUpperCase();
 const skuValid=s=>typeof s==="string"&&/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(s);
 const labelValid=s=>typeof s==="string"&&s.length>0&&s.length<=60&&s.trim()===s;
+function familyIdentity(code,items){
+ const sku="TD-FAM-"+hash("FBMN-VPP:"+code+":"+items.map(x=>x[0]).join(",")).slice(0,12).toUpperCase();
+ return {sku,id:"fbmn-cat-product-"+hash(sku).slice(0,32)};
+}
 function insert(table,row){
  const cols=Object.keys(row);
  return {sql:"INSERT INTO "+table+" ("+cols.map(c=>'"'+c+'"').join(",")+") VALUES ("+cols.map(()=>"?").join(",")+")",args:cols.map(c=>row[c])};
@@ -74,12 +82,13 @@ export function planRegroup(before,map=VPP_MAP,now=new Date().toISOString()){
   const first=members[0].p;
   need(typeof name==="string"&&name.length>0&&name.length<=160&&new Set(members.map(m=>m.label.toLowerCase())).size===members.length,"regroup_map_name");
   need(members.every(({p})=>p.groupId===first.groupId&&p.unit===first.unit&&p.retailEnabled===first.retailEnabled&&p.showUnitPrice===first.showUnitPrice),"regroup_mixed_policy");
-  const familySku="TD-FAM-"+hash("FBMN-VPP:"+code+":"+items.map(x=>x[0]).join(",")).slice(0,12).toUpperCase();
-  const familyId="fbmn-cat-product-"+hash(familySku).slice(0,32);
+  const {sku:familySku,id:familyId}=familyIdentity(code,items);
   need(!allCodes.has(familySku)&&!existingIds.has(familyId),"regroup_family_conflict");
   allCodes.add(familySku);existingIds.add(familyId);
-  const representative=members.find(m=>m.p.imageKey!==null)?.p??first;
-  const family={...first,id:familyId,sku:familySku,name,priceVnd:Math.min(...members.map(m=>m.p.priceVnd)),imageKey:representative.imageKey,galleryJson:"[]",createdAt:now,updatedAt:now};
+  // A null variant image inherits its parent image for pack previews. Do not
+  // give a photo-less SKU a sibling's image via that existing fallback.
+  const familyImage=members.every(m=>m.p.imageKey!==null)?first.imageKey:null;
+  const family={...first,id:familyId,sku:familySku,name,priceVnd:Math.min(...members.map(m=>m.p.priceVnd)),imageKey:familyImage,galleryJson:"[]",createdAt:now,updatedAt:now};
   // The existing schema has a family description, not a per-variant description.
   // Keep each full original description verbatim, explicitly keyed by old SKU.
   const description=members.map(({p,d})=>p.sku+": "+d.description).join("\n");
@@ -124,7 +133,60 @@ export async function checkRegroup(client,plan,map=VPP_MAP,now=new Date().toISOS
   await assertNoReferences(tx,p.moved);await tx.commit();return {before,report:p.report};
  }finally{tx.close();}
 }
-export async function applyRegroup(client,plan,expected,map=VPP_MAP,now=new Date().toISOString()){
+// A completed-looking shape alone does not prove price/media conservation.
+ // The receipt below compares the exact catalog fingerprint computed before
+ // commit with the live read-only fingerprint, including all media and prices.
+export function groupedShape(s,map=VPP_MAP){
+ const groups=new Map(s.product_groups.map(g=>[g.id,g]));
+ const products=new Map(s.products.map(p=>[p.id,p]));
+ const bySku=new Map(s.products.map(p=>[p.sku,p]));
+ const details=new Map(s.product_details.map(d=>[d.productId,d]));
+ const packIds=new Set(s.product_packs.map(p=>p.cartonProductId));
+ const vpp=s.products.filter(p=>groups.get(p.groupId)?.line==="STATIONERY"&&!packIds.has(p.id));
+ const vppIds=new Set(vpp.map(p=>p.id));
+ const variants=s.product_variants.filter(v=>vppIds.has(v.productId));
+ const expected=new Set();
+ if(vpp.length!==map.length||variants.length!==map.filter(f=>f[2].length>1).reduce((n,f)=>n+f[2].length,0))return false;
+ for(const [code,name,items] of map){
+  if(items.length===1){
+   const p=bySku.get(items[0][0]);
+   if(!p||!vppIds.has(p.id)||groups.get(p.groupId)?.code!==code||variants.some(v=>v.productId===p.id))return false;
+   expected.add(p.id);continue;
+  }
+  const {sku,id}=familyIdentity(code,items),p=products.get(id),d=details.get(id);
+  if(!p||p.sku!==sku||p.name!==name||!vppIds.has(id)||groups.get(p.groupId)?.code!==code||d?.optionName1!=="Chủ đề"||d.optionName2!==null)return false;
+  const children=variants.filter(v=>v.productId===id);
+  if(children.length!==items.length)return false;
+  for(const [sortOrder,[childSku,label]] of items.entries()){
+   const child=children.find(v=>v.sku===childSku);
+   if(!child||child.value1!==label||child.value2!==""||child.sortOrder!==sortOrder||bySku.has(childSku)||products.has(child.id))return false;
+   const links=s.product_packs.filter(l=>l.baseVariantId===child.id);
+   if(links.length!==1||links[0].baseProductId!==id||products.get(links[0].cartonProductId)?.groupId!==p.groupId)return false;
+  }
+  if(s.product_packs.some(l=>l.baseProductId===id&&!children.some(v=>v.id===l.baseVariantId)))return false;
+  expected.add(id);
+ }
+ return expected.size===vpp.length;
+}
+export async function inspectRegroup(client,plan,map=VPP_MAP,now=new Date().toISOString()){
+ const tx=await client.transaction("read");
+ try{
+  const current=await state(tx,plan,false);
+  const result={catalogFingerprint:catalogFingerprint(current),paused:current.access[0].paused===1};
+  if(groupedShape(current,map)){
+   await tx.commit();return {...result,status:"grouped_shape",written:false};
+  }
+  let p;
+  try{p=planRegroup(current,map,now);}
+  catch(e){
+   if(!/^regroup_[a-z_]+$/.test(e?.message??""))throw e;
+   await tx.commit();return {...result,status:"reconciliation_required",reason:e.message,written:false};
+  }
+  await assertNoReferences(tx,p.moved);
+  await tx.commit();return {...result,...p.report,status:"unapplied",written:false};
+ }finally{tx.close();}
+}
+export async function applyRegroup(client,plan,expected,map=VPP_MAP,now=new Date().toISOString(),onPrepared=()=>{}){
  const tx=await client.transaction("write");let committed=false,expectedAfter;
  try{
   const before=await state(tx,plan);
@@ -138,8 +200,11 @@ export async function applyRegroup(client,plan,expected,map=VPP_MAP,now=new Date
   }
   const after=await state(tx,plan);
   need(equal(p.after,after),"regroup_transaction_readback");
+  // Emit only hashes, not source data, before the possibly ambiguous commit.
+  // The protected read-only check can later confirm the exact committed state.
+  onPrepared({before:catalogFingerprint(before),expectedAfter:catalogFingerprint(p.after)});
   await tx.commit();committed=true;expectedAfter=p.after;
-  need(equal(expectedAfter,await readState(client,plan)),"regroup_postcommit_readback");
+  need(catalogFingerprint(expectedAfter)===catalogFingerprint(await readState(client,plan,false)),"regroup_postcommit_readback");
   return p.report;
  }catch(e){if(!committed){try{await tx.rollback();}catch{}}throw e;}finally{tx.close();}
 }
@@ -157,9 +222,11 @@ export async function runRegroup(env,command,{provider,platform,readToken,rechec
  }
  const ro=createClient({url:URL,authToken:token});
  let before,report;
- try{({before,report}=await checkRegroup(ro,plan));}finally{ro.close();}
+ try{
+  if(command.mode==="check"){console.log("FBMN VPP regroup "+JSON.stringify(await inspectRegroup(ro,plan)));return;}
+  ({before,report}=await checkRegroup(ro,plan));
+ }finally{ro.close();}
  need(report.sourceSku===136&&report.families===52&&report.packs===135,"regroup_catalog_shape");
- if(command.mode==="check"){console.log("FBMN VPP regroup "+JSON.stringify({...report,written:false}));return;}
  need(/^[0-9]{1,20}$/.test(env.GITHUB_RUN_ID??""),"regroup_command");
  const backupName="fbmn-order-cat-backup-"+env.GITHUB_RUN_ID;
  const backup=await p.backup(backupName,source);
@@ -169,7 +236,7 @@ export async function runRegroup(env,command,{provider,platform,readToken,rechec
  need(equal(recheck(env),command),"regroup_command");
  const rw=createClient({url:URL,authToken:await p.jwt(DB,false)});
  try{
-  const result=await applyRegroup(rw,plan,fingerprint(before));
+  const result=await applyRegroup(rw,plan,fingerprint(before),VPP_MAP,new Date().toISOString(),receipt=>console.log("FBMN VPP prepared "+JSON.stringify({...receipt,backup:backupName,mapping:regroupDigest})));
   console.log("FBMN VPP regroup "+JSON.stringify({...result,written:true,backup:backupName}));
  }finally{rw.close();}
 }
