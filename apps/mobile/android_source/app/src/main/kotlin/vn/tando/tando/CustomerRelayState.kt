@@ -180,6 +180,34 @@ internal object CustomerRelayState {
             try { FirebaseMessaging.getInstance().isAutoInitEnabled=false } catch(_:Exception) { }
         }
     }
+    /**
+     * Explicit all-scope recovery: the previous push file may be unreadable.
+     * Never parse it or derive remote cleanup from untrusted metadata. Preserve
+     * the installation key so a later authenticated login can reconcile its
+     * remote revision normally. Invalidate all pending local work.
+     */
+    @Synchronized fun resetForRecovery(context:Context) {
+        require(allowed(context))
+        cleanup=null; pending=null; preparedToken=null; preparing=null; nonces.clear()
+        val bytes=CustomerRelayContract.inactiveSnapshot(UUID.randomUUID().toString())
+            .toByteArray(Charsets.UTF_8)
+        val target=file(context)
+        val out=target.startWrite()
+        try {
+            out.write(bytes)
+            out.fd.sync()
+        } catch(e:Exception) {
+            target.failWrite(out)
+            throw e
+        }
+        target.finishWrite(out)
+        // AtomicFile may log a failed rename/sync instead of throwing.
+        check(target.readFully().contentEquals(bytes)) { "Push recovery commit failed" }
+        NotificationManagerCompat.from(context).cancelAll()
+        if(FirebaseApp.getApps(context).isNotEmpty()) {
+            FirebaseMessaging.getInstance().isAutoInitEnabled=false
+        }
+    }
     @Synchronized fun takeRevoke(context:Context):Map<String,Any?>? {
         require(allowed(context)); val old=cleanup; cleanup=null
         if(old==null || old.until<=System.currentTimeMillis() || hasSession(context,old.state)) return null

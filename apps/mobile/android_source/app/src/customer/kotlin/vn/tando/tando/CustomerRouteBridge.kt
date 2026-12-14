@@ -119,7 +119,7 @@ internal class CustomerRouteBridge(private val activity: MainActivity, private v
         persistBytes(recoveryMarker)
         // Disable local push generation before dropping credentials. If any
         // step fails the marker remains and the selection UI stays locked.
-        PushState.invalidate(activity)
+        CustomerRelayState.resetForRecovery(activity)
         val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         for (name in Collections.list(keys.aliases()).filter { sessionAlias.matches(it) }) {
             keys.deleteEntry(name)
