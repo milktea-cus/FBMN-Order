@@ -70,6 +70,8 @@ export const catalogDigest=s=>hash(JSON.stringify(s));
 function media(row){
  const key=row.imageKey;
  const gallery=row.galleryKeys?row.galleryKeys.split("|"):[];
+ // Explicitly empty media is allowed; a gallery without a primary image is not.
+ if(key===""&&row.galleryKeys==="")return {imageKey:null,galleryJson:"[]"};
  need(typeof key==="string"&&MEDIA.exec(key)?.[0]===key&&gallery.length<=12&&
   gallery.every(k=>MEDIA.exec(k)?.[0]===k)&&new Set(gallery).size===gallery.length&&
   !gallery.includes(key),"payload_image");
@@ -79,7 +81,7 @@ function media(row){
 export async function verifyPayloadImages(payload,request=fetch){
  if(payload.format!==2)return;
  const keys=[...new Set(payload.rows.flatMap(row=>{
-  const m=media(row);return [m.imageKey,...JSON.parse(m.galleryJson)];
+  const m=media(row);return m.imageKey===null?[]:[m.imageKey,...JSON.parse(m.galleryJson)];
  }))];
  for(let i=0;i<keys.length;i+=8){
   await Promise.all(keys.slice(i,i+8).map(async key=>{
@@ -208,10 +210,10 @@ export function desired(payload,current,mode){
 }
 const pending=p=>Object.values(p.inserts).reduce((n,a)=>n+a.length,0);
 // A fully matching catalog is a verified no-op, even if an image is temporarily
-// unavailable. Any new row still requires the complete image gate before backup.
+// unavailable. Supplied media must pass the image gate before backup.
 export async function verifyPendingImages(payload,proposed,request=fetch){
  if(payload.format!==2||pending(proposed)===0)return "not_needed";
- await verifyPayloadImages(payload,request);return "verified";
+ await verifyPayloadImages(payload,request);return payload.rows.some(row=>row.imageKey!=="")?"verified":"not_needed";
 }
 const report=p=>({groups:p.groups,families:p.families,variants:p.variants,cartons:p.cartons,newRows:Object.values(p.inserts).reduce((n,a)=>n+a.length,0)});
 async function checkSchema(db,plan){need((await inspectBaseline(db,plan)).state==="INITIALIZED","schema_unverified");}
