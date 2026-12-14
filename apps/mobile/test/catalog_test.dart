@@ -457,7 +457,7 @@ void main() {
     expect(api.writes,hasLength(1));
     expect(api.detailReads,1);
     expect(find.textContaining('Đã tải dữ liệu mới'),findsOneWidget);
-    expect(tester.widget<IconButton>(clear).onPressed,isNull);
+    expect(tester.widget<IconButton>(find.byWidgetPredicate((w)=>w is IconButton&&w.tooltip=='Bỏ icon')).onPressed,isNull);
     await tester.tap(save);await tester.pumpAndSettle();
     expect(api.writes,hasLength(2));
     expect(api.writes.last.containsKey('iconKey'),isFalse);
