@@ -38,6 +38,11 @@ void _session(Object error, ValueChanged<AuthFailure> handler) {
   if (error is AuthFailure && error.invalidSession) handler(error);
 }
 
+const _customerFilters=<String,String>{
+  'ALL':'Tất cả','STALE':'Lâu chưa mua (>30 ngày)','NEVER':'Chưa từng mua',
+  'PENDING_PRICE':'Chờ duyệt xem giá','APPROVED_PRICE':'Đã duyệt xem giá',
+};
+
 class AdminCrmPanel extends StatefulWidget {
   const AdminCrmPanel({super.key,required this.client,required this.sessionError,required this.openOrder});
   final AdminOrderClient client;
@@ -104,36 +109,70 @@ class _AdminCrmPanelState extends State<AdminCrmPanel> with RetainedReads<AdminC
     if(orderId!=null){widget.openOrder(orderId);}
     else {await load(retain:true);}
   }
-  Future<void> selectStaff()async{
-    final picked=await pickStaffFilter(context,widget.client,widget.sessionError,staffFilter);
-    if(!mounted||picked==null)return;
+  String _staffLabel(String value)=>value==allStaff?'Tất cả nhân viên':
+    value==unassignedStaff?'Chưa phân công':'Đã lọc theo nhân viên';
+
+  Future<void> _applyFilters(String status,String staff)async{
     while(mounted&&_activeLoad!=null){await _activeLoad;}
     if(!mounted)return;
-    setState((){staffFilter=picked;customers=[];next=null;});await load();
+    if(widget.client.staff)staff=allStaff;
+    if(status==filter&&staff==staffFilter)return;
+    setState((){filter=status;staffFilter=staff;customers=[];next=null;pages=1;});
+    await load();
   }
+
+  Future<void> _pickFilters()async{
+    var status=filter,staff=staffFilter;
+    final picked=await showModalBottomSheet<({String status,String staff})>(
+      context:context,isScrollControlled:true,useSafeArea:true,
+      constraints:const BoxConstraints(maxWidth:640),
+      builder:(ctx)=>StatefulBuilder(builder:(ctx,update)=>CompactFilterSheet(
+        title:'Lọc khách hàng',
+        child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          DropdownButtonFormField<String>(key:ValueKey(status),initialValue:status,isExpanded:true,
+            decoration:const InputDecoration(labelText:'Trạng thái khách hàng'),
+            items:[for(final entry in _customerFilters.entries)DropdownMenuItem(
+              value:entry.key,child:Text(entry.value,maxLines:1,overflow:TextOverflow.ellipsis))],
+            onChanged:(v){if(v!=null)update(()=>status=v);}),
+          if(!widget.client.staff)...[
+            const SizedBox(height:12),
+            Text('Nhân viên phụ trách',style:Theme.of(ctx).textTheme.labelMedium),
+            OutlinedButton.icon(onPressed:()async{
+              final next=await pickStaffFilter(ctx,widget.client,widget.sessionError,staff);
+              if(ctx.mounted&&next!=null)update(()=>staff=next);
+            },icon:const Icon(Icons.groups_outlined),label:Text(_staffLabel(staff))),
+          ],
+        ]),
+        onReset:()=>update((){status='ALL';staff=allStaff;}),
+        onApply:()=>Navigator.pop(ctx,(status:status,staff:staff)),
+      )));
+    if(mounted&&picked!=null)await _applyFilters(picked.status,picked.staff);
+  }
+
   Future<void> addCustomer()async{
     final result=await editManualCustomer(context,widget.client,widget.sessionError);
     if(mounted&&result!=null)await load(retain:true);
   }
   @override
-  Widget build(BuildContext context)=>RefreshIndicator(onRefresh:refresh,child:ListView(
-    padding:const EdgeInsets.all(12),physics:const AlwaysScrollableScrollPhysics(),children:[
-      if(!widget.client.staff) FilledButton.icon(onPressed:busy?null:addCustomer,icon:const Icon(Icons.person_add),label:const Text('Thêm khách hàng')),
-      const SizedBox(height:12),
-      TextField(controller:query,enabled:!busy,maxLength:100,onSubmitted:(_)=>load(),
-        decoration:InputDecoration(labelText:'Tìm khách hàng',counterText:'',
+  Widget build(BuildContext context)=>Column(children:[
+    Padding(padding:const EdgeInsets.fromLTRB(12,8,12,4),child:Column(children:[
+      CompactAdminToolbar(search:TextField(controller:query,enabled:!busy,maxLength:100,
+        textInputAction:TextInputAction.search,onSubmitted:(_)=>load(),
+        decoration:InputDecoration(labelText:'Tìm khách',counterText:'',isDense:true,
+          contentPadding:const EdgeInsets.symmetric(horizontal:10,vertical:14),
           suffixIcon:IconButton(tooltip:'Tìm khách hàng',onPressed:busy?null:()=>load(),icon:const Icon(Icons.search)))),
-      const SizedBox(height:12),
-      DropdownButtonFormField<String>(key:ValueKey(filter),initialValue:filter,isExpanded:true,decoration:const InputDecoration(labelText:'Lọc khách hàng'),
-        items:const [
-          DropdownMenuItem(value:'ALL',child:Text('Tất cả')),
-          DropdownMenuItem(value:'STALE',child:Text('Lâu chưa mua (>30 ngày)',maxLines:1,overflow:TextOverflow.ellipsis)),
-          DropdownMenuItem(value:'NEVER',child:Text('Chưa từng mua')),
-          DropdownMenuItem(value:'PENDING_PRICE',child:Text('Chờ duyệt xem giá')),
-          DropdownMenuItem(value:'APPROVED_PRICE',child:Text('Đã duyệt xem giá')),
-        ],onChanged:busy?null:(v){if(v!=null){setState(()=>filter=v);load();}}),
-      if(!widget.client.staff) OutlinedButton.icon(onPressed:busy?null:selectStaff,icon:const Icon(Icons.groups_outlined),
-        label:Text(staffFilter==allStaff?'Nhân viên: Tất cả':staffFilter==unassignedStaff?'Chưa phân công':'Đã lọc theo nhân viên')),
+        actions:[
+          CompactAdminAction(label:'Lọc khách hàng',icon:Icons.tune,
+            active:filter!='ALL'||staffFilter!=allStaff,onPressed:busy?null:_pickFilters),
+          if(!widget.client.staff)CompactAdminAction(label:'Thêm khách hàng',icon:Icons.person_add_alt_1,
+            primary:true,onPressed:busy?null:addCustomer),
+        ]),
+      if(filter!='ALL'||staffFilter!=allStaff)CompactFilterSummary(
+        label:[if(filter!='ALL')_customerFilters[filter]!,if(staffFilter!=allStaff)_staffLabel(staffFilter)].join(' · '),
+        onClear:busy?null:()=>_applyFilters('ALL',allStaff)),
+    ])),
+    Expanded(child:RefreshIndicator(onRefresh:refresh,child:ListView(
+    padding:const EdgeInsets.fromLTRB(12,4,12,12),physics:const AlwaysScrollableScrollPhysics(),children:[
       if(busy)const LinearProgressIndicator(),
       _error(error),
       if(!busy&&error==null&&customers.isEmpty)const Padding(padding:EdgeInsets.all(16),child:Text('Không có khách hàng.')),
@@ -165,7 +204,7 @@ class _AdminCrmPanelState extends State<AdminCrmPanel> with RetainedReads<AdminC
       if(next!=null)TextButton(onPressed:busy?null:()=>load(more:true),child:const Text('Xem thêm')),
       TextButton.icon(onPressed:busy?null:refresh,icon:const Icon(Icons.refresh),label:const Text('Tải lại')),
     ],
-  ));
+  ))) ]);
 }
 
 class _CustomerPage extends StatefulWidget{

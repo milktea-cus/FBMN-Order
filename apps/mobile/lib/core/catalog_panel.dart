@@ -328,10 +328,10 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
       final detail = product;
       await showProductSheet(context, product: detail, onAdd: widget.onAdd!,
           onDraft: _offline==null||_manager?.canViewPrice==false?null:(items)=>_saveDraft(detail,items), draftOnly:draftOnly,
-          sessionError: widget.sessionError);
+          customerLayout:!widget.admin,sessionError: widget.sessionError);
     } else {
       final detail = product;
-      await showProductSheet(context, product: detail, sessionError: widget.sessionError);
+      await showProductSheet(context, product: detail,customerLayout:!widget.admin, sessionError: widget.sessionError);
     }
   }
 
@@ -491,9 +491,96 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
     ));
   }
 
+  String _groupLabel(Map<String,dynamic> g)=>
+    '${g['code']==null?'':'${g['code']} · '}${asText(g['name'])}${g['active']==false?' (Ngừng bán)':''}';
+
+  Future<void> _pickAdminGroup() async {
+    var draft=_visibleGroup;
+    final groups=_visibleGroups.toList(growable:false);
+    final picked=await showModalBottomSheet<String>(context:context,isScrollControlled:true,
+      useSafeArea:true,constraints:const BoxConstraints(maxWidth:640),
+      builder:(ctx)=>StatefulBuilder(builder:(ctx,update)=>CompactFilterSheet(
+        title:'Lọc sản phẩm',
+        child:DropdownButtonFormField<String>(key:ValueKey(draft),initialValue:draft,isExpanded:true,
+          decoration:const InputDecoration(labelText:'Danh mục'),
+          items:[
+            const DropdownMenuItem(value:'',child:Text('Tất cả')),
+            for(final g in groups)DropdownMenuItem(value:itemId(g),child:Text(_groupLabel(g),
+              maxLines:1,overflow:TextOverflow.ellipsis)),
+          ],
+          onChanged:(v){if(v!=null)update(()=>draft=v);}),
+        onReset:()=>update(()=>draft=''),
+        onApply:()=>Navigator.pop(ctx,draft),
+      )));
+    if(!mounted||picked==null||picked==_visibleGroup)return;
+    if(picked.isNotEmpty&&!_visibleGroups.any((g)=>itemId(g)==picked))return;
+    _changeGroup(picked.isEmpty?null:picked);
+  }
+
+  void _changeLine(String? line){
+    if(_line==line)return;
+    setState((){_line=line;_group=null;_products=[];_next=null;_pages=1;});
+    _queueSearch(immediate:true);
+  }
+
+  Widget _adminControls(BuildContext context){
+    final scheme=Theme.of(context).colorScheme;
+    final selected=_visibleGroups.where((g)=>itemId(g)==_visibleGroup).firstOrNull;
+    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      CompactAdminToolbar(
+        search:CatalogSearchField(controller:_query,enabled:!_busy||_reading,compact:true,
+          onChanged:(_)=>_queueSearch(),onSubmit:()=>_queueSearch(immediate:true)),
+        actions:[
+          CompactAdminAction(label:'Lọc sản phẩm',icon:Icons.tune,active:selected!=null,
+            onPressed:_busy?null:_pickAdminGroup),
+          if(!widget.readOnly)...[
+            CompactAdminAction(label:'Thêm sản phẩm',icon:Icons.add,primary:true,
+              onPressed:_busy?null:()=>_editProduct(null)),
+            SizedBox.square(dimension:48,child:PopupMenuButton<String>(
+              tooltip:'Thao tác sản phẩm',enabled:!_busy,icon:const Icon(Icons.more_vert),
+              onSelected:(value){
+                if(!mounted||_busy||widget.readOnly)return;
+                if(value=='addGroup'){unawaited(_editGroup(null));}
+                else if(value=='editGroup'){
+                  final group=_visibleGroups.where((g)=>itemId(g)==_visibleGroup).firstOrNull;
+                  if(group!=null)unawaited(_editGroup(group));
+                }else if(value=='importCatalog'){unawaited(_importPrices(catalog:true));}
+                else if(value=='importPrices'){unawaited(_importPrices());}
+              },
+              itemBuilder:(_)=>[
+                const PopupMenuItem(value:'addGroup',child:Text('Thêm danh mục')),
+                PopupMenuItem(value:'editGroup',enabled:selected!=null,child:const Text('Sửa danh mục đang chọn')),
+                const PopupMenuDivider(),
+                const PopupMenuItem(value:'importCatalog',child:Text('Nhập danh mục Excel (CSV)')),
+                const PopupMenuItem(value:'importPrices',child:Text('Nhập bảng giá')),
+              ],
+            )),
+          ],
+        ]),
+      if(_groups.any((g)=>g['line']!=null))...[
+        const SizedBox(height:4),
+        DecoratedBox(decoration:BoxDecoration(color:scheme.surfaceContainerHighest,
+          borderRadius:BorderRadius.circular(10)),child:Row(children:[
+          for(final entry in const <String?,String>{null:'Tất cả','NOTEBOOK':'Tập Vở','STATIONERY':'VPP'}.entries)
+            Expanded(child:Semantics(selected:_line==entry.key,child:TextButton(
+              onPressed:_busy?null:()=>_changeLine(entry.key),
+              style:TextButton.styleFrom(
+                foregroundColor:_line==entry.key?scheme.onPrimary:scheme.onSurfaceVariant,
+                backgroundColor:_line==entry.key?scheme.primary:Colors.transparent,
+                minimumSize:const Size(0,38),padding:const EdgeInsets.symmetric(horizontal:4,vertical:6),
+                tapTargetSize:MaterialTapTargetSize.padded,
+                shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10))),
+              child:Text(entry.value,maxLines:2,overflow:TextOverflow.ellipsis,textAlign:TextAlign.center)))),
+        ])),
+      ],
+      if(selected!=null)CompactFilterSummary(label:_groupLabel(selected),
+        onClear:_busy?null:()=>_changeGroup(null)),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) => Column(children: [
-    Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), child: Column(children: [
+    Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), child: widget.admin?_adminControls(context):Column(children: [
       if(_groups.any((g)=>g['line']!=null)) Wrap(spacing:8,children:[
         for(final line in const <String?,String>{null:'Tất cả','NOTEBOOK':'Tập Vở','STATIONERY':'VPP'}.entries)
           ChoiceChip(label:Text(line.value),selected:_line==line.key,onSelected:_busy?null:(_){
@@ -502,19 +589,6 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
           }),
       ]),
       _catalogFilters(context),
-      if(widget.admin&&!widget.readOnly&&_visibleGroup.isNotEmpty)
-        Align(alignment: Alignment.centerRight, child: Tooltip(message: 'Sửa danh mục',
-          child: TextButton.icon(
-            onPressed: _busy ? null : () => _editGroup(_groups.firstWhere((g) => itemId(g) == _group)),
-            icon: const Icon(Icons.edit_outlined, size: 18),
-            label: const Text('Sửa danh mục')))),
-      if(widget.admin&&!widget.readOnly)Padding(padding:const EdgeInsets.only(top:6),child:CompactCatalogActions(
-        addProduct:_busy?null:()=>_editProduct(null),
-        addGroup:_busy?null:()=>_editGroup(null),
-        importPrices:_busy?null:_importPrices,
-      )),
-      if(widget.admin&&!widget.readOnly) Align(alignment:Alignment.centerRight,child:TextButton.icon(
-        onPressed:_busy?null:()=>_importPrices(catalog:true),icon:const Icon(Icons.upload_file),label:const Text('Nhập danh mục Excel (CSV)'))),
     ])),
     if (_offline!=null)
       const Padding(padding:EdgeInsets.symmetric(horizontal:12,vertical:4),
@@ -920,6 +994,7 @@ Future<void> showProductSheet(BuildContext context, {
   Future<void> Function(List<Map<String,Object?>>)? onAdd,
   Future<void> Function(List<Map<String,Object?>>)? onDraft,
   bool draftOnly=false,
+  bool customerLayout=true,
 }) => showModalBottomSheet<void>(
   context:context,isScrollControlled:true,useSafeArea:true,
   isDismissible:false,enableDrag:false,
@@ -929,7 +1004,7 @@ Future<void> showProductSheet(BuildContext context, {
     shouldCloseOnMinExtent:false,
     builder:(_,controller)=>ProductCartDialog(product:product,onAdd:onAdd,
       onDraft:onDraft,draftOnly:draftOnly,sessionError:sessionError,
-      scrollController:controller),
+      customerLayout:customerLayout,scrollController:controller),
   ),
 );
 
@@ -944,13 +1019,58 @@ List<String> productGallery(Map<String,dynamic> source) {
   }.toList(growable:false);
 }
 
+/// The keyed gallery owns its page position. Changing the theme replaces it
+/// instead of briefly reusing an old cover or restoring the old page index.
+class _CustomerCoverGallery extends StatefulWidget {
+  const _CustomerCoverGallery({super.key,required this.images,required this.portrait});
+  final List<String> images;
+  final bool portrait;
+  @override
+  State<_CustomerCoverGallery> createState()=>_CustomerCoverGalleryState();
+}
+class _CustomerCoverGalleryState extends State<_CustomerCoverGallery>{
+  final _pages=PageController(keepPage:false);
+  int _index=0;
+  @override
+  void dispose(){_pages.dispose();super.dispose();}
+  Future<void> _zoom(String image) async {
+    await showDialog<void>(context:context,useSafeArea:true,builder:(ctx)=>Dialog.fullscreen(
+      child:Scaffold(appBar:AppBar(leading:const CloseButton(),title:const Text('Ảnh sản phẩm')),
+        body:LayoutBuilder(builder:(ctx,constraints)=>InteractiveViewer(
+          minScale:1,maxScale:4,
+          child:SizedBox(width:constraints.maxWidth,height:constraints.maxHeight,
+            child:CatalogImage(imageKey:image,size:constraints.maxWidth)),
+        ))),
+    ));
+  }
+  @override
+  Widget build(BuildContext context)=>Column(mainAxisSize:MainAxisSize.min,children:[
+    AspectRatio(aspectRatio:widget.portrait?3/4:1,child:LayoutBuilder(builder:(ctx,constraints)=>
+      ClipRRect(borderRadius:BorderRadius.circular(12),child:ColoredBox(
+        color:Theme.of(context).colorScheme.surfaceContainerLow,
+        child:PageView.builder(controller:_pages,onPageChanged:(i)=>setState(()=>_index=i),
+          itemCount:widget.images.isEmpty?1:widget.images.length,itemBuilder:(_,i){
+            final key=widget.images.isEmpty?null:widget.images[i];
+            final image=CatalogImage(key:ValueKey('theme-preview-$i'),imageKey:key,size:constraints.maxWidth);
+            if(key==null||!CatalogImages.canDisplayAt(context,key))return image;
+            return Semantics(button:true,label:'Xem ảnh sản phẩm toàn màn hình',
+              child:GestureDetector(onTap:()=>_zoom(key),child:image));
+          }),
+      )),
+    )),
+    if(widget.images.length>1)Padding(padding:const EdgeInsets.only(top:4),child:Text(
+      '${_index+1} / ${widget.images.length} · Vuốt ngang',textAlign:TextAlign.center,
+      style:Theme.of(context).textTheme.bodySmall)),
+  ]);
+}
+
 class ProductCartDialog extends StatefulWidget {
   const ProductCartDialog({super.key, required this.product, this.onAdd, required this.sessionError,
-    this.onDraft,this.draftOnly=false,this.scrollController});
+    this.onDraft,this.draftOnly=false,this.scrollController,this.customerLayout=true});
   final Map<String,dynamic> product;
   final Future<void> Function(List<Map<String,Object?>>)? onAdd;
   final Future<void> Function(List<Map<String,Object?>>)? onDraft;
-  final bool draftOnly;
+  final bool draftOnly,customerLayout;
   final ValueChanged<AuthFailure> sessionError;
   final ScrollController? scrollController;
   @override
@@ -1013,6 +1133,86 @@ class _ProductCartDialogState extends State<ProductCartDialog> {
     (itemId({'id':pack['productId']}),null),
     '${pack['unit']} · ${pack['sku']}',pack['priceVnd'],unit:asText(pack['unit']),
     packNote:packNote(pack));
+  Future<void> _pickTheme(List<Map<String,dynamic>> options,String? current)async{
+    final picked=await showModalBottomSheet<String>(context:context,isScrollControlled:true,useSafeArea:true,
+      constraints:const BoxConstraints(maxWidth:640),builder:(ctx)=>FractionallySizedBox(heightFactor:.65,
+        child:SafeArea(top:false,child:Column(children:[
+          Padding(padding:const EdgeInsets.fromLTRB(16,8,8,4),child:Row(children:[
+            Expanded(child:Text('Chọn chủ đề',style:Theme.of(ctx).textTheme.titleLarge)),
+            IconButton(tooltip:'Đóng chủ đề',onPressed:()=>Navigator.pop(ctx),icon:const Icon(Icons.close)),
+          ])),
+          Expanded(child:ListView.builder(itemCount:options.length,itemBuilder:(ctx,i){
+            final option=options[i],id=itemId(option),images=productGallery(option);
+            return ListTile(key:ValueKey('theme-$id'),selected:id==current,
+              leading:SizedBox(width:36,height:48,child:CatalogImage(
+                imageKey:images.firstOrNull,size:36)),
+              title:Text(themeName(option)),
+              subtitle:images.isEmpty?null:Text('${images.length} ảnh'),
+              trailing:id==current?const Icon(Icons.check_circle_outline):null,
+              onTap:()=>Navigator.pop(ctx,id));
+          })),
+        ]))));
+    if(mounted&&!busy&&picked!=null)setState(()=>selectedTheme=picked);
+  }
+
+  Widget _customerPreview(Map<String,dynamic> p,List<Map<String,dynamic>> options,
+      Map<String,dynamic>? selected,List<String> keys,List<Map<String,dynamic>> selectedPacks){
+    final theme=Theme.of(context),source=variants?(selected??<String,dynamic>{}):p;
+    final unit=asText(p['unit']),sku=asText(source['sku']),code=asText(p['groupCode']);
+    final retail=catalogRetailOrderable(p,selected);
+    final price=retail?source['priceVnd']:source['unitPriceVnd'];
+    final hasPrice=price is int||selectedPacks.any((pack)=>pack['priceVnd'] is int);
+    final gallery=_CustomerCoverGallery(key:ValueKey('gallery-${selected?['id']??'base'}'),
+      images:keys,portrait:p['productLine']!='STATIONERY');
+    Widget priceLine(String label,Object? value,{bool primary=false})=>Padding(
+      padding:const EdgeInsets.only(top:8),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text(label,style:theme.textTheme.bodySmall),
+        Text(money(value),style:primary?catalogPriceStyle(context,base:theme.textTheme.titleMedium):
+          theme.textTheme.titleSmall?.copyWith(fontWeight:FontWeight.w600)),
+      ]));
+    final info=Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      if(code.isNotEmpty)Text(code,style:theme.textTheme.labelMedium),
+      Text(asText(p['name']),key:const ValueKey('product-preview-name'),style:theme.textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w700)),
+      if(sku.isNotEmpty&&!internalCatalogSku(sku))Text('Mã: $sku',style:theme.textTheme.bodySmall),
+      if(selected!=null)...[
+        const SizedBox(height:8),
+        Text('Chủ đề',style:theme.textTheme.labelMedium),
+        OutlinedButton(key:const ValueKey('theme-selector'),onPressed:busy?null:()=>_pickTheme(options,itemId(selected)),
+          style:OutlinedButton.styleFrom(padding:const EdgeInsets.symmetric(horizontal:8,vertical:6),
+            minimumSize:const Size(0,48),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10))),
+          child:Row(children:[
+            Expanded(child:Text(themeName(selected),maxLines:2,overflow:TextOverflow.ellipsis)),
+            const Icon(Icons.expand_more,size:18),
+          ])),
+      ],
+      if(price is int)priceLine(retail?'Giá / $unit':'Giá tham khảo / $unit',price,primary:retail),
+      for(final pack in selectedPacks)...[
+        if(pack['priceVnd'] is int)priceLine('Giá ${asText(pack['unit']).toLowerCase()}',pack['priceVnd'],primary:true),
+        catalogPackHint(context,packNote(pack)),
+      ],
+      if(!hasPrice)Padding(padding:const EdgeInsets.only(top:8),child:Text(
+        widget.draftOnly?'Giá khi kết nối':'Chờ duyệt xem giá',style:theme.textTheme.bodySmall)),
+      if(p['productLine']=='NOTEBOOK')Padding(padding:const EdgeInsets.only(top:6),
+        child:Text('Chỉ đặt theo thùng',style:theme.textTheme.labelMedium)),
+      if(selectedPacks.isEmpty&&catalogPackNote(p,selected?['sku']).isNotEmpty)
+        catalogPackHint(context,catalogPackNote(p,selected?['sku'])),
+      if(widget.draftOnly)const Text('Mất kết nối · Giá khi kết nối lại.'),
+    ]);
+    return LayoutBuilder(builder:(ctx,constraints){
+      final scale=MediaQuery.textScalerOf(ctx).scale(14)/14;
+      if(constraints.maxWidth<280||scale>1.5){
+        return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          Center(child:SizedBox(width:constraints.maxWidth.clamp(0.0,300.0).toDouble(),child:gallery)),
+          const SizedBox(height:12),info,
+        ]);
+      }
+      final coverFlex=constraints.maxWidth<310?60:57;
+      return Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Expanded(flex:coverFlex,child:gallery),const SizedBox(width:12),Expanded(flex:100-coverFlex,child:info),
+      ]);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.product;
@@ -1026,11 +1226,23 @@ class _ProductCartDialogState extends State<ProductCartDialog> {
     return PopScope(canPop: !busy, child: SafeArea(top:false,child: Column(
       children:[
         Expanded(child:SingleChildScrollView(controller:widget.scrollController,
-          padding:const EdgeInsets.fromLTRB(16,8,16,16),child:Column(
+          padding:EdgeInsets.fromLTRB(widget.customerLayout?12:16,8,widget.customerLayout?12:16,16),child:Column(
           crossAxisAlignment:CrossAxisAlignment.start,children:[
             Center(child:Container(width:36,height:4,margin:const EdgeInsets.only(bottom:12),
               decoration:BoxDecoration(color:Theme.of(context).colorScheme.outlineVariant,
                 borderRadius:BorderRadius.circular(2)))),
+            if(widget.customerLayout)...[
+              _customerPreview(p,options,selected,keys,selectedPacks),
+              if(catalogDescription(p).isNotEmpty)ExpansionTile(
+                tilePadding:EdgeInsets.zero,childrenPadding:const EdgeInsets.only(bottom:8),
+                title:const Text('Thông tin sản phẩm'),
+                expandedCrossAxisAlignment:CrossAxisAlignment.start,
+                children:[Align(alignment:Alignment.centerLeft,child:Text(catalogDescription(p)))],
+              ),
+              const Divider(),
+              Text(canOrder||canDraft?'Chọn số lượng đặt hàng':'Quy cách sản phẩm',style:Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height:8),
+            ]else...[
             Text(asText(p['name']),style:Theme.of(context).textTheme.titleLarge),
             const SizedBox(height:8),
             Center(child:SizedBox(width:168,child:AspectRatio(aspectRatio:3/4,
@@ -1055,6 +1267,7 @@ class _ProductCartDialogState extends State<ProductCartDialog> {
               catalogPackHint(context,catalogPackNote(p,selected?['sku'])),
             if(catalogDescription(p).isNotEmpty)Text(catalogDescription(p)),
             const Divider(),
+            ],
             if(variants)...[
               for(final v in options)...[
                 Text('Chủ đề: ${themeName(v)}',style:Theme.of(context).textTheme.titleMedium),

@@ -100,16 +100,14 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(ui, null);
   });
-  testWidgets('catalog filters share a 70/30 row and truncate long names in all three modes', (tester) async {
+  testWidgets('customer catalog filters retain a 70/30 row and truncate long names in both modes', (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 720));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     const longName = 'Danh mục sản phẩm có tên rất dài để thử thu gọn';
-    for (final (admin, quick) in [(false,false), (false,true), (true,false)]) {
-      final AuthApi api = admin
-        ? (AdminCatalogFixture()..groups.add({'id':'g','name':longName,'active':true}))
-        : LongGroupCatalogFixture(longName);
+    for (final quick in [false,true]) {
+      final api=LongGroupCatalogFixture(longName);
       await tester.pumpWidget(MaterialApp(home: Scaffold(body: CatalogPanel(
-        admin: admin, quick: quick, api: api, token: 'fixture.signed',
+        admin:false, quick: quick, api: api, token: 'fixture.signed',
         initialGroupId: 'g', sessionError: (_) => fail('unexpected auth failure')))));
       await tester.pumpAndSettle();
       final search = find.byType(CatalogSearchField);
@@ -123,7 +121,6 @@ void main() {
       final label = tester.widget<Text>(find.text(longName));
       expect(label.maxLines, 1);
       expect(label.overflow, TextOverflow.ellipsis);
-      if (admin) expect(find.byTooltip('Sửa danh mục'), findsOneWidget);
       await tester.tap(category);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Tất cả').last);
@@ -133,6 +130,48 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     }
+  });
+
+  testWidgets('admin toolbar fits a narrow phone, filters on apply only and hides owner actions for staff',(tester)async{
+    await tester.binding.setSurfaceSize(const Size(320,720));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    const name='Danh mục có tên rất dài để kiểm tra bố cục';
+    final api=AdminCatalogFixture()..groups.add({'id':'g','name':name,'active':true,'line':'NOTEBOOK'});
+    Widget page(bool staff)=>MaterialApp(home:Scaffold(body:CatalogPanel(key:ValueKey(staff),
+      admin:true,readOnly:staff,api:api,token:'fixture.signed',initialGroupId:'g',
+      sessionError:(_)=>fail('unexpected auth failure'))));
+    await tester.pumpWidget(page(false));await tester.pumpAndSettle();
+    final search=find.byType(CatalogSearchField),filter=find.byTooltip('Lọc sản phẩm'),
+      create=find.byTooltip('Thêm sản phẩm'),menu=find.byTooltip('Thao tác sản phẩm');
+    expect(find.byType(DropdownButtonFormField<String>),findsNothing);
+    for(final action in [filter,create,menu]){
+      expect(tester.getCenter(action).dy,closeTo(tester.getCenter(search).dy,1));
+      expect(tester.getSize(action).width,greaterThanOrEqualTo(48));
+    }
+    expect(find.text(name),findsOneWidget);
+    await tester.tap(filter);await tester.pumpAndSettle();
+    final category=find.byType(DropdownButtonFormField<String>);
+    expect(tester.widget<DropdownButtonFormField<String>>(category).initialValue,'g');
+    await tester.tap(find.text('Đặt lại'));await tester.pumpAndSettle();
+    expect(tester.widget<DropdownButtonFormField<String>>(category).initialValue,'');
+    await tester.tap(find.byTooltip('Đóng bộ lọc'));await tester.pumpAndSettle();
+    expect(find.text(name),findsOneWidget);
+    await tester.tap(menu);await tester.pumpAndSettle();
+    expect(find.text('Thêm danh mục'),findsOneWidget);
+    expect(find.text('Sửa danh mục đang chọn'),findsOneWidget);
+    expect(find.text('Nhập danh mục Excel (CSV)'),findsOneWidget);
+    expect(find.text('Nhập bảng giá'),findsOneWidget);
+    await tester.tapAt(const Offset(4,4));await tester.pumpAndSettle();
+    await tester.tap(filter);await tester.pumpAndSettle();
+    await tester.tap(find.text('Đặt lại'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Áp dụng'));await tester.pumpAndSettle();
+    expect(find.byTooltip('Xóa bộ lọc'),findsNothing);
+    await tester.tap(filter);await tester.pumpAndSettle();
+    expect(tester.widget<DropdownButtonFormField<String>>(category).initialValue,'');
+    await tester.tap(find.byTooltip('Đóng bộ lọc'));await tester.pumpAndSettle();
+    await tester.pumpWidget(page(true));await tester.pumpAndSettle();
+    expect(filter,findsOneWidget);expect(create,findsNothing);expect(menu,findsNothing);
+    expect(tester.takeException(),isNull);
   });
 
   testWidgets('customer typed search still works when the index is unavailable', (tester) async {
@@ -301,9 +340,12 @@ void main() {
     await tester.ensureVisible(find.text('Siro trái cây'));
     await tester.tap(find.text('Siro trái cây'));
     await tester.pumpAndSettle();
+    final description=find.text('Thông tin sản phẩm');
+    await tester.ensureVisible(description);
+    await tester.tap(description);await tester.pumpAndSettle();
     expect(find.text('Mô tả mẫu'), findsOneWidget);
     expect(find.text('Dâu'), findsOneWidget);
-    expect(find.text('Đào'), findsOneWidget);
+    expect(find.text('Chủ đề: Đào'), findsOneWidget);
     expect(find.text('95.000đ / Chai'), findsOneWidget);
     expect(find.text('110.000đ / Chai'), findsOneWidget);
     expect(find.text('Đóng'), findsOneWidget);
@@ -314,7 +356,7 @@ void main() {
       admin:true,api:api,token:'fixture.signed',sessionError:(_)=>fail('unexpected auth failure'),
     ))));
     await tester.pumpAndSettle();
-    final addProduct=find.text('Thêm SP');
+    final addProduct=find.byTooltip('Thêm sản phẩm');
     expect(addProduct,findsOneWidget);
     await tester.tap(addProduct);
     await tester.pumpAndSettle();
@@ -404,7 +446,9 @@ void main() {
     expect(find.byType(AlertDialog),findsNothing);
   });
 
-  testWidgets('theme preview never falls back to another theme, gallery is portrait',(tester)async{
+  testWidgets('theme preview is large on the left, resets gallery and never borrows another cover',(tester)async{
+    await tester.binding.setSurfaceSize(const Size(390,820));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
     const first='550e8400-e29b-41d4-a716-446655440000.jpg';
     const second='550e8400-e29b-41d4-a716-446655440001.jpg';
     const third='550e8400-e29b-41d4-a716-446655440002.jpg';
@@ -420,15 +464,26 @@ void main() {
     final preview=find.byKey(const ValueKey('theme-preview-0'));
     expect(tester.widget<CatalogImage>(preview).imageKey,first);
     expect(tester.getSize(preview).height,closeTo(tester.getSize(preview).width*4/3,1));
-    expect(find.text('2 ảnh · Vuốt ngang để xem'),findsOneWidget);
-    await tester.drag(preview,const Offset(-200,0));await tester.pumpAndSettle();
+    expect(tester.getSize(preview).width,greaterThan(168));
+    expect(tester.getRect(preview).right,lessThan(tester.getRect(find.byKey(const ValueKey('product-preview-name'))).left));
+    expect(find.text('1 / 2 · Vuốt ngang'),findsOneWidget);
+    await tester.drag(preview,const Offset(-180,0));await tester.pumpAndSettle();
     expect(tester.widget<CatalogImage>(find.byKey(const ValueKey('theme-preview-1'))).imageKey,second);
-    final b=find.byKey(const ValueKey('theme-b'));
-    await tester.ensureVisible(b);await tester.tap(b);await tester.pumpAndSettle();
+    expect(find.text('2 / 2 · Vuốt ngang'),findsOneWidget);
+    final selector=find.byKey(const ValueKey('theme-selector'));
+    Future<void> choose(String id)async{
+      await tester.ensureVisible(selector);await tester.tap(selector);await tester.pumpAndSettle();
+      final option=find.byKey(ValueKey('theme-$id'));
+      await tester.ensureVisible(option);await tester.tap(option);await tester.pumpAndSettle();
+    }
+    await choose('b');
     expect(tester.widget<CatalogImage>(preview).imageKey,third);
-    final c=find.byKey(const ValueKey('theme-c'));
-    await tester.ensureVisible(c);await tester.tap(c);await tester.pumpAndSettle();
+    expect(find.text('110.000đ'),findsOneWidget);
+    await choose('c');
     expect(tester.widget<CatalogImage>(preview).imageKey,isNull);
+    await choose('a');
+    expect(tester.widget<CatalogImage>(preview).imageKey,first);
+    expect(find.text('1 / 2 · Vuốt ngang'),findsOneWidget);
     expect(tester.takeException(),isNull);
   });
 
@@ -487,6 +542,9 @@ void main() {
     await tester.ensureVisible(plus.first);
     await tester.tap(plus.first);
     await tester.pumpAndSettle();
+    final selector=find.byKey(const ValueKey('theme-selector'));
+    await tester.ensureVisible(selector);await tester.tap(selector);await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('theme-b')));await tester.pumpAndSettle();
     await tester.ensureVisible(plus.last);
     await tester.tap(plus.last);
     await tester.pumpAndSettle();
