@@ -329,7 +329,8 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
 
   Future<void> _editGroup(Map<String, dynamic>? group) async {
     final saved = await showDialog<Map<String,dynamic>>(context: context, barrierDismissible: false, builder: (_) =>
-      _GroupEditor(group: group, call: _call, sessionError: widget.sessionError));
+      _GroupEditor(group: group, call: _call, sessionError: widget.sessionError,
+        api:widget.api,token:widget.token,imagesEnabled:supportsNativeAuth(widget.api)));
     if (mounted && saved != null) {
       tandoToast(context, 'Đã lưu danh mục.');
       await _load(retain:true);
@@ -473,9 +474,8 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
           items: [
             const DropdownMenuItem(value: '', child: Text('Tất cả',
               maxLines: 1, overflow: TextOverflow.ellipsis)),
-            for (final g in _visibleGroups) DropdownMenuItem(value: itemId(g), child: Text(
-              '${g['code']==null?'':'${g['code']} · '}${asText(g['name'])}${g['active'] == false ? ' (Ngừng bán)' : ''}',
-              maxLines: 1, overflow: TextOverflow.ellipsis)),
+            for (final g in _visibleGroups) DropdownMenuItem(value: itemId(g), child: CategoryLabel(
+              label:_groupLabel(g),iconKey:g['iconKey'],line:g['line'])),
           ],
           onChanged: _busy ? null : (value) => _changeGroup(value == '' ? null : value),
         )),
@@ -497,8 +497,8 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
           decoration:const InputDecoration(labelText:'Danh mục'),
           items:[
             const DropdownMenuItem(value:'',child:Text('Tất cả')),
-            for(final g in groups)DropdownMenuItem(value:itemId(g),child:Text(_groupLabel(g),
-              maxLines:1,overflow:TextOverflow.ellipsis)),
+            for(final g in groups)DropdownMenuItem(value:itemId(g),child:CategoryLabel(
+              label:_groupLabel(g),iconKey:g['iconKey'],line:g['line'])),
           ],
           onChanged:(v){if(v!=null)update(()=>draft=v);}),
         onReset:()=>update(()=>draft=''),
@@ -627,10 +627,14 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
 }
 
 class _GroupEditor extends StatefulWidget {
-  const _GroupEditor({required this.group, required this.call, required this.sessionError});
+  const _GroupEditor({required this.group, required this.call, required this.sessionError,
+    required this.api,required this.token,required this.imagesEnabled});
   final Map<String, dynamic>? group;
   final CatalogCall call;
   final ValueChanged<AuthFailure> sessionError;
+  final AuthApi api;
+  final String token;
+  final bool imagesEnabled;
   @override
   State<_GroupEditor> createState() => _GroupEditorState();
 }
@@ -640,7 +644,22 @@ class _GroupEditorState extends State<_GroupEditor> {
   late String? _line = widget.group?['line'] as String?;
   late final _sort = TextEditingController(text: asText(widget.group?['sortOrder'] ?? 0));
   late bool _active = widget.group?['active'] != false;
+  late final String? _expectedIcon=CatalogImages.valid(widget.group?['iconKey'])?widget.group!['iconKey'] as String:null;
+  late String? _iconKey=_expectedIcon;
   bool _busy = false;
+  Future<void> _pickIcon() async {
+    if(_busy||!widget.imagesEnabled)return;
+    setState(()=>_busy=true);
+    try{
+      final key=await CatalogImages.pickLogoAndUpload(widget.api,widget.token);
+      if(mounted&&key!=null)setState(()=>_iconKey=key);
+    }catch(error){
+      if(mounted)tandoToast(context,authMessage(error),error:true);
+      if(error is AuthFailure&&error.invalidSession)widget.sessionError(error);
+    }finally{
+      if(mounted)setState(()=>_busy=false);
+    }
+  }
   @override
   void dispose() { _name.dispose(); _code.dispose(); _sort.dispose(); super.dispose(); }
   Future<void> _save() async {
@@ -655,6 +674,8 @@ class _GroupEditorState extends State<_GroupEditor> {
       final reply = await widget.call(existing == null ? 'groups' : 'groups/${itemId(existing)}',
         method: existing == null ? 'POST' : 'PUT', body: {
           'name': _name.text.trim(), 'code':_code.text.trim().toUpperCase(), 'line':_line, 'active': _active, 'sortOrder': sort,
+          if(_iconKey!=_expectedIcon)'iconKey':_iconKey,
+          if(existing!=null&&_iconKey!=_expectedIcon)'expectedIconKey':_expectedIcon,
         });
       final saved = row(reply.data['group']);
       itemId(saved);
@@ -675,6 +696,18 @@ class _GroupEditorState extends State<_GroupEditor> {
     actionsPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
     title: Text(widget.group == null ? 'Thêm danh mục' : 'Sửa danh mục'),
     content: SizedBox(width:420,child:SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      Row(children:[
+        CategoryIcon(iconKey:_iconKey,line:_line,size:64),
+        const SizedBox(width:12),
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          const Text('Icon danh mục'),
+          OutlinedButton.icon(onPressed:_busy||!widget.imagesEnabled?null:_pickIcon,
+            icon:const Icon(Icons.add_photo_alternate_outlined),label:const Text('Chọn icon')),
+        ])),
+        IconButton(tooltip:'Bỏ icon',onPressed:_busy||_iconKey==null?null:()=>setState(()=>_iconKey=null),
+          icon:const Icon(Icons.delete_outline)),
+      ]),
+      const SizedBox(height:8),
       CompactPair(firstFlex:2,secondFlex:1,
         first:TextField(controller:_name,enabled:!_busy,maxLength:120,
           decoration:const InputDecoration(labelText:'Tên danh mục',counterText:'')),
@@ -797,7 +830,8 @@ class _ProductEditorState extends State<_ProductEditor> {
   Future<void> _createGroup() async {
     if (_locked) return;
     final group = await showDialog<Map<String,dynamic>>(context: context, barrierDismissible: false,
-      builder: (_) => _GroupEditor(group: null, call: widget.call, sessionError: widget.sessionError));
+      builder: (_) => _GroupEditor(group: null, call: widget.call, sessionError: widget.sessionError,
+        api:widget.api,token:widget.token,imagesEnabled:widget.imagesEnabled));
     if (!mounted || group == null) return;
     final id = itemId(group);
     setState(() {
@@ -1070,7 +1104,7 @@ class _ProductEditorState extends State<_ProductEditor> {
         DropdownButtonFormField<String>(key: ValueKey(_group), initialValue: _group, isExpanded: true,
           decoration: const InputDecoration(labelText: 'Danh mục'),
           items: [for (final g in _groups) DropdownMenuItem(value: itemId(g),
-            child: Text(asText(g['name']), overflow: TextOverflow.ellipsis))],
+            child:CategoryLabel(label:asText(g['name']),iconKey:g['iconKey'],line:g['line']))],
           onChanged: _locked ? null : (v) { if (v != null) setState(() => _group = v); }),
         if (_groups.isEmpty) const Text('Chưa có danh mục. Tạo danh mục mới để lưu sản phẩm.'),
         TextButton.icon(onPressed: _locked ? null : _createGroup, icon: const Icon(Icons.create_new_folder_outlined),

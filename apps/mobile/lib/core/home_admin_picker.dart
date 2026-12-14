@@ -5,9 +5,9 @@ import 'catalog_panel.dart' show rows, row, itemId, asText;
 import 'home_content.dart';
 
 class HomeChoice {
-  const HomeChoice(this.id, this.title, {this.detail = '', this.imageKey, this.active = true});
+  const HomeChoice(this.id, this.title, {this.detail = '', this.imageKey, this.line, this.active = true});
   final String id, title, detail;
-  final Object? imageKey;
+  final Object? imageKey,line;
   final bool active;
 
   factory HomeChoice.catalog(HomeMap item, {required bool product}) {
@@ -15,7 +15,7 @@ class HomeChoice {
     final name = asText(item['name']);
     if (name.isEmpty || item['active'] is! bool) throw const AuthFailure('invalid_response');
     return HomeChoice(id, name, detail: product ? asText(item['sku']) : '',
-      imageKey: product ? item['imageKey'] : null, active: item['active'] as bool);
+      imageKey: product ? item['imageKey'] : item['iconKey'],line:product?null:item['line'],active: item['active'] as bool);
   }
 }
 
@@ -185,7 +185,7 @@ class _HomeCatalogPickerState extends State<_HomeCatalogPicker> {
             const Padding(padding: EdgeInsets.all(16), child: Text('Không có kết quả phù hợp.')),
           for (final choice in _items)
             ListTile(
-              leading: product ? CatalogImage(imageKey: choice.imageKey, size: 44) : const Icon(Icons.folder_outlined),
+              leading: product ? CatalogImage(imageKey: choice.imageKey, size: 44) : CategoryIcon(iconKey:choice.imageKey,line:choice.line,size:44),
               title: Text(choice.title),
               subtitle: Text([if (choice.detail.isNotEmpty) choice.detail,
                 if (!choice.active) 'Đã tắt',

@@ -41,6 +41,7 @@ class AuthFailure implements Exception {
     'try_later' => 'Thao tác quá nhiều. Hãy thử lại sau.',
     'invalid_field' || 'invalid_email' || 'invalid_otp' || 'invalid_coordinates' ||
       'invalid_sku' || 'invalid_group' || 'invalid_group_line' || 'invalid_group_code' || 'invalid_pack_unit' || 'invalid_variants' || 'invalid_image' => 'Kiểm tra lại thông tin nhập.',
+    'category_icon_changed' => 'Icon danh mục đã thay đổi. Đóng và mở lại danh mục trước khi lưu.',
     'duplicate_group' => 'Tên danh mục đã tồn tại. Vui lòng chọn tên khác.',
     'duplicate_sku' || 'duplicate_variant' => 'Mã sản phẩm hoặc mã phân loại bị trùng.',
     'invalid_phone' => 'Nhập số điện thoại Việt Nam hợp lệ hoặc để trống.',
@@ -163,3 +164,6 @@ abstract interface class BrowserSessionStore implements SessionStore {
   // Automatic recovery still requires readable and removable durable intents.
   Future<void> finishLogout({bool allowUnavailable = false});
 }
+
+final _catalogMediaKey = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpg|png)$');
+bool validCatalogMediaKey(Object? key) => key is String && _catalogMediaKey.firstMatch(key)?.group(0) == key;

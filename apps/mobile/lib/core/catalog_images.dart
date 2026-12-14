@@ -34,9 +34,8 @@ class CatalogImages {
   static String originFor(BuildContext context) =>
     context.dependOnInheritedWidgetOfExactType<CatalogImageScope>()?.origin ?? origin;
   static bool canDisplayAt(BuildContext context,Object? key)=>originFor(context).isNotEmpty&&valid(key);
-  static final _key = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpg|png)$');
   static const _channel = NativeChannel('vn.tando/catalog_image');
-  static bool valid(Object? key) => key is String && _key.firstMatch(key)?.group(0) == key;
+  static bool valid(Object? key) => validCatalogMediaKey(key);
 
   static Future<String?> pickAndUpload(AuthApi api, String token) =>
     _pickAndUpload(api, token, 'pick');
@@ -92,4 +91,38 @@ class CatalogImageScope extends InheritedWidget {
   final String origin;
   @override
   bool updateShouldNotify(CatalogImageScope oldWidget)=>origin!=oldWidget.origin;
+}
+
+class CategoryIcon extends StatelessWidget {
+  const CategoryIcon({super.key, this.iconKey, this.line, this.size=46});
+  final Object? iconKey,line;
+  final double size;
+  static IconData iconFor(Object? line)=>switch(line){
+    'NOTEBOOK'=>Icons.menu_book_outlined,
+    'STATIONERY'=>Icons.edit_outlined,
+    _=>Icons.category_outlined,
+  };
+  @override
+  Widget build(BuildContext context){
+    final scheme=Theme.of(context).colorScheme;
+    Widget fallback()=>Container(width:size,height:size,alignment:Alignment.center,
+      decoration:BoxDecoration(color:scheme.primaryContainer,borderRadius:BorderRadius.circular(size*.26)),
+      child:Icon(iconFor(line),size:size*.56,color:scheme.onPrimaryContainer));
+    if(!CatalogImages.canDisplayAt(context,iconKey))return fallback();
+    return Image.network('${CatalogImages.originFor(context)}/v1/images/$iconKey',
+      width:size,height:size,fit:BoxFit.contain,excludeFromSemantics:true,
+      errorBuilder:(_,_,_)=>fallback());
+  }
+}
+
+class CategoryLabel extends StatelessWidget {
+  const CategoryLabel({super.key,required this.label,this.iconKey,this.line});
+  final String label;
+  final Object? iconKey,line;
+  @override
+  Widget build(BuildContext context)=>Row(children:[
+    CategoryIcon(iconKey:iconKey,line:line,size:22),
+    const SizedBox(width:6),
+    Expanded(child:Text(label,maxLines:1,overflow:TextOverflow.ellipsis)),
+  ]);
 }
