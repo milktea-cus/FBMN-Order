@@ -18,6 +18,16 @@ The catalog-only scope is recorded in [Issue #2, catalog maintenance decision](h
 - `/catalog publish <exact-main-sha> <payload-sha256>` authorizes only create-only catalog data in one transaction after the source effective date (Vietnam time) and a verified provider backup; NPP must be running and the lifecycle revision must match the backup under the same transaction. Exact retries may be no-ops. No stage, update, deletion, schema, API, APK, or deployment authorization.
 - The digest covers the private JSON payload, including its effective date; no actual price rows, NET data, or credentials are committed. First catalog is carton-only notebooks with normal sale prices. Keep excluded/unverified rows separate. Runtime policy verifies the exact owner command, protected target, and reviewed main. See [maintenance procedure](lot07-private-catalog-import.md).
 
+## Independent Order Customer PWA production
+
+The existing Pages project has an exact-main, owner-only production upload path
+specified in [Order Pages production](order-pages-production.md). This narrow
+commissioning supersedes the LOT 01 preflight-only rule for PWA in the canonical
+Order repository; it does not enable global production or legacy deployments.
+No Control participation or extra project. The release verifies the actual
+compatible live API, existing provider target, exact CI artifact, and canonical
+live revision.
+
 ## Separation and safety boundary (original LOT 01 baseline)
 
 The existing API, DB, PWA and Admin APK workflow files now run only a read-only preflight. There is one separate Customer Play preflight, restricted to the canonical FBMN-Order repository and owner. No workflow in this LOT can upload an artifact, access a provider secret, mint a provider OIDC credential, run a migration or deploy. The old Tân Đô runners and compatibility helpers remain only as regression references; the previous recipes are available in Git history at main revision `4a93f4875e80e813a17ee3cc9bcc0774d17e6272`. Do not reactivate them by copying a historical workflow.
