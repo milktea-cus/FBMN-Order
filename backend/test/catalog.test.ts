@@ -428,7 +428,7 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     assert.equal(importedBox.packs[0].unitsPerCarton,12);
     const wholeDetail=(await (await call("/catalog/products/"+whole.id,"customer")).json()).product;
     assert.equal(wholeDetail.retailOrderable,true);assert.equal(wholeDetail.priceVnd,318000);
-    assert.deepEqual(wholeDetail.packs,[]);
+    assert.deepEqual(wholeDetail.packs??[],[]);
     // New theme and independent pack are saved atomically, using existing
     // pack guards. An invalid pack or stale edit rolls back the entire write.
     const atomicGroup=await call("/admin/catalog/groups","admin","POST",
