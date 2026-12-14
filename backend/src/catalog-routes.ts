@@ -247,12 +247,31 @@ function parseProduct(body:Record<string,unknown>, editing:boolean) {
 
 async function saveProduct(db:PrismaClient, productId:string|undefined, body:Record<string,unknown>, verify:typeof verifyImages,actor:Account) {
   const data=parseProduct(body,productId!==undefined);
-  await verify([data.product.imageKey,...(data.galleryKeys??[]),...data.variants.flatMap(v=>[v.imageKey,...(v.galleryKeys??[])])]);
+  // Stored media is immutable and already accepted. Only new references
+  // need R2 verification, so stopping a sale does not depend on image uptime.
+  // Match the owning product/theme, never trust an arbitrary key from a client.
+  function newImages(current:Item|null){
+    const introduced=(image:string|null|undefined,gallery:string[]|undefined,
+      prior:{imageKey:string|null;galleryJson:string}|null|undefined)=>{
+      const known=new Set([prior?.imageKey,...(prior?galleryView(prior.galleryJson):[])]);
+      return [image,...(gallery??[])].filter((key):key is string=>typeof key==="string"&&!known.has(key));
+    };
+    return [...introduced(data.product.imageKey,data.galleryKeys,current),
+      ...data.variants.flatMap(v=>introduced(v.imageKey,v.galleryKeys,
+        v.id?current?.variants.find(old=>old.id===v.id):undefined))];
+  }
+  const snapshot=productId?await db.product.findUnique({where:{id:productId},include:includes}):null;
+  if(productId&&!snapshot)throw new ApiError(404,"not_found");
+  const verified=new Set(newImages(snapshot));
+  await verify([...verified]);
   return db.$transaction(async tx=>{
     await assertNppRunning(tx);await assertCurrentAdmin(tx,actor);
     if(!await tx.productGroup.findUnique({where:{id:data.product.groupId}})) throw new ApiError(400,"invalid_group");
     const existing=productId?await tx.product.findUnique({where:{id:productId},include:includes}):null;
     if(productId&&!existing) throw new ApiError(404,"not_found");
+    // Recheck the exemption against the transactional state. A concurrently
+    // replaced image cannot be restored without verification.
+    if(newImages(existing).some(key=>!verified.has(key)))throw new ApiError(409,"product_changed");
     if(existing&&existing.sku!==data.product.sku) throw new ApiError(400,"sku_immutable");
     if(existing&&data.expectedPriceRevision!==undefined){
       const show=(await unitPriceVisibility(tx,[existing.id])).get(existing.id)??false;

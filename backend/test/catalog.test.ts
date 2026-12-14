@@ -490,6 +490,26 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     assert.equal((await call(atomicPath,"admin","PUT",staleBody)).status,409);
     assert.equal((await db.product.findUniqueOrThrow({where:{id:atomicSaved.id}})).active,false);
     assert.equal((await db.product.findUniqueOrThrow({where:{id:independent.productId}})).priceVnd,430000n);
+    // This test server intentionally has no configured image origin. Existing
+    // stored media must not prevent a pack stop, but new references still fail.
+    const imageA="11111111-1111-4111-8111-111111111111.jpg";
+    const imageB="22222222-2222-4222-8222-222222222222.jpg";
+    const imageC="33333333-3333-4333-8333-333333333333.jpg";
+    await db.product.update({where:{id:atomicSaved.id},data:{active:true,imageKey:imageA,galleryJson:JSON.stringify([imageB])}});
+    await db.productVariant.update({where:{id:variantId},data:{imageKey:imageB,galleryJson:JSON.stringify([imageA])}});
+    const mediaDetail=(await (await call(atomicPath,"admin")).json()).product;
+    const stopWithMedia={...legacyEdit,imageKey:imageA,galleryKeys:[imageB],
+      variants:[{...legacyEdit.variants[0]!,imageKey:imageB,galleryKeys:[imageA]}],
+      expectedPriceRevision:mediaDetail.priceRevision,
+      packChanges:[{...freshPack,active:false}]};
+    const invalidMedia=await call(atomicPath,"admin","PUT",{...stopWithMedia,imageKey:imageC});
+    assert.equal(invalidMedia.status,503);
+    assert.deepEqual(await invalidMedia.json(),{error:"image_unavailable"});
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:independent.productId}})).active,true);
+    assert.equal((await call(atomicPath,"admin","PUT",stopWithMedia)).status,200);
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:independent.productId}})).active,false);
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:atomicSaved.id}})).imageKey,imageA);
+    assert.equal((await db.productVariant.findUniqueOrThrow({where:{id:variantId}})).imageKey,imageB);
   }finally{
     await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));
     await db.productPack.deleteMany({where:{cartonProduct:{sku:{startsWith:prefix}}}});
