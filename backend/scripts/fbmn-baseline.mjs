@@ -19,6 +19,7 @@ export const migrations=Object.freeze([
  ["20261208010000_fbmn_catalog","bcdd4d37d4f01530e04c2877451dbbc3602a614e"],
  ["20261209000000_control_connector","a1fc44810d99e6f860556a1fcdcf018a23ec3b32"],
  ["20261213000000_catalog_unit_price","8a3882612dd074943fa873adb223e04f70d77320"],
+ ["20261215000000_control_customer_invitation","b70dabee51be4e62740c0bf704182531be565f5c"],
 ].map(pair=>Object.freeze(pair)));
 const receiptSql='CREATE TABLE "fbmn_schema_receipts" ("migration" TEXT NOT NULL PRIMARY KEY, "sha256" TEXT NOT NULL)';
 const query="SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE substr(name,1,7) != 'sqlite_' AND sql IS NOT NULL ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'trigger' THEN 2 ELSE 3 END, name";

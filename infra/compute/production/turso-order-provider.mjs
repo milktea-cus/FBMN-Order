@@ -4,7 +4,7 @@ const need=(ok,code)=>{if(!ok)throw Error(code);};
 export async function orderProvider(token,request=fetch){
  need(typeof token==='string'&&token.length>=16&&token.length<=8192&&token===token.trim()&&!/[\x00-\x20\x7f]/.test(token),'turso_credential_missing');
  const base='https://api.turso.tech/v1/organizations/milktea/databases';
- const backupName=n=>typeof n==='string'&&/^fbmn-order-cat-backup-[0-9]{1,20}$/.test(n);
+ const backupName=n=>typeof n==='string'&&/^fbmn-order-(?:cat|invite)-backup-[0-9]{1,20}$/.test(n);
  const allowed=n=>n===target||backupName(n);
  async function call(path,method='GET',body){
   const r=await request(base+path,{method,redirect:'error',signal:AbortSignal.timeout(20000),

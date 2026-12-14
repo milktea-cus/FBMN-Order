@@ -4,6 +4,7 @@ import {authenticatedAccount} from "./accounts";
 import {assertCurrentAdmin,assertNppRunning} from "./admin-access";
 import {ApiError,NeonAuth,checkOrigin,native,sessionToken} from "./neon-auth";
 import {getCustomerInvitation,type ConnectorConfig} from "./control-connector";
+import {invitationStoreReady,readLocalCustomerInvitation} from "./customer-invitation-store";
 
 type Send=(res:ServerResponse,status:number,body:Record<string,unknown>)=>void;
 export function customerInviteRoutes(db:PrismaClient,neon:NeonAuth,control?:ConnectorConfig,transport:typeof fetch=fetch){
@@ -17,6 +18,8 @@ export function customerInviteRoutes(db:PrismaClient,neon:NeonAuth,control?:Conn
     const token=sessionToken(req);
     if(!token)throw new ApiError(401,"unauthorized");
     const actor=await authenticatedAccount(db,neon,token,req,res,"ADMIN_CHANNEL");
+    if(!control||typeof control.inventory.displayName!=="string")throw new ApiError(503,"npp_route_unavailable");
+    const nppName=control.inventory.displayName;
     const check=()=>db.$transaction(async tx=>{
       await assertCurrentAdmin(tx,actor);
       await assertNppRunning(tx);
@@ -27,9 +30,16 @@ export function customerInviteRoutes(db:PrismaClient,neon:NeonAuth,control?:Conn
       if(!owner||owner.role!=="OWNER"||!owner.user.active||owner.user.role!=="ADMIN")return null;
       return {id:owner.userId,revision:owner.lockRevision};
     });
+    const localResult=await db.$transaction(async tx=>{
+      if(!await invitationStoreReady(tx))return null;
+      await assertCurrentAdmin(tx,actor);
+      await assertNppRunning(tx);
+      return {invite:await readLocalCustomerInvitation(tx,control.instanceId)};
+    });
+    if(localResult){send(res,200,{...localResult,nppName});return true;}
+    // Pre-migration artifact compatibility only. After the additive DDL,
+    // even a missing/denied snapshot never triggers a synchronous Control call.
     const owner=await check();
-    if(!control||typeof control.inventory.displayName!=="string")throw new ApiError(503,"npp_route_unavailable");
-    const nppName=control.inventory.displayName;
     if(!owner){send(res,200,{invite:null,nppName});return true;}
     let invite:Awaited<ReturnType<typeof getCustomerInvitation>>;
     try{invite=await getCustomerInvitation(db,control,owner.id,transport);}

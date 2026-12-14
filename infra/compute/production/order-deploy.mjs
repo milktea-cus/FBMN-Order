@@ -12,8 +12,8 @@ import {verifyLiveApiService} from './production-api-service.mjs';
 import {stopOwnedVersion} from './first-schema-cleanup.mjs';
 import {makeHandoffProof,launcher,orderHttpPort} from './order-handoff-boot.mjs';
 import {verifyOrderReadiness} from './order-handoff-probe.mjs';
-import {validatePlan,previousOrderPricePlan} from './first-schema-core.mjs';
-import {schemaState,ensureCatalogUnitPriceSchema} from './catalog-unit-price-schema.mjs';
+import {validatePlan,previousOrderInvitationPlan} from './first-schema-core.mjs';
+import {schemaState,ensureCustomerInvitationSchema} from './catalog-unit-price-schema.mjs';
 import {orderProvider} from './turso-order-provider.mjs';
 import {cliResult,rows,workspace,platformCliPath} from './prisma-inventory.mjs';
 import {verifyProject,verifyBranch} from './prisma-service-prepare.mjs';
@@ -248,7 +248,7 @@ async function main(env){
  const root=env.RUNNER_TEMP,appPath=join(root,'fbmn-production-api');
  const plan=validatePlan(JSON.parse(readFileSync(join(root,'fbmn-first-schema-plan.json'),'utf8')));
  need(plan.instance===target.name&&plan.sourceSha===proof.sha&&equal(plan,JSON.parse(readFileSync(join(appPath,'plan.json'),'utf8'))),'order_artifact');
- previousOrderPricePlan(plan);
+ previousOrderInvitationPlan(plan);
  const profile=JSON.parse(readFileSync(join(appPath,'dist/instance.public.json'),'utf8'));
  need(equal(profile,JSON.parse(readFileSync(join(env.GITHUB_WORKSPACE,'backend/instance.public.json'),'utf8')))&&
   profile.instanceId===target.name&&profile.controlOrigin===pins.control&&profile.inventory?.tursoUrl===pins.database,'order_artifact');
@@ -289,7 +289,7 @@ async function main(env){
   need(new Set(vars).size===vars.length&&['DATABASE_URL','TURSO_AUTH_TOKEN','NEON_AUTH_BASE_URL','RESEND_API_KEY','FBMN_ADMIN_FCM_SERVICE_ACCOUNT',...Object.keys(wanted)].every(k=>vars.includes(k))&&
    !vars.some(k=>/^(TANDO_|FBMN_CUSTOMER_FCM_|FBMN_RELAY_|FIREBASE_|GOOGLE_APPLICATION_CREDENTIALS$)/.test(k)),'order_runtime_variables');
   const connect=createRequire(join(appPath,'package.json'))('@libsql/client').createClient;
-  const oldPlan=previousOrderPricePlan(plan);
+  const oldPlan=previousOrderInvitationPlan(plan);
   const inspectSchema=async()=>{
    const source=await provider.info('fbmn-order');
    need('libsql://'+source.hostname===pins.database,'order_db_target');
@@ -357,7 +357,7 @@ async function main(env){
    }
   }
   const receipt=await rollout(sdk,{source:proof.sha,mode:proof.mode,recheck,revision,ancestry,probe,inspectSchema,deploy,authorizeCleanup,saveReceipt:store.save,
-   migrate:exactLive=>ensureCatalogUnitPriceSchema(plan,{provider,connect,runId:env.GITHUB_RUN_ID,recheck:exactLive}),
+   migrate:exactLive=>ensureCustomerInvitationSchema(plan,{provider,connect,runId:env.GITHUB_RUN_ID,recheck:exactLive}),
    emit:x=>console.log('FBMN Order deployment '+JSON.stringify(x))});
   console.log('FBMN Order '+(receipt.checkOnly?'read-only preflight passed ':'production rollout complete ')+JSON.stringify(receipt));
  }finally{rmSync(temp,{recursive:true,force:true});}

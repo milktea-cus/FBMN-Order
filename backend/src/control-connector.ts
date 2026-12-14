@@ -2,12 +2,13 @@ import {createHash,createCipheriv,createDecipheriv,randomBytes,randomUUID} from 
 import type {PrismaClient,ControlConnectorState} from "@prisma/client";
 import {parseImageOrigin,readDatabaseUrl} from "./config";
 import {applyControlCommand,exact,integer,object,identifier} from "./control-commands";
+import {customerLinkOrigin,invitationStoreReady,persistInvitationSnapshot} from "./customer-invitation-store";
+export {customerLinkOrigin} from "./customer-invitation-store";
 
 const local="local";
 const prefix="/v1/connector/";
 // Public shared Customer link pin, not a per-NPP code or credential.
 // Keep aligned with config/platform.json and the canonical Play release.
-export const customerLinkOrigin="https://cfa7z25cak13yhu4ooruzsdw.sin.prisma.build";
 const rotationAge=30*86400000;
 const invalid=()=>new Error("Invalid Control Connector configuration or response");
 export type Metadata=Record<string,string|number>;
@@ -166,7 +167,7 @@ async function responseObject(response:Response):Promise<Record<string,unknown>>
     return object(JSON.parse(Buffer.concat(chunks).toString("utf8")));
   }finally{reader.releaseLock();}
 }
-type Endpoint="confirm"|"enroll"|"rotate"|"heartbeat"|"poll"|"sync"|"ack"|"customer-invite";
+type Endpoint="confirm"|"enroll"|"rotate"|"heartbeat"|"poll"|"sync"|"sync-v2"|"ack"|"customer-invite";
 async function call(c:ConnectorConfig,endpoint:Endpoint,a:Auth,payload:Record<string,unknown>,transport:typeof fetch,signal?:AbortSignal){
   const requestId=randomUUID();
   const header={protocolVersion:1,instanceId:c.instanceId,requestId,credentialId:a.credentialId,generation:a.generation};
@@ -180,13 +181,14 @@ async function call(c:ConnectorConfig,endpoint:Endpoint,a:Auth,payload:Record<st
     });
   }catch{throw new ControlTransportFailure();}
   const result=await responseObject(response);
-  exact(result,[...Object.keys(header),"ok",...(endpoint==="poll"?["command"]:endpoint==="sync"?["needsHeartbeat","command"]:endpoint==="rotate"?["nextCredentialId"]:endpoint==="customer-invite"?["invite"]:[])]);
+  exact(result,[...Object.keys(header),"ok",...(endpoint==="poll"?["command"]:endpoint==="sync-v2"?["needsHeartbeat","command","invitationSnapshot"]:endpoint==="sync"?["needsHeartbeat","command"]:endpoint==="rotate"?["nextCredentialId"]:endpoint==="customer-invite"?["invite"]:[])]);
   if(result.ok!==true||Object.entries(header).some(([k,v])=>result[k]!==v))throw invalid();
   if(endpoint==="rotate"&&result.nextCredentialId!==payload.nextCredentialId)throw invalid();
-  if(endpoint==="sync"&&(typeof result.needsHeartbeat!=="boolean"||result.needsHeartbeat&&result.command!==null))throw invalid();
+  if((endpoint==="sync"||endpoint==="sync-v2")&&(typeof result.needsHeartbeat!=="boolean"||result.needsHeartbeat&&result.command!==null))throw invalid();
+  if(endpoint==="sync-v2"&&result.needsHeartbeat&&result.invitationSnapshot!==null)throw invalid();
   return result;
 }
-// Read current public invitation only; no cached or fallback code during outage.
+// Compatibility only, for the exact pre-invitation database schema.
 export async function getCustomerInvitation(db:PrismaClient,c:ConnectorConfig,ownerId:string,transport:typeof fetch=fetch){
   const state=await db.controlConnectorState.findUnique({where:{id:local}});
   if(!state?.enrolled||state.instanceId!==c.instanceId)throw invalid();
@@ -254,8 +256,8 @@ export function inventoryDigest(inventory:Metadata){
   ]))).digest("hex");
 }
 // Per-process scheduling metadata only. Restart always sends a full heartbeat.
-export type ConnectorSyncState={lastFullAt:number;lastFullSnapshot:string|null;legacyUntil:number};
-export function connectorSyncState():ConnectorSyncState{return {lastFullAt:0,lastFullSnapshot:null,legacyUntil:0};}
+export type ConnectorSyncState={lastFullAt:number;lastFullSnapshot:string|null;legacyUntil:number;v2LegacyUntil:number};
+export function connectorSyncState():ConnectorSyncState{return {lastFullAt:0,lastFullSnapshot:null,legacyUntil:0,v2LegacyUntil:0};}
 const fullHeartbeatMs=300000;
 const pollIntervalMs=45000;
 export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transport:typeof fetch=fetch,signal?:AbortSignal,sync?:ConnectorSyncState){
@@ -282,10 +284,11 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
     const owner=await tx.adminGrant.findUnique({where:{ownerSlot:"OWNER"},include:{user:{select:{id:true,email:true,active:true}}}});
     const invite=await tx.controlOwnerInvite.findUnique({where:{id:local}});
     return {cursor:connector.cursor,paused:access.paused,accessRevision:access.revision,
-      owner:owner?owner.user:null,pendingOwner:invite&&invite.expiresAt.getTime()>Date.now()?{commandId:invite.commandId,expiresAt:invite.expiresAt.toISOString()}:null};
+      owner:owner?owner.user:null,ownerLockRevision:owner?.lockRevision??null,pendingOwner:invite&&invite.expiresAt.getTime()>Date.now()?{commandId:invite.commandId,expiresAt:invite.expiresAt.toISOString()}:null};
   });
   const snapshot=await readSnapshot();
-  const fullPayload={schemaVersion:1,inventory:c.inventory,buildSha:c.buildSha,apiVersion:1,...snapshot};
+  const {ownerLockRevision:_ownerLockRevision,...wireSnapshot}=snapshot;
+  const fullPayload={schemaVersion:1,inventory:c.inventory,buildSha:c.buildSha,apiVersion:1,...wireSnapshot};
   const fingerprint=JSON.stringify(fullPayload);
   const syncPayload={...fullPayload,inventoryDigest:inventoryDigest(c.inventory)};
   let result:Record<string,unknown>|undefined,usedSync=false;
@@ -293,8 +296,18 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
     phase="sync";
     const now=Date.now();
     let full=sync.lastFullSnapshot!==fingerprint||now<sync.lastFullAt||now-sync.lastFullAt>=fullHeartbeatMs;
+    let endpoint:Endpoint="sync";
+    const payload={...syncPayload,inventory:full?c.inventory:null};
     try{
-      result=await call(c,"sync",a,{...syncPayload,inventory:full?c.inventory:null},transport,signal);
+      if(now>=sync.v2LegacyUntil&&await invitationStoreReady(db)){
+        endpoint="sync-v2";
+        try{result=await call(c,endpoint,a,payload,transport,signal);}
+        catch(error){
+          if(!(error instanceof ControlHttpFailure)||![400,404].includes(error.status))throw error;
+          sync.v2LegacyUntil=now+fullHeartbeatMs;endpoint="sync";
+        }
+      }
+      if(!result)result=await call(c,endpoint,a,payload,transport,signal);
     }catch(error){
       // Older Control rejects an unknown endpoint. Only explicit 400/404
       // responses may fall back; never retry an uncertain transport failure.
@@ -304,10 +317,11 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
     if(result){
       if(result.needsHeartbeat){
         if(full)throw invalid();
-        result=await call(c,"sync",a,syncPayload,transport,signal);
+        result=await call(c,endpoint,a,syncPayload,transport,signal);
         if(result.needsHeartbeat)throw invalid();
         full=true;
       }
+      if(endpoint==="sync-v2")await persistInvitationSnapshot(db,c.instanceId,snapshot,result.invitationSnapshot);
       if(full){sync.lastFullAt=Date.now();sync.lastFullSnapshot=fingerprint;}
       usedSync=true;
     }
@@ -329,7 +343,8 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
       // than waiting for the next pulse. Failed reporting is recoverable.
       sync.lastFullSnapshot=null;
       phase="snapshot";
-      const updated={schemaVersion:1,inventory:c.inventory,buildSha:c.buildSha,apiVersion:1,...await readSnapshot()};
+      const {ownerLockRevision:_updatedLockRevision,...updatedSnapshot}=await readSnapshot();
+      const updated={schemaVersion:1,inventory:c.inventory,buildSha:c.buildSha,apiVersion:1,...updatedSnapshot};
       phase="heartbeat";
       await call(c,"heartbeat",a,updated,transport,signal);
       sync.lastFullAt=Date.now();sync.lastFullSnapshot=JSON.stringify(updated);
