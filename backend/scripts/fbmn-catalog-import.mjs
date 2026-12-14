@@ -10,6 +10,9 @@ const HOST="fbmn-order-milktea.aws-ap-southeast-1.turso.io";
 const URL="libsql://"+HOST, ORG="milktea", DB="fbmn-order";
 const PATH="/v1/organizations/"+ORG+"/databases";
 const MAX_PRICE=1_000_000_000_000;
+const IMAGE_ORIGIN="https://fbmn-order-images.milktea-cus.workers.dev";
+// Match the existing Order product read/write media contract (JPEG only).
+const MEDIA=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.jpg$/;
 const SHA=/^[a-f0-9]{64}$/;
 const SKU=/^[A-Z0-9][A-Z0-9._-]{0,63}$/;
 const FIELDS=["line","groupCode","groupName","sku","name","unit","priceVnd","retailEnabled","active","theme","themeSku","themePriceVnd","themeActive","packSku","packUnit","unitsPerCarton","packPriceVnd","packActive","imageKey","galleryKeys","themeImageKey","themeGalleryKeys","description"];
@@ -38,7 +41,7 @@ export function decodePayload(encoded,digest){
  let raw;try{raw=gunzipSync(Buffer.from(encoded,"base64"),{maxOutputLength:262144});}catch{throw Error("payload_invalid");}
  need(hash(raw)===digest,"payload_digest");
  let p;try{p=JSON.parse(raw.toString("utf8"));}catch{throw Error("payload_invalid");}
- need(p&&equal(Object.keys(p).sort(),["effectiveDate","format","rows"])&&p.format===1&&/^\d{4}-\d{2}-\d{2}$/.test(p.effectiveDate)&&!isNaN(Date.parse(p.effectiveDate+"T00:00:00+07:00"))&&new Date(Date.parse(p.effectiveDate+"T00:00:00Z")).toISOString().slice(0,10)===p.effectiveDate&&Array.isArray(p.rows)&&p.rows.length>=1&&p.rows.length<=300,"payload_invalid");
+ need(p&&equal(Object.keys(p).sort(),["effectiveDate","format","rows"])&&[1,2].includes(p.format)&&/^\d{4}-\d{2}-\d{2}$/.test(p.effectiveDate)&&!isNaN(Date.parse(p.effectiveDate+"T00:00:00+07:00"))&&new Date(Date.parse(p.effectiveDate+"T00:00:00Z")).toISOString().slice(0,10)===p.effectiveDate&&Array.isArray(p.rows)&&p.rows.length>=1&&p.rows.length<=300,"payload_invalid");
  return p;
 }
 function normal(row,columns){return Object.fromEntries(columns.map(k=>[k,typeof row[k]==="bigint"?Number(row[k]):row[k]]));}
@@ -64,23 +67,68 @@ export async function snapshot(db){
  return result;
 }
 export const catalogDigest=s=>hash(JSON.stringify(s));
+function media(row){
+ const key=row.imageKey;
+ const gallery=row.galleryKeys?row.galleryKeys.split("|"):[];
+ need(typeof key==="string"&&MEDIA.exec(key)?.[0]===key&&gallery.length<=12&&
+  gallery.every(k=>MEDIA.exec(k)?.[0]===k)&&new Set(gallery).size===gallery.length&&
+  !gallery.includes(key),"payload_image");
+ return {imageKey:key,galleryJson:JSON.stringify(gallery)};
+}
+// Verify only immutable references at the fixed Order image origin.
+export async function verifyPayloadImages(payload,request=fetch){
+ if(payload.format!==2)return;
+ const keys=[...new Set(payload.rows.flatMap(row=>{
+  const m=media(row);return [m.imageKey,...JSON.parse(m.galleryJson)];
+ }))];
+ for(let i=0;i<keys.length;i+=8){
+  await Promise.all(keys.slice(i,i+8).map(async key=>{
+   let response;
+   try{
+    response=await request(IMAGE_ORIGIN+"/v1/images/"+key,{method:"HEAD",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(10000)});
+    const length=response.headers.get("content-length");
+    need(response.status===200&&!response.redirected&&response.headers.get("content-type")==="image/jpeg"&&
+      (length===null||/^[1-9][0-9]{0,6}$/.test(length)&&Number(length)<=2*1024*1024),"payload_image_unavailable");
+   }catch{throw Error("payload_image_unavailable");}
+   finally{await response?.body?.cancel().catch(()=>{});}
+  }));
+ }
+}
 export function desired(payload,current,mode){
  need(["check","publish"].includes(mode),"invalid_mode");
+ const modern=payload.format===2;
+ need(modern||payload.format===1||payload.format===undefined,"payload_invalid");
  const groups=new Map(),families=new Map(),codes=new Set();
  const reserve=s=>{need(!codes.has(s),"payload_duplicate_sku");codes.add(s);};
  const desired=Object.fromEntries(Object.keys(TABLES).map(t=>[t,[]]));
  for(const row of payload.rows){
   need(row&&typeof row==="object"&&!Array.isArray(row)&&equal(Object.keys(row).sort(),[...FIELDS].sort())&&Object.values(row).every(x=>typeof x==="string"),"payload_columns");
-  // First catalog only: all source goods are carton-only, all approved prices
-  // are integer normal sale prices. No NET, discount, images or extra fields.
-  need(row.line==="NOTEBOOK"&&row.unit==="Quyển"&&row.retailEnabled==="0"&&row.active==="1"&&row.packUnit==="Thùng"&&row.packActive==="1"&&[row.imageKey,row.galleryKeys,row.themeImageKey,row.themeGalleryKeys].every(x=>x===""),"payload_sale_policy");
+  // Format 1 keeps the original notebook contract. Format 2 imports
+  // independent source SKUs; no variant identity is inferred from photos.
+  const hasPack=!!row.packSku;
+  let parentMedia={imageKey:null,galleryJson:"[]"};
+  if(modern){
+   need(["NOTEBOOK","STATIONERY"].includes(row.line)&&clean(row.unit,40)&&row.unit!=="Thùng"&&
+    row.active==="1"&&[row.theme,row.themeSku,row.themePriceVnd,row.themeActive,row.themeImageKey,row.themeGalleryKeys].every(x=>x===""),"payload_sale_policy");
+   const retail=bool(row.retailEnabled);
+   if(row.line==="NOTEBOOK")need(row.unit==="Quyển"&&retail===0&&hasPack&&row.packUnit==="Thùng"&&row.packActive==="1","payload_sale_policy");
+   else{
+    need(hasPack||retail===1,"payload_sale_policy");
+    if(hasPack)need(["Thùng","Cây","Bao","Hộp"].includes(row.packUnit)&&
+      ["0","1"].includes(row.packActive)&&(retail===1||row.packActive==="1"),"payload_sale_policy");
+   }
+   if(!hasPack)need([row.packUnit,row.unitsPerCarton,row.packPriceVnd,row.packActive].every(x=>x===""),"payload_sale_policy");
+   parentMedia=media(row);
+  }else{
+   need(row.line==="NOTEBOOK"&&row.unit==="Quyển"&&row.retailEnabled==="0"&&row.active==="1"&&row.packUnit==="Thùng"&&row.packActive==="1"&&[row.imageKey,row.galleryKeys,row.themeImageKey,row.themeGalleryKeys].every(x=>x===""),"payload_sale_policy");
+  }
   need(/^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(row.groupCode)&&clean(row.groupName,120)&&clean(row.name,160)&&clean(row.description,1000,0),"payload_text");
   const g={code:row.groupCode,name:row.groupName,line:row.line};
   const previous=groups.get(g.code);
   if(previous)need(equal(previous,g),"payload_group_conflict");
   else{need(![...groups.values()].some(x=>canon(x.name)===canon(g.name)),"payload_group_conflict");groups.set(g.code,g);}
   const baseSku=sku(row.sku),basePrice=amount(row.priceVnd);
-  const parent={sku:baseSku,groupCode:g.code,name:row.name,unit:row.unit,priceVnd:basePrice,description:row.description};
+  const parent={sku:baseSku,groupCode:g.code,name:row.name,unit:row.unit,priceVnd:basePrice,description:row.description,retailEnabled:bool(row.retailEnabled),...parentMedia};
   const hasTheme=!!row.theme;
   let f=families.get(baseSku);
   if(f){need(hasTheme&&f.hasTheme&&equal(f.parent,parent),"payload_family_conflict");}
@@ -93,12 +141,14 @@ export function desired(payload,current,mode){
    child={id:id("variant",ts),sku:ts,value1:row.theme,value2:"",priceVnd:row.themePriceVnd?amount(row.themePriceVnd):null,imageKey:null,galleryJson:"[]",active:1,sortOrder:f.children.length};
    f.children.push(child);
   }else need([row.themeSku,row.themePriceVnd,row.themeActive].every(x=>x===""),"payload_theme");
-  const ps=sku(row.packSku);reserve(ps);
-  const count=amount(row.unitsPerCarton,1,1_000_000),price=amount(row.packPriceVnd);
-  need(price===(child?.priceVnd??basePrice)*count,"payload_carton_price");
-  const name=[parent.name,child?.value1].filter(Boolean).join(" · ");
-  need(clean(name,160),"payload_pack_name");
-  f.packs.push({id:id("product",ps),sku:ps,name,priceVnd:price,unitsPerCarton:count,baseVariantId:child?.id??null});
+  if(!modern||hasPack){
+   const ps=sku(row.packSku);reserve(ps);
+   const count=amount(row.unitsPerCarton,1,1_000_000),price=amount(row.packPriceVnd);
+   need(price===(child?.priceVnd??basePrice)*count,"payload_carton_price");
+   const name=[parent.name,child?.value1].filter(Boolean).join(" · ");
+   need(clean(name,160),"payload_pack_name");
+   f.packs.push({id:id("product",ps),sku:ps,name,unit:row.packUnit,active:bool(row.packActive),priceVnd:price,unitsPerCarton:count,baseVariantId:child?.id??null});
+  }
  }
  // Reuse only exact existing active group identities. Never rename or reclassify.
  const groupIds=new Map();
@@ -110,15 +160,15 @@ export function desired(payload,current,mode){
   const row=prior??{id:id("group",g.code),...g,active:1,sortOrder:0};
   groupIds.set(g.code,row.id);desired.product_groups.push(row);
  }
- const makeProduct=(productId,groupId,sku,name,unit,priceVnd,retailEnabled,active)=>({id:productId,groupId,sku,name,unit,priceVnd,imageKey:null,galleryJson:"[]",retailEnabled,active});
+ const makeProduct=(productId,groupId,sku,name,unit,priceVnd,retailEnabled,active,imageKey=null,galleryJson="[]")=>({id:productId,groupId,sku,name,unit,priceVnd,imageKey,galleryJson,retailEnabled,active});
  for(const f of families.values()){
   const p=f.parent,g=groupIds.get(p.groupCode),pid=id("product",p.sku);
-  desired.products.push(makeProduct(pid,g,p.sku,p.name,p.unit,p.priceVnd,0,1));
+  desired.products.push(makeProduct(pid,g,p.sku,p.name,p.unit,p.priceVnd,p.retailEnabled,1,p.imageKey,p.galleryJson));
   desired.product_details.push({productId:pid,description:p.description,optionName1:f.hasTheme?"Chủ đề":null,optionName2:null});
   for(const c of f.children)desired.product_variants.push({...c,productId:pid});
   for(const c of f.packs){
    // Same carton representation as stagePack in product-packs.ts.
-   desired.products.push(makeProduct(c.id,g,c.sku,c.name,"Thùng",c.priceVnd,1,1));
+   desired.products.push(makeProduct(c.id,g,c.sku,c.name,c.unit,c.priceVnd,1,c.active));
    desired.product_packs.push({cartonProductId:c.id,baseProductId:pid,baseVariantId:c.baseVariantId,unitsPerCarton:c.unitsPerCarton});
   }
  }
@@ -157,6 +207,12 @@ export function desired(payload,current,mode){
  return {inserts,groups:groups.size,families:families.size,variants:desired.product_variants.length,cartons:desired.product_packs.length};
 }
 const pending=p=>Object.values(p.inserts).reduce((n,a)=>n+a.length,0);
+// A fully matching catalog is a verified no-op, even if an image is temporarily
+// unavailable. Any new row still requires the complete image gate before backup.
+export async function verifyPendingImages(payload,proposed,request=fetch){
+ if(payload.format!==2||pending(proposed)===0)return "not_needed";
+ await verifyPayloadImages(payload,request);return "verified";
+}
 const report=p=>({groups:p.groups,families:p.families,variants:p.variants,cartons:p.cartons,newRows:Object.values(p.inserts).reduce((n,a)=>n+a.length,0)});
 async function checkSchema(db,plan){need((await inspectBaseline(db,plan)).state==="INITIALIZED","schema_unverified");}
 export async function readCatalog(client,plan){
@@ -240,7 +296,7 @@ export async function provider(token,request=fetch){
   const actual=await info(name);need(actual.group===source.group,"provider_backup_mismatch");return actual;
  }};
 }
-const safeCodes=new Set(["payload_missing_or_invalid","payload_invalid","payload_digest","payload_columns","payload_amount","payload_sku","payload_flag","payload_sale_policy","payload_text","payload_duplicate_sku","payload_group_conflict","payload_family_conflict","payload_theme","payload_carton_price","payload_pack_name","group_conflict","sku_conflict","existing_conflict","partial_catalog_conflict","invalid_mode","schema_unverified","npp_state_invalid","npp_paused","before_effective_date","backup_unverified","catalog_changed_since_backup","transaction_readback_failed","postcommit_readback_failed","platform_token_missing","read_token_missing_or_invalid","credential_scope_mismatch","provider_request_failed","provider_target_mismatch","provider_token_invalid","provider_backup_mismatch","policy_refused","payload_transfer_failed"]);
+const safeCodes=new Set(["payload_missing_or_invalid","payload_invalid","payload_digest","payload_columns","payload_amount","payload_sku","payload_flag","payload_sale_policy","payload_text","payload_duplicate_sku","payload_group_conflict","payload_family_conflict","payload_theme","payload_carton_price","payload_pack_name","payload_image","payload_image_unavailable","group_conflict","sku_conflict","existing_conflict","partial_catalog_conflict","invalid_mode","schema_unverified","npp_state_invalid","npp_paused","before_effective_date","backup_unverified","catalog_changed_since_backup","transaction_readback_failed","postcommit_readback_failed","platform_token_missing","read_token_missing_or_invalid","credential_scope_mismatch","provider_request_failed","provider_target_mismatch","provider_token_invalid","provider_backup_mismatch","policy_refused","payload_transfer_failed"]);
 function recheck(env){
  const child={PATH:env.PATH,GITHUB_WORKSPACE:env.GITHUB_WORKSPACE,GITHUB_EVENT_PATH:env.GITHUB_EVENT_PATH,GITHUB_REPOSITORY:env.GITHUB_REPOSITORY,GITHUB_REPOSITORY_ID:env.GITHUB_REPOSITORY_ID,GITHUB_REPOSITORY_OWNER_ID:env.GITHUB_REPOSITORY_OWNER_ID,GITHUB_ACTOR:env.GITHUB_ACTOR,GITHUB_ACTOR_ID:env.GITHUB_ACTOR_ID,GITHUB_REF:env.GITHUB_REF,GITHUB_HEAD_REF:env.GITHUB_HEAD_REF??"",GITHUB_RUN_ATTEMPT:env.GITHUB_RUN_ATTEMPT,GITHUB_EVENT_NAME:env.GITHUB_EVENT_NAME,GITHUB_SHA:env.GITHUB_SHA,GH_TOKEN:env.GH_TOKEN,FBMN_POLICY_READ_TOKEN:env.FBMN_POLICY_READ_TOKEN};
  const r=spawnSync("python3",[env.GITHUB_WORKSPACE+"/infra/instance/catalog_import_policy.py"],{env:child,encoding:"utf8",timeout:120000});
@@ -295,8 +351,9 @@ async function main(env){
  try{before=await readCatalog(ro,plan);}finally{ro.close();}
  const proposed=desired(payload,before,command.mode);
  if(command.mode==="publish")requireNppRunning(before);
+ const mediaCheck=await verifyPendingImages(payload,proposed);
  if(command.mode==="check"||pending(proposed)===0){
-  console.log("FBMN catalog "+JSON.stringify({mode:command.mode,...report(proposed),nppPaused:before.nppAccess.paused===1,written:false}));return;
+  console.log("FBMN catalog "+JSON.stringify({mode:command.mode,...report(proposed),nppPaused:before.nppAccess.paused===1,mediaCheck,written:false}));return;
  }
  need(/^[0-9]{1,20}$/.test(env.GITHUB_RUN_ID??""),"policy_refused");
  const backupName="fbmn-order-cat-backup-"+env.GITHUB_RUN_ID;
@@ -308,6 +365,7 @@ async function main(env){
  const fingerprint=catalogDigest(before);
  need(catalogDigest(restored)===fingerprint,"provider_backup_mismatch");
  console.log("FBMN backup schema and catalog readback verified "+backupName);
+ await verifyPayloadImages(payload);
  const again=recheck(env);need(equal(again,command),"policy_refused");
  const rw=createClient({url:URL,authToken:await p.jwt(DB,false)});
  try{
