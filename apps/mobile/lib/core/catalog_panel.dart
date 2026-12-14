@@ -8,7 +8,6 @@ import 'catalog_packs.dart';
 import 'price_import.dart';
 import 'ui_feedback.dart';
 import 'compact_ui.dart';
-import 'admin_pack_dialog.dart';
 
 typedef CatalogCall = Future<AuthReply> Function(String path, {String method, Map<String, Object?>? body});
 
@@ -81,7 +80,7 @@ String catalogDisplayPrices(Map<String,dynamic> p,{bool matchVariant=false}){
   final base=matchVariant&&p['matchedPriceVnd'] is int&&catalogRetailOrderable(p)
     ?money(p['matchedPriceVnd']):catalogUnitRange(p);
   final pack=packPriceLabel(p);
-  return [if(base.isNotEmpty)'$base / ${asText(p['unit'])}',if(pack.isNotEmpty)pack,
+  return [if(base.isNotEmpty)'${catalogRetailOrderable(p)?'':'Tham khảo: '}$base / ${asText(p['unit'])}',if(pack.isNotEmpty)pack,
     if(base.isEmpty&&pack.isEmpty)p['offlinePriceHidden']==true?'Giá khi kết nối':'Chờ duyệt xem giá'].join('\n');
 }
 
@@ -297,12 +296,10 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
     setState(() { _busy = true; _error = null; });
     Map<String, dynamic>? product;
     var draftOnly=false;
-    var cartonResult=false;
     try {
       product = row((await _call('products/${itemId(summary)}')).data['product']);
       final baseId=product['packBaseProductId'];
       if(widget.admin&&!widget.readOnly&&baseId!=null){
-        cartonResult=true;
         product=null;
         final safeId=itemId({'id':baseId});
         product=row((await _call('products/$safeId')).data['product']);
@@ -318,12 +315,7 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
     finally { if (mounted) setState(() => _busy = false); }
     if (!mounted || product == null) return;
     if (widget.admin && !widget.readOnly) {
-      if(cartonResult){
-        final detail=product;
-        await showDialog<void>(context:context,barrierDismissible:false,builder:(_)=>AdminPackDialog(
-          product:detail,call:_call,sessionError:widget.sessionError));
-        if(mounted)await _load(retain:true);
-      }else{await _editProduct(product);}
+      await _editProduct(product);
     } else if (widget.onAdd != null) {
       final detail = product;
       await showProductSheet(context, product: detail, onAdd: widget.onAdd!,
@@ -731,6 +723,45 @@ class _VariantDraft {
   }
 }
 
+/// Unsaved pack changes belong to the product editor. A saved SKU keeps
+/// its ID, unit and theme; only price, conversion and activation are editable.
+class _SalePackDraft {
+  _SalePackDraft(this.base,[this.source])
+    : sku=TextEditingController(text:asText(source?['sku'])),
+      factor=TextEditingController(text:asText(source?['unitsPerCarton'])),
+      price=TextEditingController(text:asText(source?['priceVnd']??0)),
+      unit=asText(source?['unit']??'Thùng'),active=source?['active']==true;
+  final _VariantDraft? base;
+  final Map<String,dynamic>? source;
+  final TextEditingController sku,factor,price;
+  String unit;
+  bool active,discard=false;
+  bool get saved=>source!=null;
+  void dispose(){sku.dispose();factor.dispose();price.dispose();}
+  Map<String,Object?>? change(){
+    final old=source;
+    if(old!=null&&discard)return {'kind':'discard','productId':old['productId'],
+      'expectedPriceVnd':old['priceVnd']};
+    final amount=int.tryParse(price.text.trim()),count=int.tryParse(factor.text.trim());
+    if(amount==null||amount<0||amount>1000000000000||count==null||count<1||count>1000000){
+      throw const FormatException('pack');
+    }
+    if(old!=null){
+      if(amount==old['priceVnd']&&count==old['unitsPerCarton']&&active==old['active'])return null;
+      if(active&&amount==0)throw const FormatException('pack');
+      return {'kind':'edit','productId':old['productId'],'priceVnd':amount,
+        'expectedPriceVnd':old['priceVnd'],'active':active,'expectedActive':old['active'],
+        'unitsPerCarton':count,'expectedUnitsPerCarton':old['unitsPerCarton']};
+    }
+    final code=sku.text.trim().toUpperCase();
+    if(!RegExp(r'^[A-Z0-9][A-Z0-9._-]{0,63}$').hasMatch(code)||active&&amount==0){
+      throw const FormatException('pack');
+    }
+    return {'kind':'create','sku':code,'baseVariantSku':base?.sku.text.trim(),
+      'unit':unit,'priceVnd':amount,'unitsPerCarton':count,'active':active};
+  }
+}
+
 class _ProductEditor extends StatefulWidget {
   const _ProductEditor({required this.product, required this.groups, required this.call, required this.sessionError,
     required this.token, required this.api, required this.imagesEnabled, this.preferredGroup});
@@ -784,6 +815,14 @@ class _ProductEditorState extends State<_ProductEditor> {
   late final List<_VariantDraft> _variants = [
     for (final v in rows(widget.product?['variants'] ?? [])) _VariantDraft(v),
   ];
+  late final List<_SalePackDraft> _packs=[
+    for(final p in rows(widget.product?['adminPacks']??[]))
+      _SalePackDraft(_variants.where((v)=>v.id!=null&&v.id==p['baseVariantId']).firstOrNull,p),
+  ];
+  void _removePack(_SalePackDraft pack){
+    setState(()=>_packs.remove(pack));
+    WidgetsBinding.instance.addPostFrameCallback((_)=>pack.dispose());
+  }
   bool _busy = false;
   bool get _fixedOptions => _variants.any((v) => v.id != null);
   bool get _two => _second.text.trim().isNotEmpty;
@@ -791,6 +830,7 @@ class _ProductEditorState extends State<_ProductEditor> {
   void dispose() {
     for (final c in [_sku, _name, _unit, _price, _desc, _first, _second]) { c.dispose(); }
     for (final v in _variants) { v.dispose(); }
+    for (final p in _packs) { p.dispose(); }
     super.dispose();
   }
   Widget _input(TextEditingController c, String label, int max,
@@ -835,6 +875,45 @@ class _ProductEditorState extends State<_ProductEditor> {
     if (key != null) IconButton(tooltip: 'Bỏ ảnh', onPressed: _locked ? null : () => setState(clear),
       icon: const Icon(Icons.close)),
   ]);
+  Widget _packFields(_VariantDraft? base)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+    for(final pack in _packs.where((p)=>identical(p.base,base))) Card(
+      key:ObjectKey(pack),margin:const EdgeInsets.only(bottom:8),
+      child:Padding(padding:const EdgeInsets.all(10),child:Column(
+        crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          if(pack.discard)...[
+            Text('Bỏ bản nháp ${asText(pack.source?['sku'])} khi lưu'),
+            TextButton(onPressed:_locked?null:()=>setState(()=>pack.discard=false),child:const Text('Giữ lại')),
+          ]else...[
+            Text(pack.saved?'Quy cách đã lưu':'Quy cách mới',style:Theme.of(context).textTheme.titleSmall),
+            if(pack.saved)Text('SKU: ${pack.sku.text} · ${pack.unit}')
+            else ...[
+              _input(pack.sku,'Mã SKU quy cách',64),
+              DropdownButtonFormField<String>(key:ObjectKey(pack.sku),initialValue:pack.unit,isExpanded:true,
+                decoration:const InputDecoration(labelText:'Đơn vị quy cách'),
+                items:[for(final u in const ['Thùng','Cây','Bao'])
+                  if(!_notebook||u=='Thùng'||u==pack.unit)DropdownMenuItem(value:u,child:Text(u))],
+                onChanged:_locked||_notebook?null:(u){if(u!=null)setState(()=>pack.unit=u);}),
+              const SizedBox(height:8),
+            ],
+            CompactPair(first:_input(pack.factor,'Số lượng / quy cách',7,numeric:true),
+              second:_input(pack.price,'Giá quy cách (đ)',13,numeric:true)),
+            SwitchListTile(title:const Text('Mở bán quy cách'),value:pack.active,
+              subtitle:const Text('Cần giá dương, sản phẩm và chủ đề đang bán.'),
+              onChanged:_locked?null:(value)=>setState(()=>pack.active=value)),
+            if(pack.saved)Text(pack.source?['available']==true?'Đang bán theo dữ liệu đã lưu':
+              pack.source?['active']==true?'Đã bật nhưng chưa khả dụng':'Chưa mở bán'),
+            if(!pack.saved)TextButton(onPressed:_locked?null:()=>_removePack(pack),
+              child:const Text('Bỏ quy cách mới')),
+            if(pack.saved&&pack.source?['active']==false)TextButton(
+              onPressed:_locked?null:()=>setState(()=>pack.discard=true),
+              child:const Text('Bỏ bản nháp khi lưu')),
+          ],
+        ]),
+      )),
+    ),
+    OutlinedButton.icon(onPressed:_locked||_packs.length>=200?null:()=>setState(()=>_packs.add(_SalePackDraft(base))),
+      icon:const Icon(Icons.add),label:const Text('Thêm quy cách')),
+  ]);
   Future<void> _save() async {
     if (_locked) return;
     if (_group == null) { tandoToast(context, 'Chọn hoặc tạo danh mục trước khi lưu sản phẩm.', error: true); return; }
@@ -847,6 +926,19 @@ class _ProductEditorState extends State<_ProductEditor> {
     List<Map<String, Object?>> variants;
     try { variants = _variants.map((v) => v.data(_two)).toList(); }
     catch (_) { tandoToast(context, 'Kiểm tra mã, tên và giá từng phân loại.', error: true); return; }
+    final packChanges=<Map<String,Object?>>[];
+    try{
+      for(final p in _packs){
+        if(!p.saved&&(_notebook&&p.unit!='Thùng'||p.base==null&&_variants.isNotEmpty)){
+          throw const FormatException('pack');
+        }
+        final change=p.change();
+        if(change!=null)packChanges.add(change);
+      }
+    }catch(_){
+      tandoToast(context,'Kiểm tra SKU, đơn vị quy cách, chủ đề, số lượng và giá. Quy cách mở bán cần giá lớn hơn 0.',error:true);
+      return;
+    }
     setState(() { _busy = true; });
     try {
       final existing = widget.product;
@@ -862,6 +954,7 @@ class _ProductEditorState extends State<_ProductEditor> {
           'optionName1': variants.isEmpty ? null : _first.text.trim(),
           'optionName2': variants.isEmpty || !_two ? null : _second.text.trim(),
           'variants': variants,
+          if(packChanges.isNotEmpty)'packChanges':packChanges,
         });
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
@@ -926,30 +1019,34 @@ class _ProductEditorState extends State<_ProductEditor> {
         if (_groups.isEmpty) const Text('Chưa có danh mục. Tạo danh mục mới để lưu sản phẩm.'),
         TextButton.icon(onPressed: _locked ? null : _createGroup, icon: const Icon(Icons.create_new_folder_outlined),
           label: const Text('Tạo danh mục mới')),
-        if(widget.product!=null) ...[
-          OutlinedButton.icon(onPressed:_locked?null:()=>showDialog<void>(context:context,barrierDismissible:false,
-            builder:(_)=>AdminPackDialog(product:widget.product!,call:widget.call,sessionError:widget.sessionError)),
-            icon:const Icon(Icons.inventory_2_outlined),label:const Text('Quy cách lẻ / thùng')),
-          const Text('Quản lý theo dữ liệu sản phẩm đã lưu.'),
-        ],
         const SizedBox(height: 8),
         _input(_sku, internalCatalogSku(widget.product?['sku']) ? 'Mã nhóm nội bộ' : 'Mã sản phẩm',
           64, fixed: widget.product != null),
         _input(_name, 'Tên sản phẩm', 160),
-        CompactPair(first:_input(_unit, 'Đơn vị tính', 40),
-          second:_input(_price, 'Giá mặc định (đ)', 13, numeric: true)),
+        Card(child:Padding(padding:const EdgeInsets.all(10),child:Column(
+          crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          Text('Hình thức bán hàng',style:Theme.of(context).textTheme.titleMedium),
+          if(_notebook)const Text('Tập Vở: chỉ đặt theo thùng.')
+          else SwitchListTile(title:const Text('Cho phép bán lẻ'),value:_retailEnabled,
+            subtitle:const Text('Khách đã duyệt giá có thể đặt theo đơn vị gốc khi có giá hợp lệ.'),
+            onChanged:_locked?null:(v)=>setState(()=>_retailEnabled=v)),
+          CompactPair(first:_input(_unit,'Đơn vị tính',40),
+            second:_input(_price,'Giá mặc định (đ)',13,numeric:true)),
+          SwitchListTile(key:const ValueKey('catalog-show-unit-price'),
+            title:const Text('Hiển thị giá đơn vị tham khảo'),value:_showUnitPrice,
+            subtitle:const Text('Không mở bán lẻ. Giá đặt lẻ hợp lệ luôn hiển thị cho khách đã duyệt giá. Giá 0 là chưa có giá.'),
+            onChanged:_locked?null:(v)=>setState(()=>_showUnitPrice=v)),
+          SwitchListTile(title:const Text('Đang kinh doanh'),value:_active,
+            onChanged:_locked?null:(v)=>setState(()=>_active=v)),
+          if(_variants.isEmpty||_packs.any((p)=>p.base==null))...[
+            const Divider(),
+            const Text('Quy cách bán · Giá độc lập, không tự tính từ giá đơn vị.'),
+            _packFields(null),
+          ]else const Text('Thiết lập quy cách riêng trong từng chủ đề bên dưới.'),
+        ]))),
         _input(_desc, 'Mô tả', 1000),
         _photo(_imageKey, (key) => _imageKey = key, () => _imageKey = null),
         _galleryEditor(_gallery),
-        if(_notebook) const Text('Tập Vở chỉ bán thùng. SKU gốc dùng để liên kết quy cách.')
-        else SwitchListTile(title:const Text('Cho phép bán lẻ'),value:_retailEnabled,
-          onChanged:_locked?null:(v)=>setState(()=>_retailEnabled=v)),
-        SwitchListTile(key:const ValueKey('catalog-show-unit-price'),
-          title:const Text('Hiển thị giá đơn vị gốc'),value:_showUnitPrice,
-          subtitle:const Text('Áp dụng khi không bán lẻ. Giá đơn vị được đặt mua luôn hiển thị cho khách đã duyệt giá.'),
-          onChanged:_locked?null:(v)=>setState(()=>_showUnitPrice=v)),
-        SwitchListTile(title: const Text('Đang kinh doanh'), value: _active,
-          onChanged: _locked ? null : (v) => setState(() => _active = v)),
         const Divider(),
         Text('Phân loại sản phẩm',style:Theme.of(context).textTheme.titleSmall),
         const Text('Giá riêng để trống: dùng giá chung.'),
@@ -969,14 +1066,20 @@ class _ProductEditorState extends State<_ProductEditor> {
             _galleryEditor(v.galleryKeys),
             SwitchListTile(title: const Text('Đang bán'), value: v.active,
               onChanged: _locked ? null : (value) => setState(() => v.active = value)),
+            const Divider(),
+            const Text('Quy cách của chủ đề này'),
+            _packFields(v),
             if (v.id == null) TextButton(onPressed: _locked ? null : () {
-              setState(() => _variants.remove(v));
+              final removed=_packs.where((p)=>identical(p.base,v)).toList();
+              setState((){_variants.remove(v);_packs.removeWhere(removed.contains);});
               // Controllers are disposed after the removed field leaves the tree.
-              WidgetsBinding.instance.addPostFrameCallback((_) => v.dispose());
+              WidgetsBinding.instance.addPostFrameCallback((_){
+                v.dispose();for(final p in removed){p.dispose();}
+              });
             }, child: const Text('Bỏ phân loại mới')),
           ]),
         )),
-        TextButton.icon(onPressed: _locked || _variants.length >= 40 ? null : () =>
+        TextButton.icon(onPressed: _locked || _variants.length >= 40 || _packs.any((p)=>p.base==null) ? null : () =>
           setState(() => _variants.add(_VariantDraft())), icon: const Icon(Icons.add),
           label: const Text('Thêm phân loại')),
           if (_locked) const LinearProgressIndicator(),

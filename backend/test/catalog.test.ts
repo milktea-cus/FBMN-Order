@@ -407,6 +407,46 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     assert.equal((await call("/me/contact","customer","PUT",{phone:"0910000000"})).status,405);
     assert.equal((await call("/admin/settings/contact","admin","PUT",{phone:""})).status,200);
     assert.deepEqual(await (await call("/me/contact","customer")).json(),{phone:""});
+    // New theme and independent pack are saved atomically, using existing
+    // pack guards. An invalid pack or stale edit rolls back the entire write.
+    const atomicGroup=await call("/admin/catalog/groups","admin","POST",
+      {name:prefix+"-ATOMIC",code:prefix+"-ATOMIC",line:"STATIONERY",active:true,sortOrder:0});
+    assert.equal(atomicGroup.status,201);
+    const atomic={...input,groupId:(await atomicGroup.json()).group.id,sku:prefix+"-ATOMIC",
+      retailEnabled:false,showUnitPrice:true,variants:[{...input.variants[0]!,sku:prefix+"-ATOMIC-A"}]};
+    const atomicPack={kind:"create",sku:prefix+"-ATOMIC-BOX",baseVariantSku:prefix+"-ATOMIC-A",
+      unit:"Cây",unitsPerCarton:6,priceVnd:420000,active:true};
+    assert.equal((await call("/admin/catalog/products","admin","POST",{...atomic,
+      packChanges:[{...atomicPack,priceVnd:0}]})).status,400);
+    assert.equal(await db.product.findUnique({where:{sku:atomic.sku}}),null);
+    assert.equal((await call("/admin/catalog/products","admin","POST",{...atomic,
+      packChanges:[{...atomicPack,baseVariantSku:prefix+"-UNKNOWN"}]})).status,400);
+    assert.equal(await db.product.findUnique({where:{sku:atomic.sku}}),null);
+    const atomicResponse=await call("/admin/catalog/products","admin","POST",{...atomic,packChanges:[atomicPack]});
+    assert.equal(atomicResponse.status,201);
+    const atomicSaved=(await atomicResponse.json()).product;
+    const atomicPath="/admin/catalog/products/"+atomicSaved.id;
+    const atomicDetail=(await (await call(atomicPath,"admin")).json()).product;
+    assert.equal(atomicDetail.adminPacks.length,1);
+    const independent=atomicDetail.adminPacks[0];
+    assert.equal(independent.active,true);assert.equal(independent.available,true);
+    assert.equal(independent.baseVariantId,atomicSaved.variants[0].id);
+    const customerAtomic=(await (await call("/catalog/products/"+atomicSaved.id,"customer")).json()).product;
+    assert.equal(customerAtomic.retailOrderable,false);assert.equal(customerAtomic.minUnitPriceVnd,95000);
+    assert.equal(customerAtomic.packs[0].priceVnd,420000);
+    assert.equal(customerAtomic.adminPacks,undefined);
+    const editAtomic={...atomic,variants:[{...atomic.variants[0]!,id:atomicSaved.variants[0].id}],
+      expectedPriceRevision:atomicDetail.priceRevision};
+    const editChange={kind:"edit",productId:independent.productId,priceVnd:430000,expectedPriceVnd:420000,
+      active:true,expectedActive:true,unitsPerCarton:8,expectedUnitsPerCarton:6};
+    assert.equal((await call(atomicPath,"admin","PUT",{...editAtomic,showUnitPrice:undefined,
+      name:"Must roll back",packChanges:[{...editChange,expectedPriceVnd:1}]})).status,409);
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:atomicSaved.id}})).name,atomic.name);
+    assert.equal((await call(atomicPath,"admin","PUT",{...editAtomic,showUnitPrice:undefined,
+      retailEnabled:true,packChanges:[editChange]})).status,200);
+    const both=(await (await call("/catalog/products/"+atomicSaved.id,"customer")).json()).product;
+    assert.equal(both.retailOrderable,true);assert.equal(both.packs[0].priceVnd,430000);
+    assert.equal(both.packs[0].unitsPerCarton,8);
   }finally{
     await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));
     await db.productPack.deleteMany({where:{cartonProduct:{sku:{startsWith:prefix}}}});

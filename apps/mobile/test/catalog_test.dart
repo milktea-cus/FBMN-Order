@@ -251,7 +251,7 @@ void main() {
     final book=<String,dynamic>{'unit':'Quyển','productLine':'NOTEBOOK','retailOrderable':false,
       'minPriceVnd':980000,'maxPriceVnd':980000,'minUnitPriceVnd':9800,'maxUnitPriceVnd':9800,
       'packPrices':{'Thùng':{'min':980000,'max':980000}}};
-    expect(catalogDisplayPrices(book),'9.800đ / Quyển\nThùng: 980.000đ');
+    expect(catalogDisplayPrices(book),'Tham khảo: 9.800đ / Quyển\nThùng: 980.000đ');
     expect(catalogDisplayPrices({...book,'minUnitPriceVnd':null,'maxUnitPriceVnd':null}),'Thùng: 980.000đ');
     expect(catalogDisplayPrices({...book}..remove('minUnitPriceVnd')..remove('maxUnitPriceVnd')),'Thùng: 980.000đ');
     expect(catalogDisplayPrices({...book,'minPriceVnd':null,'maxPriceVnd':null,'minUnitPriceVnd':null,

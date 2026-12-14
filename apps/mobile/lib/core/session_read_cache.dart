@@ -15,8 +15,13 @@ _ReadPolicy? _readPolicy(String path, String method, Map<String, Object?>? body)
   final catalog = p.startsWith('catalog/') || p.startsWith('admin/catalog/');
   if (catalog) {
     if (get && p.endsWith('/groups')) return (ReadDomain.groups, const Duration(minutes: 30));
+    // A customer reopening detail must see the current server price and
+    // visibility policy. Keep the same mutation/revocation fence.
+    if (get && RegExp(r'^catalog/products/[^/]+$').hasMatch(p)) {
+      return (ReadDomain.products, Duration.zero);
+    }
     if ((post && (p.endsWith('/products/search') || p.endsWith('/search-index'))) ||
-        (get && RegExp(r'^(admin/)?catalog/products/[^/]+$').hasMatch(p))) {
+        (get && RegExp(r'^admin/catalog/products/[^/]+$').hasMatch(p))) {
       return (ReadDomain.products, const Duration(minutes: 5));
     }
   }
@@ -217,7 +222,7 @@ class _SessionReadCache {
         final payload = await flight.future;
         if (_cleared) throw const AuthFailure('session_changed');
         if ((revisions[domain] ?? 0) != revision) continue;
-        if (key.length <= 8192 && payload.length <= 512 * 1024) {
+        if (ttl > Duration.zero && key.length <= 8192 && payload.length <= 512 * 1024) {
           _entries[key] = _CachedRead(domain, clock() + ttl, payload);
           if (_entries.length > 64) _entries.remove(_entries.keys.first);
         }
