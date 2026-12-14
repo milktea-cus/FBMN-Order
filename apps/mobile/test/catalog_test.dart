@@ -260,6 +260,16 @@ void main() {
       'minUnitPriceVnd':5000,'maxUnitPriceVnd':5000}),'5.000đ / Chiếc\nThùng: 980.000đ');
   });
 
+  test('stationery box prices retain the independent pack price',(){
+    final base=<String,dynamic>{'id':'p','productLine':'STATIONERY','unit':'Cái','hasVariants':false,
+      'retailOrderable':true,'minUnitPriceVnd':5000,'maxUnitPriceVnd':5000};
+    final pack={'productId':'box','baseVariantId':null,'sku':'P-HOP','unit':'Hộp','unitsPerCarton':12,'priceVnd':54000};
+    expect(catalogDisplayPrices({...base,'packs':[pack]}),'5.000đ / Cái\nHộp: 54.000đ');
+    expect(catalogDisplayPrices({...base,'retailOrderable':false,'packPrices':{'Hộp':{'min':54000,'max':54000}}}),
+      'Tham khảo: 5.000đ / Cái\nHộp: 54.000đ');
+    expect(()=>catalogDisplayPrices({...base,'productLine':'NOTEBOOK','packs':[pack]}),throwsA(isA<AuthFailure>()));
+  });
+
   test('carton notes remain informational and exact-SKU scoped', () {
     final p = <String, dynamic>{'hasVariants': true,
       'description': 'Thông tin mẫu\nSKU FIXTURE-A: 1 thùng: 6 chai\nSKU FIXTURE-B: 1 thùng: 12 chai'};
@@ -608,7 +618,7 @@ void main() {
       {'id':'b','sku':'SIRO-B','value1':'Đào','value2':'','priceVnd':110000,'active':true},
     ],'packs':[
       {'productId':'pa','baseVariantId':'a','sku':'PACK-A','unit':'Thùng','unitsPerCarton':6,'priceVnd':500000},
-      {'productId':'pb','baseVariantId':'b','sku':'PACK-B','unit':'Bao','unitsPerCarton':3,'priceVnd':300000},
+      {'productId':'pb','baseVariantId':'b','sku':'PACK-B','unit':'Hộp','unitsPerCarton':3,'priceVnd':300000},
     ]};
     List<Map<String,Object?>>? added;
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:Builder(builder:(ctx)=>TextButton(

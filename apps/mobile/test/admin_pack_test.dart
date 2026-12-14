@@ -103,6 +103,33 @@ void main(){
     expect(find.text('650đ / Thùng'),findsOneWidget);
   });
 
+  testWidgets('Admin can stage a VPP Hộp with its independent SKU and price',(tester)async{
+    Map<String,Object?>? written;
+    Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body})async{
+      expect(path,'products/base/packs');
+      if(method=='GET')return const AuthReply({'packs':[]});
+      expect(method,'POST');written=body;
+      return const AuthReply({'pack':{'productId':'box'}});
+    }
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:AdminPackDialog(
+      product:{...product,'productLine':'STATIONERY'},call:call,sessionError:(_)=>fail('unexpected authentication failure')))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Thêm SKU quy cách'));await tester.pumpAndSettle();
+    Finder field(String label)=>find.byWidgetPredicate((w)=>w is TextField&&w.decoration?.labelText==label);
+    await tester.enterText(field('Mã SKU quy cách'),'BOX');
+    FocusManager.instance.primaryFocus?.unfocus();await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));await tester.pumpAndSettle();
+    await tester.tap(find.text('Hộp').last);await tester.pumpAndSettle();
+    await tester.ensureVisible(field('Số lượng lẻ / quy cách'));
+    await tester.enterText(field('Số lượng lẻ / quy cách'),'12');
+    await tester.ensureVisible(field('Giá quy cách (đ)'));
+    await tester.enterText(field('Giá quy cách (đ)'),'54000');
+    FocusManager.instance.primaryFocus?.unfocus();await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Lưu SKU quy cách'));
+    await tester.tap(find.text('Lưu SKU quy cách'));await tester.pumpAndSettle();
+    expect(written,{'sku':'BOX','baseVariantId':null,'unitsPerCarton':12,'priceVnd':54000,'unit':'Hộp'});
+  });
+
   testWidgets('Before migration admin pack error does not permit writes',(tester)async{
     Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body})async{
       expect(method,'GET');throw const AuthFailure('pack_schema_unavailable',503);

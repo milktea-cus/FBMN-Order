@@ -156,6 +156,16 @@ void main() {
     payload['popups'] = [invalid, legacy];
     expect(() => CustomerHomeSnapshot.fromJson(payload), throwsFormatException);
   });
+  test('featured stationery box ranges parse and render without inventing retail prices',(){
+    final item={...product(),'productLine':'STATIONERY','unit':'Cái','retailOrderable':false,
+      'minPriceVnd':54000,'maxPriceVnd':54000,'packPrices':{'Hộp':{'min':54000,'max':54000}}};
+    final fixture=HomeFixture(()=>Duration.zero,featured:true,featuredItems:[item]);
+    final parsed=CustomerHomeSnapshot.fromJson(fixture.payload());
+    expect(parsed.products.single['packPrices'],item['packPrices']);
+    expect(catalogDisplayPrices(parsed.products.single),'Hộp: 54.000đ');
+    expect(()=>CustomerHomeSnapshot.fromJson({...fixture.payload(),
+      'featuredProducts':[{...item,'productLine':'NOTEBOOK'}]}),throwsFormatException);
+  });
   test('rejects inconsistent active blocks and expired campaigns', () {
     final api = HomeFixture(() => Duration.zero);
     final raw = api.payload();

@@ -39,6 +39,19 @@ void main(){
     expect(()=>draftLines(detail,[{'productId':'carton','variantId':'v1','quantity':1}]),throwsA(isA<AuthFailure>()));
     expect(()=>offlineCatalog([<String,dynamic>{...product,'packs':[{...pack,'priceVnd':0}]}]),throwsA(isA<AuthFailure>()));
   });
+  test('offline stationery box preserves identity, price visibility and draft quantity',(){
+    final box={'productId':'box','baseVariantId':'v1','sku':'DAU-HOP',
+      'unit':'Hộp','unitsPerCarton':12,'priceVnd':120000};
+    final input=<String,dynamic>{...product,'productLine':'STATIONERY','packs':[box]};
+    final projected=offlineCatalog([input]).single;
+    expect((projected['packs'] as List).single,box);
+    final hidden=offlineCatalog([input],hidePrices:true).single;
+    expect((hidden['packs'] as List).single['priceVnd'],isNull);
+    final detail={...projected,'variants':projected['searchVariants']};
+    expect(draftLines(detail,[{'productId':'box','variantId':null,'quantity':2}]).single,
+      {'productId':'box','variantId':null,'quantity':2,'name':'Siro dâu','variantName':'DAU-HOP · Hộp'});
+    expect(()=>offlineCatalog([{...input,'productLine':'NOTEBOOK'}]),throwsA(isA<AuthFailure>()));
+  });
   test('offline catalog hides reference unit prices as well as sale prices',(){
     final book=<String,dynamic>{...product,'showUnitPrice':true,'unitPriceVnd':9800,
       'minUnitPriceVnd':9800,'maxUnitPriceVnd':10500,
