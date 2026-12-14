@@ -31,8 +31,8 @@ void main(){
     final field=find.byWidgetPredicate((w)=>w is TextField&&w.decoration?.labelText=='Giá quy cách (đ)');
     await tester.enterText(field,'650');
     FocusManager.instance.primaryFocus?.unfocus();await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Lưu SKU thùng'));
-    await tester.tap(find.text('Lưu SKU thùng'));await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Lưu SKU quy cách'));
+    await tester.tap(find.text('Lưu SKU quy cách'));await tester.pumpAndSettle();
     expect(written,{'priceVnd':650,'expectedPriceVnd':550,'active':false,'expectedActive':false,'unitsPerCarton':6,'expectedUnitsPerCarton':6});
     expect(find.text('650đ / Thùng'),findsOneWidget);
     expect(find.text('100đ / Chai'),findsOneWidget);
@@ -57,8 +57,8 @@ void main(){
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Sửa giá'));
     await tester.tap(find.text('Sửa giá'));await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Lưu SKU thùng'));
-    await tester.tap(find.text('Lưu SKU thùng'));await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Lưu SKU quy cách'));
+    await tester.tap(find.text('Lưu SKU quy cách'));await tester.pumpAndSettle();
     expect(find.textContaining('Tải lại trước khi lưu'),findsOneWidget);
     await tester.tap(find.text('Hủy'));await tester.pumpAndSettle();
     expect(reads,2);
@@ -88,16 +88,16 @@ void main(){
     await tester.ensureVisible(toggle);
     expect(tester.widget<SwitchListTile>(toggle).value,isFalse);
     await tester.tap(find.text('Mở bán'));await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Lưu SKU thùng'));
-    await tester.tap(find.text('Lưu SKU thùng'));await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Lưu SKU quy cách'));
+    await tester.tap(find.text('Lưu SKU quy cách'));await tester.pumpAndSettle();
     expect(writes,isEmpty);
     expect(find.text('Nhập giá lớn hơn 0 trước khi mở bán.'),findsOneWidget);
     final field=find.byWidgetPredicate((w)=>w is TextField&&w.decoration?.labelText=='Giá quy cách (đ)');
     await tester.ensureVisible(field);
     await tester.enterText(field,'650');
     FocusManager.instance.primaryFocus?.unfocus();await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Lưu SKU thùng'));
-    await tester.tap(find.text('Lưu SKU thùng'));await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Lưu SKU quy cách'));
+    await tester.tap(find.text('Lưu SKU quy cách'));await tester.pumpAndSettle();
     expect(writes.single,{'priceVnd':650,'expectedPriceVnd':0,'active':true,'expectedActive':false,'unitsPerCarton':6,'expectedUnitsPerCarton':6});
     expect(find.text('Đang bán'),findsOneWidget);
     expect(find.text('650đ / Thùng'),findsOneWidget);
@@ -111,7 +111,7 @@ void main(){
       product:product,call:call,sessionError:(_)=>fail('unexpected authentication failure')))));
     await tester.pumpAndSettle();
     expect(find.textContaining('chưa được triển khai dữ liệu'),findsOneWidget);
-    final add=find.ancestor(of:find.text('Thêm SKU thùng'),matching:find.byWidgetPredicate((w)=>w is OutlinedButton));
+    final add=find.ancestor(of:find.text('Thêm SKU quy cách'),matching:find.byWidgetPredicate((w)=>w is OutlinedButton));
     expect(tester.widget<OutlinedButton>(add).onPressed,isNull);
   });
 }

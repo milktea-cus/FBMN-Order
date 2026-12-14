@@ -56,14 +56,14 @@ String packPriceLabel(Map<String,dynamic> product){
   }
   final home=product['packPrices'];
   if(home is Map){
-    for(final unit in const ['Thùng','Cây','Bao']){
+    for(final unit in catalogPackUnits){
       final value=home[unit];
       if(value is Map&&value['min'] is int&&value['max'] is int){
         prices[unit]=(value['min'] as int,value['max'] as int);
       }
     }
   }
-  return [for(final unit in const ['Thùng','Cây','Bao'])if(prices.containsKey(unit))
+  return [for(final unit in catalogPackUnits)if(prices.containsKey(unit))
     '$unit: ${money(prices[unit]!.$1)}${prices[unit]!.$1==prices[unit]!.$2?'':' – ${money(prices[unit]!.$2)}'}'].join('\n');
 }
 
@@ -981,7 +981,7 @@ class _ProductEditorState extends State<_ProductEditor> {
               _input(pack.sku,'Mã SKU quy cách',64),
               DropdownButtonFormField<String>(key:ObjectKey(pack.sku),initialValue:pack.unit,isExpanded:true,
                 decoration:const InputDecoration(labelText:'Đơn vị quy cách'),
-                items:[for(final u in const ['Thùng','Cây','Bao'])
+                items:[for(final u in catalogPackUnits)
                   if(!_notebook||u=='Thùng'||u==pack.unit)DropdownMenuItem(value:u,child:Text(u))],
                 onChanged:_locked||_notebook?null:(u){if(u!=null)setState(()=>pack.unit=u);}),
               const SizedBox(height:8),
