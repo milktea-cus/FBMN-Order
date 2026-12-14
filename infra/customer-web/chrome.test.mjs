@@ -92,15 +92,15 @@ test("real Chrome: host-only HttpOnly cookie, renewal serialization, expiry and 
     server=createServer({key:await readFile(key),cert:await readFile(cert)},async(req,res)=>{
       try{
         if(req.url==="/"){
-          res.writeHead(200,{"Content-Type":"text/html"});
-          return res.end('<!doctype html><script src="/tando_offline.js"></script><script src="/tando_auth.js"></script>fixture');
+          res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});
+          return res.end('<!doctype html><meta charset="UTF-8"><script src="/tando_offline.js"></script><script src="/tando_auth.js"></script>fixture');
         }
         if(req.url==="/tando_offline.js"){
-          res.writeHead(200,{"Content-Type":"text/javascript"});
+          res.writeHead(200,{"Content-Type":"text/javascript; charset=utf-8"});
           return res.end(offlineBridge);
         }
         if(req.url==="/tando_auth.js"){
-          res.writeHead(200,{"Content-Type":"text/javascript"});
+          res.writeHead(200,{"Content-Type":"text/javascript; charset=utf-8"});
           return res.end(bridge);
         }
         if(!req.url?.startsWith("/api/v1/")){res.writeHead(404);return res.end();}
@@ -143,6 +143,8 @@ test("real Chrome: host-only HttpOnly cookie, renewal serialization, expiry and 
     await cdp.send("Page.navigate",{url:origin});
     await until(()=>evaluate("typeof globalThis.tandoBrowserRequest === 'function'"));
     assert.equal(await evaluate("isSecureContext && !!navigator.locks"),true);
+    // Match the production PWA document encoding before checking Vietnamese pack units.
+    assert.equal(await evaluate("document.characterSet"),"UTF-8");
     const login=await evaluate("tandoBrowserRequest('/api/v1/auth/login','POST',JSON.stringify({email:'fixture@example.invalid',password:'fixture'}),null).then(JSON.parse)");
     const handle=login.body.session;
     const generation=handle.split(".")[2];
