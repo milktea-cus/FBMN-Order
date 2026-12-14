@@ -41,7 +41,7 @@ class AuthFailure implements Exception {
     'try_later' => 'Thao tác quá nhiều. Hãy thử lại sau.',
     'invalid_field' || 'invalid_email' || 'invalid_otp' || 'invalid_coordinates' ||
       'invalid_sku' || 'invalid_group' || 'invalid_group_line' || 'invalid_group_code' || 'invalid_pack_unit' || 'invalid_variants' || 'invalid_image' => 'Kiểm tra lại thông tin nhập.',
-    'category_icon_changed' => 'Icon danh mục đã thay đổi. Đóng và mở lại danh mục trước khi lưu.',
+    'category_icon_changed' => 'Icon danh mục đã thay đổi. Tải lại danh mục trước khi lưu.',
     'duplicate_group' => 'Tên danh mục đã tồn tại. Vui lòng chọn tên khác.',
     'duplicate_sku' || 'duplicate_variant' => 'Mã sản phẩm hoặc mã phân loại bị trùng.',
     'invalid_phone' => 'Nhập số điện thoại Việt Nam hợp lệ hoặc để trống.',

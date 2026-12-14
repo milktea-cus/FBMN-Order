@@ -331,8 +331,9 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
     final saved = await showDialog<Map<String,dynamic>>(context: context, barrierDismissible: false, builder: (_) =>
       _GroupEditor(group: group, call: _call, sessionError: widget.sessionError,
         api:widget.api,token:widget.token,imagesEnabled:supportsNativeAuth(widget.api)));
-    if (mounted && saved != null) {
-      tandoToast(context, 'Đã lưu danh mục.');
+    if (mounted) {
+      if(saved!=null)tandoToast(context, 'Đã lưu danh mục.');
+      // The editor may have reconciled a conflict before being cancelled.
       await _load(retain:true);
     }
   }
@@ -644,11 +645,46 @@ class _GroupEditorState extends State<_GroupEditor> {
   late String? _line = widget.group?['line'] as String?;
   late final _sort = TextEditingController(text: asText(widget.group?['sortOrder'] ?? 0));
   late bool _active = widget.group?['active'] != false;
-  late final String? _expectedIcon=CatalogImages.valid(widget.group?['iconKey'])?widget.group!['iconKey'] as String:null;
+  late String? _expectedIcon=CatalogImages.valid(widget.group?['iconKey'])?widget.group!['iconKey'] as String:null;
   late String? _iconKey=_expectedIcon;
-  bool _busy = false;
+  bool _busy = false, _reloadRequired=false;
+  int _reloadSerial=0;
+  String? _notice;
+  Future<void> _reloadGroup() async {
+    setState((){_busy=true;_reloadRequired=true;_notice=null;});
+    try{
+      refreshReads(widget.api,{ReadDomain.groups});
+      final groups=rows((await widget.call('groups')).data['groups']);
+      final latest=groups.where((g)=>itemId(g)==itemId(widget.group!)).firstOrNull;
+      if(latest==null)throw const AuthFailure('not_found',404);
+      final icon=latest['iconKey'],line=latest['line'],name=latest['name'],
+        code=latest['code'],sort=latest['sortOrder'],active=latest['active'];
+      if((icon!=null&&!CatalogImages.valid(icon))||
+        (line!=null&&!const ['NOTEBOOK','STATIONERY'].contains(line))||
+        name is! String||(code!=null&&code is! String)||sort is! int||active is! bool){
+        throw const AuthFailure('invalid_response');
+      }
+      if(!mounted)return;
+      // Reset the whole draft to the authoritative group. Do not replay a
+      // stale icon deletion, rename, classification or stop-sale state.
+      setState((){
+        _expectedIcon=icon as String?;_iconKey=_expectedIcon;
+        _name.text=name;_code.text=code as String? ?? '';_sort.text=sort.toString();
+        _line=line as String?;_active=active;_reloadSerial++;
+        _reloadRequired=false;
+        _notice='Danh mục đã thay đổi. Đã tải dữ liệu mới; kiểm tra và sửa lại trước khi lưu.';
+      });
+    }catch(error){
+      if(mounted){
+        setState(()=>_notice='Chưa tải được danh mục mới. Tải lại trước khi lưu.');
+        if(error is AuthFailure&&error.invalidSession)widget.sessionError(error);
+      }
+    }finally{
+      if(mounted)setState(()=>_busy=false);
+    }
+  }
   Future<void> _pickIcon() async {
-    if(_busy||!widget.imagesEnabled)return;
+    if(_busy||_reloadRequired||!widget.imagesEnabled)return;
     setState(()=>_busy=true);
     try{
       final key=await CatalogImages.pickLogoAndUpload(widget.api,widget.token);
@@ -663,6 +699,7 @@ class _GroupEditorState extends State<_GroupEditor> {
   @override
   void dispose() { _name.dispose(); _code.dispose(); _sort.dispose(); super.dispose(); }
   Future<void> _save() async {
+    if(_busy||_reloadRequired)return;
     final sort = int.tryParse(_sort.text);
     if (_name.text.trim().isEmpty || sort == null || sort < 0 || _line==null ||
         !RegExp(r'^[A-Z0-9][A-Z0-9._-]{0,31}$').hasMatch(_code.text.trim().toUpperCase())) {
@@ -681,6 +718,11 @@ class _GroupEditorState extends State<_GroupEditor> {
       itemId(saved);
       if (mounted) Navigator.pop(context, saved);
     } catch (error) {
+      if(mounted&&widget.group!=null&&error is AuthFailure&&
+          error.status==409&&error.code=='category_icon_changed'){
+        await _reloadGroup();
+        return;
+      }
       if (mounted) {
         setState(() => _busy = false);
         tandoToast(context, authMessage(error), error: true);
@@ -696,15 +738,18 @@ class _GroupEditorState extends State<_GroupEditor> {
     actionsPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
     title: Text(widget.group == null ? 'Thêm danh mục' : 'Sửa danh mục'),
     content: SizedBox(width:420,child:SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      if(_notice!=null)Padding(padding:const EdgeInsets.only(bottom:8),child:Text(_notice!)),
+      if(_reloadRequired)TextButton.icon(onPressed:_busy?null:_reloadGroup,
+        icon:const Icon(Icons.refresh),label:const Text('Tải lại danh mục')),
       Row(children:[
         CategoryIcon(iconKey:_iconKey,line:_line,size:64),
         const SizedBox(width:12),
         Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           const Text('Icon danh mục'),
-          OutlinedButton.icon(onPressed:_busy||!widget.imagesEnabled?null:_pickIcon,
+          OutlinedButton.icon(onPressed:_busy||_reloadRequired||!widget.imagesEnabled?null:_pickIcon,
             icon:const Icon(Icons.add_photo_alternate_outlined),label:const Text('Chọn icon')),
         ])),
-        IconButton(tooltip:'Bỏ icon',onPressed:_busy||_iconKey==null?null:()=>setState(()=>_iconKey=null),
+        IconButton(tooltip:'Bỏ icon',onPressed:_busy||_reloadRequired||_iconKey==null?null:()=>setState(()=>_iconKey=null),
           icon:const Icon(Icons.delete_outline)),
       ]),
       const SizedBox(height:8),
@@ -713,7 +758,7 @@ class _GroupEditorState extends State<_GroupEditor> {
           decoration:const InputDecoration(labelText:'Tên danh mục',counterText:'')),
         second:TextField(controller:_sort,enabled:!_busy,keyboardType:TextInputType.number,
           decoration:const InputDecoration(labelText:'Thứ tự'))),
-      DropdownButtonFormField<String>(key:const ValueKey('catalog-group-line'),initialValue:_line,isExpanded:true,
+      DropdownButtonFormField<String>(key:ValueKey(_reloadSerial==0?'catalog-group-line':'catalog-group-line-$_reloadSerial'),initialValue:_line,isExpanded:true,
         decoration:const InputDecoration(labelText:'Nhóm lớn'),
         items:const [DropdownMenuItem(value:'NOTEBOOK',child:Text('Tập Vở')),DropdownMenuItem(value:'STATIONERY',child:Text('VPP'))],
         onChanged:_busy?null:(v)=>setState(()=>_line=v)),
@@ -723,7 +768,7 @@ class _GroupEditorState extends State<_GroupEditor> {
       if (_busy) const LinearProgressIndicator(),
     ]))),
     actions: [TextButton(onPressed: _busy ? null : () => Navigator.pop(context), child: const Text('Hủy')),
-      FilledButton(onPressed: _busy ? null : _save, child: const Text('Lưu'))],
+      FilledButton(onPressed: _busy||_reloadRequired ? null : _save, child: const Text('Lưu'))],
   ));
 }
 

@@ -409,6 +409,38 @@ void main() {
     expect(find.byType(AlertDialog),findsNothing);
   });
 
+  testWidgets('category icon conflict reloads the entire group before any retry',(tester)async{
+    final api=CategoryIconConflictFixture();
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:CatalogPanel(
+      admin:true,api:api,token:'fixture.signed',initialGroupId:'g',sessionError:(_)=>fail('unexpected auth failure'),
+    ))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Thao tác sản phẩm'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Sửa danh mục đang chọn'));await tester.pumpAndSettle();
+    final name=find.byWidgetPredicate((w)=>w is TextField&&w.decoration?.labelText=='Tên danh mục');
+    final save=find.widgetWithText(FilledButton,'Lưu');
+    await tester.enterText(name,'Tên nháp');
+    FocusManager.instance.primaryFocus?.unfocus();await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Bỏ icon'));await tester.pumpAndSettle();
+    await tester.tap(save);await tester.pumpAndSettle();
+    expect(api.writes,hasLength(1));
+    expect(api.writes.first['expectedIconKey'],CategoryIconConflictFixture.oldIcon);
+    expect(api.writes.first['iconKey'],isNull);
+    expect(tester.widget<TextField>(name).controller!.text,'Tên mới');
+    expect(find.textContaining('Đã tải dữ liệu mới'),findsOneWidget);
+    expect(tester.widget<SwitchListTile>(find.widgetWithText(SwitchListTile,'Đang kinh doanh')).value,isFalse);
+    // No automatic reapplication of the deletion or other stale fields.
+    await tester.tap(find.byTooltip('Bỏ icon'));await tester.pumpAndSettle();
+    await tester.tap(save);await tester.pumpAndSettle();
+    expect(api.writes,hasLength(2));
+    expect(api.writes.last['expectedIconKey'],CategoryIconConflictFixture.newIcon);
+    expect(api.writes.last['iconKey'],isNull);
+    expect(api.writes.last['name'],'Tên mới');
+    expect(api.writes.last['active'],isFalse);
+    expect(api.writes.last['line'],'STATIONERY');
+    expect(find.byType(AlertDialog),findsNothing);
+  });
+
   testWidgets('price conflict reloads current prices and setting while keeping unrelated draft edits',(tester)async{
     final api=VisibilityConflictFixture();
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:CatalogPanel(
@@ -677,6 +709,26 @@ class VisibilityConflictFixture implements AuthApi {
         }
         return const AuthReply({'product':product});
       }
+    }
+    throw const AuthFailure('not_found',404);
+  }
+}
+
+class CategoryIconConflictFixture implements AuthApi {
+  static const oldIcon='12345678-1234-4123-8123-123456789abc.png';
+  static const newIcon='12345678-1234-4123-8123-123456789abd.png';
+  final writes=<Map<String,Object?>>[];
+  Map<String,dynamic> get group=>{'id':'g','name':writes.isEmpty?'Tên cũ':'Tên mới',
+    'code':'F01','line':writes.isEmpty?'NOTEBOOK':'STATIONERY',
+    'sortOrder':0,'active':writes.isEmpty,'iconKey':writes.isEmpty?oldIcon:writes.length==1?newIcon:null};
+  @override
+  Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token})async{
+    if(path=='/api/v1/admin/catalog/groups')return AuthReply({'groups':[group]});
+    if(path=='/api/v1/admin/catalog/products/search')return const AuthReply({'products':[],'nextOffset':null});
+    if(path=='/api/v1/admin/catalog/groups/g'&&method=='PUT'){
+      writes.add(Map.of(body!));
+      if(writes.length==1)throw const AuthFailure('category_icon_changed',409);
+      return AuthReply({'group':group});
     }
     throw const AuthFailure('not_found',404);
   }
