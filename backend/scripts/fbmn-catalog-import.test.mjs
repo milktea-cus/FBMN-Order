@@ -121,6 +121,7 @@ test("format 2 atomically imports independent VPP packs, media and whole-box uni
    {...vpp,retailEnabled:"0",packActive:"0"},{...vpp,packPriceVnd:"59999"},
    {...vpp,theme:"Fake cover",themeSku:"FAKE",themeActive:"1"},
    {...vpp,imageKey:"https://example.invalid/image.jpg"},{...vpp,galleryKeys:mediaKey},
+   {...vpp,imageKey:"",galleryKeys:galleryKey},
    {...vpp,imageKey:mediaKey.replace(/\.jpg$/,".png")},
    {...vpp,galleryKeys:galleryKey.replace(/\.jpg$/,".png")},
    {...vpp,galleryKeys:galleryKey+"|"+galleryKey}
@@ -152,7 +153,29 @@ test("format 2 atomically imports independent VPP packs, media and whole-box uni
   await assert.rejects(operate(db,vppPayload,"publish",plan,{expectedCatalogDigest:catalogDigest(edited),now}),/existing_conflict/);
  }finally{close();}
 });
-test("format 2 requires all immutable image references on the fixed Order origin",async()=>{
+test("format 2 accepts explicitly imageless products, while checking all supplied media",async()=>{
+ const imageless={...vppPayload,rows:vppPayload.rows.map(r=>({...r,imageKey:"",galleryKeys:""}))};
+ const {db,close}=await local();
+ try{
+  const before=await readCatalog(db,plan);
+  for(const mode of ["check","publish"]){
+   const proposed=desired(imageless,before,mode);
+   assert.equal(await verifyPendingImages(imageless,proposed,()=>assert.fail("no image request for empty media")),"not_needed");
+  }
+  await verifyPayloadImages(imageless,()=>assert.fail("no image request for empty media"));
+  const mixed={...imageless,rows:[vpp,...imageless.rows.slice(1)]};
+  await assert.rejects(verifyPendingImages(mixed,desired(mixed,before,"publish"),async()=>new Response(null,{status:404})),/payload_image_unavailable/);
+  const receipt=await operate(db,imageless,"publish",plan,{expectedCatalogDigest:catalogDigest(before),now});
+  assert.equal(receipt.families,4);assert.equal(receipt.cartons,3);
+  const after=await readCatalog(db,plan);
+  for(const r of imageless.rows){
+   const product=after.products.find(p=>p.sku===r.sku);
+   assert.equal(product.imageKey,null);assert.equal(product.galleryJson,"[]");
+  }
+  assert.equal((await operate(db,imageless,"publish",plan,{expectedCatalogDigest:catalogDigest(after),now})).newRows,0);
+ }finally{close();}
+});
+test("format 2 requires all supplied immutable image references on the fixed Order origin",async()=>{
  const calls=[];
  await verifyPayloadImages(vppPayload,async(url,init)=>{
   calls.push([url,init.method,init.redirect]);
