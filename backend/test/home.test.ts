@@ -144,6 +144,9 @@ test("home draft/publish, roles, schedule boundaries, account cooldown and catal
     assert.equal((await call(groupPath,"admin","PUT",{...iconEdit,iconKey:"https://evil.example/icon.png",expectedIconKey:null})).status,400);
     assert.equal((await call(groupPath,"admin","PUT",{...iconEdit,iconKey:categoryKey,expectedIconKey:null})).data.group.iconKey,categoryKey);
     assert.deepEqual(categoryVerified,[categoryKey]);
+    assert.equal((await call(groupPath,"admin")).data.group.iconKey,categoryKey);
+    assert.equal((await call(groupPath,"one")).status,403);
+    assert.equal((await call("/admin/catalog/groups/missing-category","admin")).status,404);
     assert.equal((await call(customer,"one")).data.featuredCategories[0].iconKey,categoryKey);
     assert.equal((await call("/catalog/groups","one")).data.groups.find((g:{id:string})=>g.id===group.id).iconKey,categoryKey);
     // Old clients omit the field, and unchanged images do not require HEAD.

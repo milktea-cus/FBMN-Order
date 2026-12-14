@@ -539,7 +539,7 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
     const user=await authenticatedAccount(db, neon, token, req, res, admin?((method==="GET"||path==="products/search"||searchIndex)?"ADMIN_CHANNEL":"ADMIN"):"CUSTOMER");
     const allowed=packItem?(admin?["PUT","DELETE"]:[]):packBaseId?(admin?["GET","POST"]:["GET"]):searchIndex?["POST"]:(priceImport||catalogImport)?(admin?["POST"]:[]):path==="groups"?(admin?["GET","POST"]:["GET"]):
       path==="products/search"?["POST"]:path==="products"?(admin?["POST"]:[]):
-      groupId?(admin?["PUT"]:[]):admin?["GET","PUT"]:["GET"];
+      groupId?(admin?["GET","PUT"]:[]):admin?["GET","PUT"]:["GET"];
     if(!allowed.includes(method)) throw new ApiError(405,"method_not_allowed");
     const access=admin?null:await userPriceAccess(db,user.id);
     // Old APK/PWA builds cannot safely render null prices. They may still
@@ -578,6 +578,15 @@ export function catalogRoutes(db:PrismaClient,neon:NeonAuth,onChange:()=>void=()
       const groups=await db.$transaction(async tx=>withCategoryIcons(tx,await tx.productGroup.findMany({
         where:admin?{}:{active:true},select:groupSelect,orderBy:[{sortOrder:"asc"},{name:"asc"}],take:300})));
       send(res,200,{groups});
+    } else if(groupId&&method==="GET") {
+      // Owner editor recovery is independent of the bounded browse list.
+      const group=await db.$transaction(async tx=>{
+        await assertNppRunning(tx);await assertCurrentAdmin(tx,user);await requireOwner(tx,user.id);
+        const current=await tx.productGroup.findUnique({where:{id:groupId},select:groupSelect});
+        if(!current)throw new ApiError(404,"not_found");
+        return (await withCategoryIcons(tx,[current]))[0]!;
+      });
+      send(res,200,{group});
     } else if(path==="groups" || groupId) {
       const body=await json(req);
       keys(body,["name","active","sortOrder","code","line","iconKey","expectedIconKey"]);

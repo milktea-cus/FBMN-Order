@@ -654,9 +654,9 @@ class _GroupEditorState extends State<_GroupEditor> {
     setState((){_busy=true;_reloadRequired=true;_notice=null;});
     try{
       refreshReads(widget.api,{ReadDomain.groups});
-      final groups=rows((await widget.call('groups')).data['groups']);
-      final latest=groups.where((g)=>itemId(g)==itemId(widget.group!)).firstOrNull;
-      if(latest==null)throw const AuthFailure('not_found',404);
+      final id=itemId(widget.group!);
+      final latest=row((await widget.call('groups/$id')).data['group']);
+      if(itemId(latest)!=id||!latest.containsKey('iconKey'))throw const AuthFailure('invalid_response');
       final icon=latest['iconKey'],line=latest['line'],name=latest['name'],
         code=latest['code'],sort=latest['sortOrder'],active=latest['active'];
       if((icon!=null&&!CatalogImages.valid(icon))||

@@ -424,6 +424,7 @@ void main() {
     await tester.tap(find.byTooltip('Bỏ icon'));await tester.pumpAndSettle();
     await tester.tap(save);await tester.pumpAndSettle();
     expect(api.writes,hasLength(1));
+    expect(api.detailReads,1);
     expect(api.writes.first['expectedIconKey'],CategoryIconConflictFixture.oldIcon);
     expect(api.writes.first['iconKey'],isNull);
     expect(tester.widget<TextField>(name).controller!.text,'Tên mới');
@@ -718,13 +719,19 @@ class CategoryIconConflictFixture implements AuthApi {
   static const oldIcon='12345678-1234-4123-8123-123456789abc.png';
   static const newIcon='12345678-1234-4123-8123-123456789abd.png';
   final writes=<Map<String,Object?>>[];
+  int detailReads=0;
   Map<String,dynamic> get group=>{'id':'g','name':writes.isEmpty?'Tên cũ':'Tên mới',
     'code':'F01','line':writes.isEmpty?'NOTEBOOK':'STATIONERY',
     'sortOrder':0,'active':writes.isEmpty,'iconKey':writes.isEmpty?oldIcon:writes.length==1?newIcon:null};
   @override
   Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token})async{
-    if(path=='/api/v1/admin/catalog/groups')return AuthReply({'groups':[group]});
+    // Simulate a category moved outside the first 300 browse entries.
+    if(path=='/api/v1/admin/catalog/groups')return AuthReply({'groups':[if(writes.isEmpty)group]});
     if(path=='/api/v1/admin/catalog/products/search')return const AuthReply({'products':[],'nextOffset':null});
+    if(path=='/api/v1/admin/catalog/groups/g'&&method=='GET'){
+      detailReads++;
+      return AuthReply({'group':group});
+    }
     if(path=='/api/v1/admin/catalog/groups/g'&&method=='PUT'){
       writes.add(Map.of(body!));
       if(writes.length==1)throw const AuthFailure('category_icon_changed',409);
