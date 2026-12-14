@@ -7,7 +7,7 @@ import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {baselinePlan,initializeEmptyBaseline} from "./fbmn-baseline.mjs";
-import {decodePayload,desired,readCatalog,catalogDigest,operate,provider,readToken,verifyPayloadImages} from "./fbmn-catalog-import.mjs";
+import {decodePayload,desired,readCatalog,catalogDigest,operate,provider,readToken,verifyPayloadImages,verifyPendingImages} from "./fbmn-catalog-import.mjs";
 
 const plan=baselinePlan();
 const row={line:"NOTEBOOK",groupCode:"FTEST",groupName:"Test",sku:"FBMN-TEST",name:"Test notebook",unit:"Quyển",priceVnd:"1200",retailEnabled:"0",active:"1",theme:"Theme A",themeSku:"BASE-001",themePriceVnd:"",themeActive:"1",packSku:"001",packUnit:"Thùng",unitsPerCarton:"100",packPriceVnd:"120000",packActive:"1",imageKey:"",galleryKeys:"",themeImageKey:"",themeGalleryKeys:"",description:"Test"};
@@ -97,7 +97,7 @@ test("Control pause blocks publication and lifecycle revision invalidates a stal
  }finally{close();}
 });
 const mediaKey="12345678-1234-4123-8123-123456789abc.jpg";
-const galleryKey="12345678-1234-4123-8123-123456789abd.png";
+const galleryKey="12345678-1234-4123-8123-123456789abd.jpg";
 const vpp={...row,line:"STATIONERY",groupCode:"VPPTEST",groupName:"Synthetic stationery",
  sku:"SYNTH-1",name:"Synthetic SKU",unit:"Túi",retailEnabled:"1",priceVnd:"5000",
  theme:"",themeSku:"",themePriceVnd:"",themeActive:"",packSku:"SYNTH-1-HOP",packUnit:"Hộp",
@@ -121,9 +121,15 @@ test("format 2 atomically imports independent VPP packs, media and whole-box uni
    {...vpp,retailEnabled:"0",packActive:"0"},{...vpp,packPriceVnd:"59999"},
    {...vpp,theme:"Fake cover",themeSku:"FAKE",themeActive:"1"},
    {...vpp,imageKey:"https://example.invalid/image.jpg"},{...vpp,galleryKeys:mediaKey},
+   {...vpp,imageKey:mediaKey.replace(/\.jpg$/,".png")},
+   {...vpp,galleryKeys:galleryKey.replace(/\.jpg$/,".png")},
    {...vpp,galleryKeys:galleryKey+"|"+galleryKey}
   ])assert.throws(()=>desired({...vppPayload,rows:[bad]},before,"publish"),/payload_/);
   await assert.rejects(operate(db,vppPayload,"publish",plan,{expectedCatalogDigest:"0".repeat(64),now}),/catalog_changed_since_backup/);
+  assert.deepEqual(await readCatalog(db,plan),before);
+  for(const mode of ["check","publish"]){
+   await assert.rejects(verifyPendingImages(vppPayload,desired(vppPayload,before,mode),async()=>new Response(null,{status:404})),/payload_image_unavailable/);
+  }
   assert.deepEqual(await readCatalog(db,plan),before);
   const receipt=await operate(db,vppPayload,"publish",plan,{expectedCatalogDigest:catalogDigest(before),now});
   assert.equal(receipt.families,4);assert.equal(receipt.cartons,3);
@@ -137,6 +143,9 @@ test("format 2 atomically imports independent VPP packs, media and whole-box uni
   assert.equal(bySku("SYNTH-BOOK-THUNG").unit,"Thùng");
   assert.equal(bySku("SYNTH-WHOLE").unit,"Hộp");assert.equal(bySku("SYNTH-WHOLE").priceVnd,12000);
   assert.ok(!after.product_packs.some(p=>p.baseProductId===bySku("SYNTH-WHOLE").id));
+  for(const mode of ["check","publish"]){
+   assert.equal(await verifyPendingImages(vppPayload,desired(vppPayload,after,mode),()=>assert.fail("exact no-op must reconcile without media access")),"not_needed");
+  }
   assert.equal((await operate(db,vppPayload,"publish",plan,{expectedCatalogDigest:catalogDigest(after),now})).newRows,0);
   await db.execute("UPDATE products SET imageKey=NULL WHERE sku='SYNTH-1'");
   const edited=await readCatalog(db,plan);
@@ -147,12 +156,13 @@ test("format 2 requires all immutable image references on the fixed Order origin
  const calls=[];
  await verifyPayloadImages(vppPayload,async(url,init)=>{
   calls.push([url,init.method,init.redirect]);
-  return new Response(null,{status:200,headers:{"content-type":url.endsWith(".png")?"image/png":"image/jpeg","content-length":"1234"}});
+  return new Response(null,{status:200,headers:{"content-type":"image/jpeg","content-length":"1234"}});
  });
  assert.equal(calls.length,2);
  assert.ok(calls.every(([url,method,redirect])=>url.startsWith("https://fbmn-order-images.milktea-cus.workers.dev/v1/images/")&&method==="HEAD"&&redirect==="error"));
  await assert.rejects(verifyPayloadImages(vppPayload,async()=>new Response(null,{status:404})),/payload_image_unavailable/);
  await assert.rejects(verifyPayloadImages(vppPayload,async()=>new Response(null,{status:200,headers:{"content-type":"text/html"}})),/payload_image_unavailable/);
+ await assert.rejects(verifyPayloadImages(vppPayload,async()=>new Response(null,{status:200,headers:{"content-type":"image/png"}})),/payload_image_unavailable/);
  await assert.rejects(verifyPayloadImages(vppPayload,async()=>new Response(null,{status:200,headers:{"content-type":"image/jpeg","content-length":"3000000"}})),/payload_image_unavailable/);
  await verifyPayloadImages(payload,()=>assert.fail("format 1 has no media request"));
 });

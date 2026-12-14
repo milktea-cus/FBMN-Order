@@ -11,7 +11,8 @@ const URL="libsql://"+HOST, ORG="milktea", DB="fbmn-order";
 const PATH="/v1/organizations/"+ORG+"/databases";
 const MAX_PRICE=1_000_000_000_000;
 const IMAGE_ORIGIN="https://fbmn-order-images.milktea-cus.workers.dev";
-const MEDIA=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpg|png)$/;
+// Match the existing Order product read/write media contract (JPEG only).
+const MEDIA=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.jpg$/;
 const SHA=/^[a-f0-9]{64}$/;
 const SKU=/^[A-Z0-9][A-Z0-9._-]{0,63}$/;
 const FIELDS=["line","groupCode","groupName","sku","name","unit","priceVnd","retailEnabled","active","theme","themeSku","themePriceVnd","themeActive","packSku","packUnit","unitsPerCarton","packPriceVnd","packActive","imageKey","galleryKeys","themeImageKey","themeGalleryKeys","description"];
@@ -85,9 +86,8 @@ export async function verifyPayloadImages(payload,request=fetch){
    let response;
    try{
     response=await request(IMAGE_ORIGIN+"/v1/images/"+key,{method:"HEAD",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(10000)});
-    const expected=key.endsWith(".png")?"image/png":"image/jpeg";
     const length=response.headers.get("content-length");
-    need(response.status===200&&!response.redirected&&response.headers.get("content-type")===expected&&
+    need(response.status===200&&!response.redirected&&response.headers.get("content-type")==="image/jpeg"&&
       (length===null||/^[1-9][0-9]{0,6}$/.test(length)&&Number(length)<=2*1024*1024),"payload_image_unavailable");
    }catch{throw Error("payload_image_unavailable");}
    finally{await response?.body?.cancel().catch(()=>{});}
@@ -207,6 +207,12 @@ export function desired(payload,current,mode){
  return {inserts,groups:groups.size,families:families.size,variants:desired.product_variants.length,cartons:desired.product_packs.length};
 }
 const pending=p=>Object.values(p.inserts).reduce((n,a)=>n+a.length,0);
+// A fully matching catalog is a verified no-op, even if an image is temporarily
+// unavailable. Any new row still requires the complete image gate before backup.
+export async function verifyPendingImages(payload,proposed,request=fetch){
+ if(payload.format!==2||pending(proposed)===0)return "not_needed";
+ await verifyPayloadImages(payload,request);return "verified";
+}
 const report=p=>({groups:p.groups,families:p.families,variants:p.variants,cartons:p.cartons,newRows:Object.values(p.inserts).reduce((n,a)=>n+a.length,0)});
 async function checkSchema(db,plan){need((await inspectBaseline(db,plan)).state==="INITIALIZED","schema_unverified");}
 export async function readCatalog(client,plan){
@@ -326,7 +332,6 @@ async function main(env){
  // Validate shape before requesting any provider credential.
  const empty=Object.fromEntries(Object.keys(TABLES).map(t=>[t,[]]));
  desired(payload,empty,command.mode);
- await verifyPayloadImages(payload);
  const plan=baselinePlan();
  const {createClient}=await import("@libsql/client");
  // The check environment receives no platform credential and cannot mint tokens
@@ -346,8 +351,9 @@ async function main(env){
  try{before=await readCatalog(ro,plan);}finally{ro.close();}
  const proposed=desired(payload,before,command.mode);
  if(command.mode==="publish")requireNppRunning(before);
+ const mediaCheck=await verifyPendingImages(payload,proposed);
  if(command.mode==="check"||pending(proposed)===0){
-  console.log("FBMN catalog "+JSON.stringify({mode:command.mode,...report(proposed),nppPaused:before.nppAccess.paused===1,written:false}));return;
+  console.log("FBMN catalog "+JSON.stringify({mode:command.mode,...report(proposed),nppPaused:before.nppAccess.paused===1,mediaCheck,written:false}));return;
  }
  need(/^[0-9]{1,20}$/.test(env.GITHUB_RUN_ID??""),"policy_refused");
  const backupName="fbmn-order-cat-backup-"+env.GITHUB_RUN_ID;

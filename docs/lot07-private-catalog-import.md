@@ -12,9 +12,14 @@ Format 2 supports independent source SKUs (no theme inference), NOTEBOOK
 carton-only and STATIONERY retail/pack/both, including Thùng/Cây/Bao/Hộp.
 A product sold as one whole Hộp may have no secondary pack. Every linked pack
 price equals the approved base price times its confirmed quantity. Format 2
-requires real UUIDv4 JPG/PNG image keys already uploaded to the existing Order
-catalog image bucket; the script verifies their MIME and availability at the
-pinned Order image origin before provider access and again before writes.
+requires real UUIDv4 `.jpg` image keys (JPEG bytes) already uploaded to the
+existing Order catalog image bucket. Convert source PNG/WebP images to JPEG
+before upload; this matches the existing product API read/write contract.
+The script first reconciles the exact live catalog, then verifies image MIME
+and availability at the pinned Order image origin before backup and again
+before any writes. An exact already-published no-op reports `mediaCheck:
+not_needed` even if the image origin is temporarily unavailable; that result
+confirms database identities, not media availability.
 Keep image assignments and payload private; never use external image URLs
 as keys or publish catalog pricing in GitHub. Inactive packs require a valid
 retail selling unit. Verify client compatibility before activating Hộp packs;
