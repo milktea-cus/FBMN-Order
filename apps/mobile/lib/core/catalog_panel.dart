@@ -583,8 +583,10 @@ class _CatalogPanelState extends State<CatalogPanel> with RetainedReads<CatalogP
     Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), child: widget.admin?_adminControls(context):Column(children: [
       if(_groups.any((g)=>g['line']!=null)) Wrap(spacing:8,children:[
         for(final line in const <String?,String>{null:'Tất cả','NOTEBOOK':'Tập Vở','STATIONERY':'VPP'}.entries)
-          ChoiceChip(label:Text(line.value),selected:_line==line.key,
-            onSelected:_busy?null:(_)=>_changeLine(line.key)),
+          ChoiceChip(label:Text(line.value),selected:_line==line.key,onSelected:_busy?null:(_){
+            setState((){_line=line.key;_group=null;_products=[];_next=null;_pages=1;});
+            _queueSearch(immediate:true);
+          }),
       ]),
       _catalogFilters(context),
     ])),
@@ -1155,7 +1157,7 @@ class _ProductCartDialogState extends State<ProductCartDialog> {
 
   Widget _customerPreview(Map<String,dynamic> p,List<Map<String,dynamic>> options,
       Map<String,dynamic>? selected,List<String> keys,List<Map<String,dynamic>> selectedPacks){
-    final theme=Theme.of(context),source=selected??p;
+    final theme=Theme.of(context),source=variants?(selected??<String,dynamic>{}):p;
     final unit=asText(p['unit']),sku=asText(source['sku']),code=asText(p['groupCode']);
     final retail=catalogRetailOrderable(p,selected);
     final price=retail?source['priceVnd']:source['unitPriceVnd'];
@@ -1204,8 +1206,9 @@ class _ProductCartDialogState extends State<ProductCartDialog> {
           const SizedBox(height:12),info,
         ]);
       }
+      final coverFlex=constraints.maxWidth<310?60:57;
       return Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Expanded(flex:57,child:gallery),const SizedBox(width:12),Expanded(flex:43,child:info),
+        Expanded(flex:coverFlex,child:gallery),const SizedBox(width:12),Expanded(flex:100-coverFlex,child:info),
       ]);
     });
   }
@@ -1237,7 +1240,7 @@ class _ProductCartDialogState extends State<ProductCartDialog> {
                 children:[Align(alignment:Alignment.centerLeft,child:Text(catalogDescription(p)))],
               ),
               const Divider(),
-              Text('Chọn số lượng đặt hàng',style:Theme.of(context).textTheme.titleMedium),
+              Text(canOrder||canDraft?'Chọn số lượng đặt hàng':'Quy cách sản phẩm',style:Theme.of(context).textTheme.titleMedium),
               const SizedBox(height:8),
             ]else...[
             Text(asText(p['name']),style:Theme.of(context).textTheme.titleLarge),

@@ -26,23 +26,31 @@ class ContactFixture implements AuthApi {
 
 void main(){
   for(final (width,scale) in [(320.0,1.0),(360.0,1.0),(320.0,1.8)]){
-    testWidgets('compact catalog actions share one row at $width / $scale',(tester)async{
+    testWidgets('compact admin toolbar preserves touch targets at $width / $scale',(tester)async{
       await tester.binding.setSurfaceSize(Size(width,720));
       addTearDown(()=>tester.binding.setSurfaceSize(null));
       final taps=<String>[];
       await tester.pumpWidget(MaterialApp(builder:(context,child)=>MediaQuery(
         data:MediaQuery.of(context).copyWith(textScaler:TextScaler.linear(scale)),child:child!),
-        home:Scaffold(body:Padding(padding:const EdgeInsets.all(12),child:CompactCatalogActions(
-          addProduct:()=>taps.add('product'),addGroup:()=>taps.add('group'),importPrices:()=>taps.add('import'))))));
+        home:Scaffold(body:Padding(padding:const EdgeInsets.all(12),child:CompactAdminToolbar(
+          search:const TextField(decoration:InputDecoration(labelText:'Tìm SP',isDense:true)),
+          actions:[
+            CompactAdminAction(label:'Lọc sản phẩm',icon:Icons.tune,onPressed:()=>taps.add('filter')),
+            CompactAdminAction(label:'Thêm sản phẩm',icon:Icons.add,primary:true,onPressed:()=>taps.add('add')),
+            CompactAdminAction(label:'Thao tác sản phẩm',icon:Icons.more_vert,onPressed:()=>taps.add('menu')),
+          ],
+        )))));
       await tester.pumpAndSettle();
-      final a=find.byTooltip('Thêm sản phẩm'),b=find.byTooltip('Thêm danh mục'),c=find.byTooltip('Nhập file giá');
+      final a=find.byTooltip('Lọc sản phẩm'),b=find.byTooltip('Thêm sản phẩm'),c=find.byTooltip('Thao tác sản phẩm');
       expect(a,findsOneWidget);expect(b,findsOneWidget);expect(c,findsOneWidget);
       expect(tester.getCenter(a).dy,closeTo(tester.getCenter(b).dy,1));
       expect(tester.getCenter(a).dy,closeTo(tester.getCenter(c).dy,1));
       for(final button in [a,b,c]){
+        expect(tester.getSize(button).width,greaterThanOrEqualTo(48));
+        expect(tester.getSize(button).height,greaterThanOrEqualTo(48));
         await tester.tap(button);await tester.pumpAndSettle();
       }
-      expect(taps,['product','group','import']);
+      expect(taps,['filter','add','menu']);
       expect(tester.takeException(),isNull);
     });
   }
