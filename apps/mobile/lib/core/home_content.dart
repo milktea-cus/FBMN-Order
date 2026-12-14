@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'auth_api.dart';
 import 'catalog_images.dart';
+import 'catalog_packs.dart';
 
 typedef HomeMap = Map<String, dynamic>;
 const homeKinds = ['hero', 'promotions', 'featuredProducts', 'featuredCategories', 'popup'];
@@ -333,7 +334,7 @@ class CustomerHomeSnapshot {
         if(item['packPrices']!=null){
           final raw=_map(item['packPrices']), prices=<String,dynamic>{};
           for(final e in raw.entries){
-            if(!const ['Thùng','Cây','Bao'].contains(e.key))return _invalid('Đơn vị không hợp lệ.');
+            if(!catalogPackUnits.contains(e.key)||(item['productLine']=='NOTEBOOK'&&e.key!='Thùng'))return _invalid('Đơn vị không hợp lệ.');
             final range=_map(e.value),min=_integer(range['min'],1,1000000000000);
             prices[e.key]={'min':min,'max':_integer(range['max'],min,1000000000000)};
           }

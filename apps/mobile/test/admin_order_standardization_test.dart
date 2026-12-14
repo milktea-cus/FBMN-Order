@@ -25,6 +25,7 @@ void main(){
     expect(text,contains('3 Thùng × 55.000đ = 165.000đ'));
     expect(text,contains('3 Thùng × 12 = 36 sản phẩm'));
     expect(orderConversion(3,'Thùng',null),isEmpty);
+    expect(orderConversion(3,'Hộp',12),'3 Hộp × 12 = 36 sản phẩm');
     expect(text,contains('TỔNG CỘNG: 185.000đ'));
   });
   test('saved identity wins, including an intentionally missing store',(){

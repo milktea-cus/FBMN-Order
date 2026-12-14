@@ -1,5 +1,6 @@
 import 'catalog_panel.dart' show asText, row;
 import 'customer_actions.dart' show hasGps;
+import 'catalog_packs.dart';
 
 // A null/absent identity means a legacy order. Do not replace a captured
 // empty store name with a later profile name.
@@ -32,7 +33,7 @@ Uri? orderMapUri(Map<String,dynamic> order,{bool includeGps=true}){
 String orderConversion(Object? quantity,Object? unit,Object? factor) {
   if(quantity is! int || quantity<1 || quantity>999 ||
     factor is! int || factor<1 || factor>1000000 ||
-    unit is! String || !const ['Thùng','Cây','Bao'].contains(unit)){return '';}
+    unit is! String || !catalogPackUnits.contains(unit)){return '';}
   return '$quantity $unit × $factor = ${quantity*factor} sản phẩm';
 }
 String lineConversion(Map<String,dynamic> line)=>

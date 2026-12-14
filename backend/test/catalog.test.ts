@@ -328,7 +328,7 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     const importedRows=[baseImport,{...baseImport,theme:"Forest",themeSku:prefix+"-FOREST",
       packSku:prefix+"-BOX2",packPriceVnd:"60000"}];
     assert.equal((await imp("preview",importedRows,undefined,"customer")).status,403);
-    for(const invalid of [{...baseImport,retailEnabled:"1"},{...baseImport,packUnit:"Bao"},
+    for(const invalid of [{...baseImport,retailEnabled:"1"},{...baseImport,packUnit:"Bao"},{...baseImport,packUnit:"Hộp"},
       {...baseImport,unitsPerCarton:"0"},{...baseImport,packPriceVnd:"1.5"},{...baseImport,galleryKeys:"https://example.invalid/a.jpg"}]){
       assert.equal((await imp("preview",[invalid])).status,400);
     }
@@ -407,6 +407,28 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     assert.equal((await call("/me/contact","customer","PUT",{phone:"0910000000"})).status,405);
     assert.equal((await call("/admin/settings/contact","admin","PUT",{phone:""})).status,200);
     assert.deepEqual(await (await call("/me/contact","customer")).json(),{phone:""});
+    // VPP import keeps a pack SKU separate from a retail unit named Hộp.
+    const boxImport={...baseImport,line:"STATIONERY",groupCode:prefix+"-VPPBOX",groupName:prefix+" boxes",
+      sku:prefix+"-BOXBASE",name:"Synthetic stationery",unit:"Cái",retailEnabled:"0",
+      theme:"",themeSku:"",themeActive:"",packSku:prefix+"-HOP",packUnit:"Hộp",unitsPerCarton:"12",packPriceVnd:"17000"};
+    const wholeBox={...boxImport,sku:prefix+"-WHOLEBOX",unit:"Hộp",name:"Synthetic whole box",priceVnd:"318000",
+      retailEnabled:"1",packSku:"",packUnit:"",unitsPerCarton:"",packPriceVnd:"",packActive:""};
+    const boxRows=[boxImport,wholeBox];
+    const previewBoxes=await (await imp("preview",boxRows)).json();
+    assert.equal(previewBoxes.valid,true);
+    assert.equal((await imp("apply",boxRows,previewBoxes.preview)).status,200);
+    const boxBase=await db.product.findUniqueOrThrow({where:{sku:boxImport.sku}});
+    const boxPack=await db.product.findUniqueOrThrow({where:{sku:boxImport.packSku}});
+    const whole=await db.product.findUniqueOrThrow({where:{sku:wholeBox.sku}});
+    assert.equal(boxPack.unit,"Hộp");assert.equal(boxPack.priceVnd,17000n);
+    assert.equal(whole.unit,"Hộp");assert.equal(whole.priceVnd,318000n);
+    const importedBox=(await (await call("/catalog/products/"+boxBase.id,"customer")).json()).product;
+    assert.equal(importedBox.retailOrderable,false);
+    assert.equal(importedBox.packs[0].productId,boxPack.id);
+    assert.equal(importedBox.packs[0].unitsPerCarton,12);
+    const wholeDetail=(await (await call("/catalog/products/"+whole.id,"customer")).json()).product;
+    assert.equal(wholeDetail.retailOrderable,true);assert.equal(wholeDetail.priceVnd,318000);
+    assert.deepEqual(wholeDetail.packs??[],[]);
     // New theme and independent pack are saved atomically, using existing
     // pack guards. An invalid pack or stale edit rolls back the entire write.
     const atomicGroup=await call("/admin/catalog/groups","admin","POST",
@@ -415,7 +437,7 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     const atomic={...input,groupId:(await atomicGroup.json()).group.id,sku:prefix+"-ATOMIC",
       retailEnabled:false,showUnitPrice:true,variants:[{...input.variants[0]!,sku:prefix+"-ATOMIC-A"}]};
     const atomicPack={kind:"create",sku:prefix+"-ATOMIC-BOX",baseVariantSku:prefix+"-ATOMIC-A",
-      unit:"Cây",unitsPerCarton:6,priceVnd:420000,active:true};
+      unit:"Hộp",unitsPerCarton:6,priceVnd:420000,active:true};
     assert.equal((await call("/admin/catalog/products","admin","POST",{...atomic,
       packChanges:[{...atomicPack,priceVnd:0}]})).status,400);
     assert.equal(await db.product.findUnique({where:{sku:atomic.sku}}),null);
@@ -434,6 +456,12 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     const customerAtomic=(await (await call("/catalog/products/"+atomicSaved.id,"customer")).json()).product;
     assert.equal(customerAtomic.retailOrderable,false);assert.equal(customerAtomic.minUnitPriceVnd,95000);
     assert.equal(customerAtomic.packs[0].priceVnd,420000);
+    assert.equal(customerAtomic.packs[0].unit,"Hộp");
+    const boxSearch=await (await call("/catalog/products/search","customer","POST",{query:atomicPack.sku,groupId:null,offset:0,productLine:"STATIONERY"})).json();
+    assert.deepEqual(boxSearch.products.map((v:{id:string})=>v.id),[atomicSaved.id]);
+    assert.equal(boxSearch.products[0].packs[0].unit,"Hộp");
+    const boxIndex=(await (await call("/catalog/search-index","customer","POST",{cursor:null})).json()).products.find((v:{id:string})=>v.id===atomicSaved.id);
+    assert.ok(boxIndex);assert.equal(boxIndex.packs[0].unit,"Hộp");
     assert.equal(customerAtomic.adminPacks,undefined);
     const editAtomic={...atomic,variants:[{...atomic.variants[0]!,id:atomicSaved.variants[0].id}],
       expectedPriceRevision:atomicDetail.priceRevision};

@@ -77,9 +77,17 @@
   const record=v=>v&&typeof v==="object"&&!Array.isArray(v);
   const exact=(v,keys)=>record(v)&&Object.keys(v).every(k=>keys.includes(k));
   const image=v=>v===null||text(v,256);
-  const variantKeys=["id","sku","value1","value2","active","priceVnd"];
+  // Match the Dart offline projection, not arbitrary API response fields.
+  const optional=(v,key,check)=>!Object.hasOwn(v,key)||check(v[key]);
+  const line=v=>v===null||["NOTEBOOK","STATIONERY"].includes(v);
+  const bool=v=>typeof v==="boolean";
+  const mediaKey=v=>v===null||(typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpg|png)$/.exec(v)?.[0]===v);
+  const referencePriceFields=["unitPriceVnd","minUnitPriceVnd","maxUnitPriceVnd"];
+  const flags=["retailEnabled","retailOrderable","sellableAvailable","showUnitPrice"];
+  const variantKeys=["id","sku","value1","value2","active","priceVnd","unitPriceVnd","retailOrderable","imageKey"];
   const productKeys=["id","groupId","groupName","sku","name","unit","active","imageKey","priceVnd",
-    "minPriceVnd","maxPriceVnd","hasVariants","groupActive","sellableMinPriceVnd","sellableMaxPriceVnd","searchVariants","packs"];
+    "minPriceVnd","maxPriceVnd","hasVariants","groupActive","sellableMinPriceVnd","sellableMaxPriceVnd","searchVariants","packs",
+    "productLine","groupCode",...referencePriceFields,...flags];
   const packKeys=["productId","baseVariantId","sku","unit","unitsPerCarton","priceVnd"];
   function packs(p){
     if(p.packs===undefined)return true;
@@ -88,7 +96,7 @@
       p.packs.every(x=>exact(x,packKeys)&&id(x.productId)&&x.productId!==p.id&&
         (p.hasVariants?p.searchVariants.some(v=>v.id===x.baseVariantId):x.baseVariantId===null)&&
         typeof x.sku==="string"&&/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(x.sku)&&
-        ["Thùng","Cây","Bao"].includes(x.unit)&&integer(x.unitsPerCarton,1,1000000)&&
+        ["Thùng","Cây","Bao","Hộp"].includes(x.unit)&&(p.productLine!=="NOTEBOOK"||x.unit==="Thùng")&&integer(x.unitsPerCarton,1,1000000)&&
         (x.priceVnd===null||integer(x.priceVnd,1,1000000000000)));
   }
   function catalog(v){
@@ -96,23 +104,30 @@
       text(p.groupName,120)&&text(p.sku,512)&&text(p.name,160)&&text(p.unit,40)&&p.active===true&&
       p.groupActive===true&&image(p.imageKey)&&price(p.priceVnd)&&price(p.minPriceVnd)&&price(p.maxPriceVnd)&&
       price(p.sellableMinPriceVnd)&&price(p.sellableMaxPriceVnd)&&typeof p.hasVariants==="boolean"&&
+      optional(p,"productLine",line)&&optional(p,"groupCode",v=>v===null||text(v,32))&&
+      referencePriceFields.every(k=>optional(p,k,price))&&flags.every(k=>optional(p,k,bool))&&
       Array.isArray(p.searchVariants)&&p.searchVariants.length<=40&&p.hasVariants===(p.searchVariants.length>0)&&
       p.searchVariants.every(x=>exact(x,variantKeys)&&id(x.id)&&text(x.sku,512)&&text(x.value1,60)&&
-        (x.value2===null||text(x.value2,60))&&x.active===true&&price(x.priceVnd))&&packs(p));
+        (x.value2===null||text(x.value2,60))&&x.active===true&&price(x.priceVnd)&&
+        optional(x,"unitPriceVnd",price)&&optional(x,"retailOrderable",bool)&&optional(x,"imageKey",image))&&packs(p));
   }
   const priceFields=["priceVnd","minPriceVnd","maxPriceVnd","sellableMinPriceVnd","sellableMaxPriceVnd"];
   function hiddenCatalog(rows){
     return rows.map(p=>({...p,...Object.fromEntries(priceFields.map(key=>[key,null])),
-      searchVariants:p.searchVariants.map(v=>({...v,priceVnd:null})),
+      ...Object.fromEntries(referencePriceFields.filter(key=>Object.hasOwn(p,key)).map(key=>[key,null])),
+      searchVariants:p.searchVariants.map(v=>({...v,priceVnd:null,...(Object.hasOwn(v,"unitPriceVnd")?{unitPriceVnd:null}:{})})),
       ...(p.packs?{packs:p.packs.map(v=>({...v,priceVnd:null}))}:{})}));
   }
   function unpriced(rows){
     return rows.every(p=>priceFields.every(key=>p[key]===null)&&
-      p.searchVariants.every(v=>v.priceVnd===null)&&(!p.packs||p.packs.every(v=>v.priceVnd===null)));
+      referencePriceFields.every(key=>optional(p,key,v=>v===null))&&
+      p.searchVariants.every(v=>v.priceVnd===null&&optional(v,"unitPriceVnd",x=>x===null))&&
+      (!p.packs||p.packs.every(v=>v.priceVnd===null)));
   }
   function groups(v){
-    return Array.isArray(v)&&v.length<=300&&v.every(g=>exact(g,["id","name","active","sortOrder"])&&
-      id(g.id)&&text(g.name,120)&&g.active===true&&integer(g.sortOrder,0,100000));
+    return Array.isArray(v)&&v.length<=300&&v.every(g=>exact(g,["id","name","active","sortOrder","line","code","iconKey"])&&
+      id(g.id)&&text(g.name,120)&&g.active===true&&integer(g.sortOrder,0,100000)&&
+      optional(g,"line",line)&&optional(g,"code",x=>x===null||text(x,32))&&optional(g,"iconKey",mediaKey));
   }
   const itemKeys=["productId","variantId","quantity","name","variantName"];
   function items(v){

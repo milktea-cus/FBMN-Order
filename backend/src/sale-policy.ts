@@ -8,7 +8,8 @@ export function retailAllowed(product:SaleBase,price:bigint):boolean {
     (product.group.line===null || (product.unit!=="Thùng"&&price>0n)) &&
     price>=0n&&price<=maxSalePrice;
 }
+export const packUnits:readonly string[]=["Thùng","Cây","Bao","Hộp"];
 export function allowedPackUnit(line:ProductLine|null,unit:string){
-  return line==="NOTEBOOK"?unit==="Thùng":["Thùng","Cây","Bao"].includes(unit);
+  return line==="NOTEBOOK"?unit==="Thùng":packUnits.includes(unit);
 }
 export const lineLabel=(line:ProductLine|null)=>line==="NOTEBOOK"?"Tập Vở":line==="STATIONERY"?"VPP":"Chưa xác định nhóm lớn";

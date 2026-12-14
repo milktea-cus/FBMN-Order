@@ -1,5 +1,7 @@
 import 'auth_contract.dart';
 
+const catalogPackUnits=['Thùng','Cây','Bao','Hộp'];
+
 // Only independently orderable packs enter customer/sales projections.
 // Never infer a carton from an SKU suffix, retail price or conversion factor.
 List<Map<String,dynamic>> catalogPackRows(Map<String,dynamic> product){
@@ -16,7 +18,7 @@ List<Map<String,dynamic>> catalogPackRows(Map<String,dynamic> product){
        (product['hasVariants']==true)!=(baseId!=null)||(baseId!=null&&!id(baseId))||
        (baseId!=null&&variantRows is List&&!variantRows.any((v)=>v is Map&&v['id']==baseId&&v['active']!=false))||
        sku is! String||!RegExp(r'^[A-Z0-9][A-Z0-9._-]{0,63}$').hasMatch(sku)||
-       !const ['Thùng','Cây','Bao'].contains(x['unit'])||(product['productLine']=='NOTEBOOK'&&x['unit']!='Thùng')||(price!=null&&(price is! int||price<=0||price>1000000000000))||
+       !catalogPackUnits.contains(x['unit'])||(product['productLine']=='NOTEBOOK'&&x['unit']!='Thùng')||(price!=null&&(price is! int||price<=0||price>1000000000000))||
        factor is! int||factor<1||factor>1000000){
       throw const AuthFailure('invalid_response');
     }

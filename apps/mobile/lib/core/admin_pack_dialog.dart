@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'auth_api.dart';
 import 'catalog_panel.dart';
 import 'catalog_images.dart';
+import 'catalog_packs.dart';
 
 /// Independent saves for carton SKUs; never submit a retail-product draft.
 class AdminPackDialog extends StatefulWidget {
@@ -56,7 +57,7 @@ class _AdminPackDialogState extends State<AdminPackDialog> {
   Future<void> _discard(Map<String,dynamic> pack)async{
     if(_busy||_error!=null||pack['active']!=false)return;
     final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
-      title:const Text('Bỏ SKU thùng chưa sử dụng?'),
+      title:const Text('Bỏ SKU quy cách chưa sử dụng?'),
       content:Text('Bỏ mã ${asText(pack['sku'])} để nhập lại liên kết đúng. Không thể bỏ mã đã sử dụng.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Hủy')),
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Xác nhận bỏ'))]));
@@ -112,7 +113,7 @@ class _AdminPackDialogState extends State<AdminPackDialog> {
   @override
   Widget build(BuildContext context)=>PopScope(canPop:!_busy,child:AlertDialog(
     insetPadding:const EdgeInsets.symmetric(horizontal:12,vertical:16),
-    title:const Text('Quy cách lẻ / thùng'),
+    title:const Text('Quy cách bán hàng'),
     content:SizedBox(width:480,child:SingleChildScrollView(child:Column(
       mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         Text(asText(widget.product['name']),style:Theme.of(context).textTheme.titleMedium),
@@ -120,7 +121,7 @@ class _AdminPackDialogState extends State<AdminPackDialog> {
         const Text('SKU lẻ',style:TextStyle(fontWeight:FontWeight.bold)),
         for(final base in _variants.isEmpty?[widget.product]:_variants)_baseRow(base),
         const Divider(),
-        const Text('SKU thùng / quy cách',style:TextStyle(fontWeight:FontWeight.bold)),
+        const Text('SKU quy cách',style:TextStyle(fontWeight:FontWeight.bold)),
         const Text('Giá độc lập · Dùng ảnh hàng lẻ. SKU mới chưa mở bán.'),
         if(_busy)const LinearProgressIndicator(),
         if(_error!=null) ...[
@@ -129,10 +130,10 @@ class _AdminPackDialogState extends State<AdminPackDialog> {
           TextButton.icon(onPressed:_busy?null:_load,icon:const Icon(Icons.refresh),label:const Text('Tải lại')),
         ],
         if(!_busy&&_error==null&&_packs.isEmpty)const Padding(
-          padding:EdgeInsets.symmetric(vertical:12),child:Text('Chưa có SKU thùng.')),
+          padding:EdgeInsets.symmetric(vertical:12),child:Text('Chưa có SKU quy cách.')),
         for(final p in _packs)_packRow(p),
         OutlinedButton.icon(onPressed:_busy||_error!=null?null:()=>_form(),
-          icon:const Icon(Icons.add),label:const Text('Thêm SKU thùng')),
+          icon:const Icon(Icons.add),label:const Text('Thêm SKU quy cách')),
       ],
     ))),
     actions:[TextButton(onPressed:_busy?null:()=>Navigator.pop(context),child:const Text('Đóng'))],
@@ -210,7 +211,7 @@ class _PackEditorState extends State<_PackEditor>{
   @override
   Widget build(BuildContext context)=>PopScope(canPop:!_busy,child:AlertDialog(
     insetPadding:const EdgeInsets.symmetric(horizontal:12,vertical:16),
-    title:Text(_editing?'Sửa giá SKU thùng':'Thêm SKU thùng'),
+    title:Text(_editing?'Sửa giá SKU quy cách':'Thêm SKU quy cách'),
     content:SizedBox(width:440,child:SingleChildScrollView(child:Column(
       mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         if(_editing) ...[
@@ -228,10 +229,10 @@ class _PackEditorState extends State<_PackEditor>{
               onChanged:_busy?null:(v)=>setState(()=>_variant=v))
           else Text('SKU lẻ: ${asText(widget.product['sku'])}'),
           const SizedBox(height:8),
-          _field(_sku,'Mã SKU thùng',64),
+          _field(_sku,'Mã SKU quy cách',64),
           DropdownButtonFormField<String>(initialValue:_unit,isExpanded:true,
             decoration:const InputDecoration(labelText:'Đơn vị bán'),
-            items:[for(final u in (widget.product['productLine']=='NOTEBOOK'?const ['Thùng']:const ['Thùng','Cây','Bao']))DropdownMenuItem(value:u,child:Text(u))],
+            items:[for(final u in (widget.product['productLine']=='NOTEBOOK'?const ['Thùng']:catalogPackUnits))DropdownMenuItem(value:u,child:Text(u))],
             onChanged:_busy?null:(u){if(u!=null)setState(()=>_unit=u);}),
           const SizedBox(height:10),
         ],
@@ -239,7 +240,7 @@ class _PackEditorState extends State<_PackEditor>{
         _field(_price,'Giá quy cách (đ)',13,numeric:true),
         const Text('Giá 0: chưa có giá. Không tự nhân giá lẻ.'),
         if(_editing)SwitchListTile(
-          title:const Text('Mở bán'),subtitle:const Text('Bật để khách có thể đặt mua thùng.'),
+          title:const Text('Mở bán'),subtitle:const Text('Bật để khách có thể đặt mua theo quy cách.'),
           value:_active,onChanged:_busy?null:(v)=>setState(()=>_active=v)),
         if(!_editing)const Text('Lưu SKU trước, sau đó sửa giá và bật mở bán.'),
         if(_busy)const LinearProgressIndicator(),
@@ -248,7 +249,7 @@ class _PackEditorState extends State<_PackEditor>{
     ))),
     actions:[
       TextButton(onPressed:_busy?null:()=>Navigator.pop(context,false),child:const Text('Hủy')),
-      FilledButton(onPressed:_busy||_reloadRequired?null:_save,child:const Text('Lưu SKU thùng')),
+      FilledButton(onPressed:_busy||_reloadRequired?null:_save,child:const Text('Lưu SKU quy cách')),
     ],
   ));
 }

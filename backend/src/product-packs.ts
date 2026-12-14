@@ -1,6 +1,6 @@
 import {Prisma,type ProductLine} from "@prisma/client";
 import {ApiError} from "./neon-auth";
-import {allowedPackUnit} from "./sale-policy";
+import {allowedPackUnit,packUnits} from "./sale-policy";
 
 type Tx=Prisma.TransactionClient;
 const maxPrice=1_000_000_000_000;
@@ -9,7 +9,6 @@ const packInclude={
   cartonProduct:{include:{group:true,variants:true}},
 } satisfies Prisma.ProductPackInclude;
 type Pack=Prisma.ProductPackGetPayload<{include:typeof packInclude}>;
-const packUnits=new Set(["Thùng","Cây","Bao"]);
 type StageInput={sku:string;baseVariantId:string|null;unitsPerCarton:number;priceVnd:number;unit?:string};
 type PackEdit={priceVnd:number;expectedPriceVnd:number;active:boolean;expectedActive:boolean;unitsPerCarton?:number;expectedUnitsPerCarton?:number};
 
@@ -75,7 +74,7 @@ export async function groupedSearchPageIds(tx:Tx,query:string,groupId:string|und
   const price=(value:Prisma.Sql)=>Prisma.sql`(${value} BETWEEN 0 AND ${maxPrice} AND (g.line IS NULL OR ${value}>0))`;
   const pack=Prisma.sql`l.baseProductId=p.id AND c.id<>p.id AND c.groupId=p.groupId
     AND c.active=1 AND c.priceVnd BETWEEN 1 AND ${maxPrice}
-    AND c.unit IN ('Thùng','Cây','Bao') AND (g.line IS NULL OR g.line<>'NOTEBOOK' OR c.unit='Thùng')
+    AND c.unit IN (${Prisma.join([...packUnits])}) AND (g.line IS NULL OR g.line<>'NOTEBOOK' OR c.unit='Thùng')
     AND typeof(l.unitsPerCarton)='integer' AND l.unitsPerCarton BETWEEN 1 AND 1000000
     AND NOT EXISTS (SELECT 1 FROM product_variants cv WHERE cv.productId=c.id)
     AND ((l.baseVariantId IS NULL AND NOT EXISTS (SELECT 1 FROM product_variants bv WHERE bv.productId=p.id))
@@ -139,7 +138,7 @@ export async function listPacks(tx:Tx,baseProductId:string,admin:boolean){
 export async function stagePack(tx:Tx,baseProductId:string,input:StageInput,options:{requireNew?:boolean}={}){
   if(!await hasPackSchema(tx))throw new ApiError(503,"pack_schema_unavailable");
   const unit=input.unit??"Thùng";
-  if(!packUnits.has(unit)||!/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(input.sku)||!Number.isSafeInteger(input.unitsPerCarton)||
+  if(!packUnits.includes(unit)||!/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(input.sku)||!Number.isSafeInteger(input.unitsPerCarton)||
     input.unitsPerCarton<1||input.unitsPerCarton>1_000_000||!Number.isSafeInteger(input.priceVnd)||
     input.priceVnd<0||input.priceVnd>maxPrice)throw new ApiError(400,"invalid_field");
   const base=await tx.product.findUnique({where:{id:baseProductId},include:{variants:true,cartonPack:true,group:true}});

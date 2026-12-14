@@ -127,6 +127,31 @@ test("Admin can price and activate a staged variant carton in one write only whe
 });
 
 
+test("VPP Hộp packs are independently quoted, whole boxes retain their unit price, and notebooks reject Hộp",async()=>{
+  const runtime=readConfig(process.env);assert.ok(runtime.url.startsWith("file:"));
+  const db=createDb(runtime);const prefix="TEST-PACK-BOX-"+randomUUID().slice(0,8).toUpperCase();
+  try{
+    const g=await db.productGroup.create({data:{name:prefix,line:"STATIONERY"}});
+    const nb=await db.productGroup.create({data:{name:prefix+"-NB",line:"NOTEBOOK"}});
+    const base=await db.product.create({data:{groupId:g.id,sku:prefix+"-BASE",name:"Synthetic",unit:"Cái",priceVnd:5000n,retailEnabled:false}});
+    const notebook=await db.product.create({data:{groupId:nb.id,sku:prefix+"-NB",name:"Synthetic notebook",unit:"Quyển",priceVnd:5000n,retailEnabled:false}});
+    const whole=await db.product.create({data:{groupId:g.id,sku:prefix+"-WHOLE",name:"Synthetic whole box",unit:"Hộp",priceVnd:318000n}});
+    const input={sku:prefix+"-BOX",baseVariantId:null,unitsPerCarton:12,priceVnd:54000,unit:"Hộp"};
+    await assert.rejects(db.$transaction(tx=>stagePack(tx,notebook.id,input)),/invalid_pack_unit/);
+    const staged=await db.$transaction(tx=>stagePack(tx,base.id,input));
+    await db.$transaction(tx=>editPack(tx,base.id,staged.productId,{priceVnd:54000,expectedPriceVnd:54000,active:true,expectedActive:false}));
+    const lines=await db.$transaction(tx=>quote(tx,[{productId:staged.productId,variantId:null,quantity:3},{productId:whole.id,variantId:null,quantity:1}]));
+    assert.deepEqual(lines.map(l=>[l.unit,l.quantity,l.unitPriceVnd,l.unitsPerCarton]),[["Hộp",3,54000,12],["Hộp",1,318000,undefined]]);
+    await assert.rejects(db.$transaction(tx=>quote(tx,[{productId:base.id,variantId:null,quantity:1}])));
+    assert.equal((await db.$transaction(tx=>listPacks(tx,base.id,false)))[0]?.unit,"Hộp");
+  }finally{
+    await db.productPack.deleteMany({where:{cartonProduct:{sku:{startsWith:prefix}}}});
+    await db.product.deleteMany({where:{sku:{startsWith:prefix}}});
+    await db.productGroup.deleteMany({where:{name:{startsWith:prefix}}});
+    await db.$disconnect();
+  }
+});
+
 test("BB-02 legacy standalone references resolve only to their exact migrated variant",async()=>{
   const runtime=readConfig(process.env);assert.ok(runtime.url.startsWith("file:"));
   const db=createDb(runtime);const key=randomUUID().replaceAll("-","");
