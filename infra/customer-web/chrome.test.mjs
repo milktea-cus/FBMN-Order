@@ -151,7 +151,7 @@ test("real Chrome: host-only HttpOnly cookie, renewal serialization, expiry and 
     assert.deepEqual(snapshot,{status:200,body:{session:handle}});
     const offline=async(op,scope,key,value=null)=>evaluate(
       "tandoOfflineRequest("+[op,scope,key,value===null?null:JSON.stringify(value)].map(JSON.stringify).join(",")+").then(JSON.parse)");
-    const groups=[{id:"g1",name:"Siro",active:true,sortOrder:0}];
+    const groups=[{id:"g1",name:"Siro",active:true,sortOrder:0,line:"STATIONERY",code:"G1",iconKey:"12345678-1234-4123-8123-123456789abc.png"}];
     const catalog=[{id:"p1",groupId:"g1",groupName:"Siro",sku:"P1",name:"Siro dâu",unit:"Chai",
       active:true,groupActive:true,imageKey:null,priceVnd:10000,minPriceVnd:11000,maxPriceVnd:11000,
       sellableMinPriceVnd:11000,sellableMaxPriceVnd:11000,hasVariants:true,
@@ -179,6 +179,27 @@ test("real Chrome: host-only HttpOnly cookie, renewal serialization, expiry and 
     assert.deepEqual((await offline("read",handle,"catalog")).value.data,hiddenCatalog);
     assert.equal((await offline("write",handle,"groups",[{...groups[0],email:"private@example.invalid"}])).state,"too_large");
     assert.deepEqual((await offline("read",handle,"groups")).value.data,groups);
+    // Actual current Dart projection: preserve box identity and sales flags,
+    // but never persist prices (including reference/variant/pack prices).
+    const boxCatalog=[{...catalog[0],productLine:"STATIONERY",groupCode:"G1",
+      retailEnabled:false,retailOrderable:false,sellableAvailable:true,showUnitPrice:true,
+      unitPriceVnd:10000,minUnitPriceVnd:11000,maxUnitPriceVnd:11000,
+      searchVariants:[{...catalog[0].searchVariants[0],retailOrderable:false,unitPriceVnd:11000,imageKey:null}],
+      packs:[{productId:"box1",baseVariantId:"v1",sku:"DAU-HOP",unit:"Hộp",unitsPerCarton:12,priceVnd:120000}]}];
+    const hiddenBox=[{...hiddenCatalog[0],productLine:"STATIONERY",groupCode:"G1",
+      retailEnabled:false,retailOrderable:false,sellableAvailable:true,showUnitPrice:true,
+      unitPriceVnd:null,minUnitPriceVnd:null,maxUnitPriceVnd:null,
+      searchVariants:[{...hiddenCatalog[0].searchVariants[0],retailOrderable:false,unitPriceVnd:null,imageKey:null}],
+      packs:[{...boxCatalog[0].packs[0],priceVnd:null}]}];
+    assert.equal((await offline("write",handle,"catalog",boxCatalog)).state,"ok");
+    assert.deepEqual((await offline("read",handle,"catalog")).value.data,hiddenBox);
+    for(const invalid of [{...boxCatalog[0],productLine:"NOTEBOOK"},{...boxCatalog[0],retailOrderable:"false"},
+      {...boxCatalog[0],minUnitPriceVnd:-1},{...boxCatalog[0],privateToken:"forbidden"}]){
+      assert.equal((await offline("write",handle,"catalog",[invalid])).state,"too_large");
+    }
+    assert.deepEqual((await offline("read",handle,"catalog")).value.data,hiddenBox);
+    assert.equal((await offline("write",handle,"groups",[{...groups[0],iconKey:"https://invalid.example/icon.png"}])).state,"too_large");
+    assert.deepEqual((await offline("read",handle,"groups")).value.data,groups);
     const line={productId:"p1",variantId:"v1",quantity:2,name:"Siro dâu",variantName:"Dâu"};
     const firstDraft=await offline("draftAdd",handle,"draft",[line]);
     assert.equal(firstDraft.state,"ok");
@@ -188,12 +209,13 @@ test("real Chrome: host-only HttpOnly cookie, renewal serialization, expiry and 
     assert.equal((await offline("draftAdd",handle,"draft",[{...line,quantity:999}])).state,"limit");
     await cdp.send("Page.reload");
     await until(()=>evaluate("typeof globalThis.tandoOfflineRequest === 'function'"));
-    assert.deepEqual((await offline("read",handle,"catalog")).value.data,hiddenCatalog);
+    assert.deepEqual((await offline("read",handle,"catalog")).value.data,hiddenBox);
+    assert.deepEqual((await offline("read",handle,"groups")).value.data,groups);
     assert.equal((await offline("read",handle,"draft")).value.data.items[0].quantity,4);
     // Disable network, read/edit local data without dispatching an API call.
     await cdp.send("Network.enable");
     await cdp.send("Network.emulateNetworkConditions",{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
-    assert.deepEqual((await offline("read",handle,"catalog")).value.data,hiddenCatalog);
+    assert.deepEqual((await offline("read",handle,"catalog")).value.data,hiddenBox);
     const edited=await offline("draftReplace",handle,"draft",{version:secondDraft.value.version,items:[{...line,quantity:7}]});
     assert.equal(edited.value.items[0].quantity,7);
     await cdp.send("Network.emulateNetworkConditions",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
