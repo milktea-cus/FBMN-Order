@@ -715,11 +715,19 @@ class _GroupEditorState extends State<_GroupEditor> {
           if(existing!=null&&_iconKey!=_expectedIcon)'expectedIconKey':_expectedIcon,
         });
       final saved = row(reply.data['group']);
-      itemId(saved);
+      final savedId=itemId(saved);
+      if((existing!=null&&savedId!=itemId(existing))||
+          (_iconKey!=_expectedIcon&&(!saved.containsKey('iconKey')||saved['iconKey']!=_iconKey))){
+        throw const AuthFailure('invalid_response');
+      }
       if (mounted) Navigator.pop(context, saved);
     } catch (error) {
-      if(mounted&&widget.group!=null&&error is AuthFailure&&
-          error.status==409&&error.code=='category_icon_changed'){
+      final conflict=error is AuthFailure&&error.status==409&&error.code=='category_icon_changed';
+      final uncertain=error is! AuthFailure||(!error.invalidSession&&
+        (error.status<400||error.status==408||error.status>=500||error.code=='invalid_response'));
+      if(mounted&&widget.group!=null&&(conflict||(_iconKey!=_expectedIcon&&uncertain))){
+        // A committed icon write can lose its response. Do not allow the
+        // stale preview/baseline to silently omit a later icon removal.
         await _reloadGroup();
         return;
       }

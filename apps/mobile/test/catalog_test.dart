@@ -442,6 +442,29 @@ void main() {
     expect(find.byType(AlertDialog),findsNothing);
   });
 
+  testWidgets('lost icon save response reconciles committed removal before another edit',(tester)async{
+    final api=CategoryIconConflictFixture(ambiguous:true);
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:CatalogPanel(
+      admin:true,api:api,token:'fixture.signed',initialGroupId:'g',sessionError:(_)=>fail('unexpected auth failure'),
+    ))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Thao tác sản phẩm'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Sửa danh mục đang chọn'));await tester.pumpAndSettle();
+    final save=find.widgetWithText(FilledButton,'Lưu');
+    final clear=find.byTooltip('Bỏ icon');
+    await tester.tap(clear);await tester.pumpAndSettle();
+    await tester.tap(save);await tester.pumpAndSettle();
+    expect(api.writes,hasLength(1));
+    expect(api.detailReads,1);
+    expect(find.textContaining('Đã tải dữ liệu mới'),findsOneWidget);
+    expect(tester.widget<IconButton>(clear).onPressed,isNull);
+    await tester.tap(save);await tester.pumpAndSettle();
+    expect(api.writes,hasLength(2));
+    expect(api.writes.last.containsKey('iconKey'),isFalse);
+    expect(api.writes.last.containsKey('expectedIconKey'),isFalse);
+    expect(find.byType(AlertDialog),findsNothing);
+  });
+
   testWidgets('price conflict reloads current prices and setting while keeping unrelated draft edits',(tester)async{
     final api=VisibilityConflictFixture();
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:CatalogPanel(
@@ -716,13 +739,15 @@ class VisibilityConflictFixture implements AuthApi {
 }
 
 class CategoryIconConflictFixture implements AuthApi {
+  CategoryIconConflictFixture({this.ambiguous=false});
+  final bool ambiguous;
   static const oldIcon='12345678-1234-4123-8123-123456789abc.png';
   static const newIcon='12345678-1234-4123-8123-123456789abd.png';
   final writes=<Map<String,Object?>>[];
   int detailReads=0;
   Map<String,dynamic> get group=>{'id':'g','name':writes.isEmpty?'Tên cũ':'Tên mới',
     'code':'F01','line':writes.isEmpty?'NOTEBOOK':'STATIONERY',
-    'sortOrder':0,'active':writes.isEmpty,'iconKey':writes.isEmpty?oldIcon:writes.length==1?newIcon:null};
+    'sortOrder':0,'active':writes.isEmpty,'iconKey':writes.isEmpty?oldIcon:writes.length==1&&!ambiguous?newIcon:null};
   @override
   Future<AuthReply> call(String path,{String method='GET',Map<String,Object?>? body,String? token})async{
     // Simulate a category moved outside the first 300 browse entries.
@@ -734,7 +759,10 @@ class CategoryIconConflictFixture implements AuthApi {
     }
     if(path=='/api/v1/admin/catalog/groups/g'&&method=='PUT'){
       writes.add(Map.of(body!));
-      if(writes.length==1)throw const AuthFailure('category_icon_changed',409);
+      if(writes.length==1){
+        if(ambiguous)throw const AuthFailure('invalid_response');
+        throw const AuthFailure('category_icon_changed',409);
+      }
       return AuthReply({'group':group});
     }
     throw const AuthFailure('not_found',404);
