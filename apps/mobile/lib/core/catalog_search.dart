@@ -389,18 +389,21 @@ String quickSkuLabel(SearchProduct product) {
 /// Search field with an inline clear button, no second full-width action row.
 class CatalogSearchField extends StatelessWidget {
   const CatalogSearchField({super.key, required this.controller, required this.enabled,
-    required this.onChanged, required this.onSubmit});
+    required this.onChanged, required this.onSubmit,this.compact=false});
   final TextEditingController controller;
   final bool enabled;
   final ValueChanged<String> onChanged;
   final VoidCallback onSubmit;
+  final bool compact;
   @override
   Widget build(BuildContext context) => TextField(
     controller: controller, enabled:enabled, maxLength:100,
     textInputAction:TextInputAction.search, onChanged:onChanged,
     onSubmitted:(_) => onSubmit(),
-    decoration: InputDecoration(labelText:'Tìm sản phẩm / SKU', hintText:'Tên, mã, hương vị',
-      counterText:'', prefixIcon:const Icon(Icons.search), border:const OutlineInputBorder(),
+    decoration: InputDecoration(labelText:compact?'Tìm SP':'Tìm sản phẩm / SKU',
+      hintText:compact?null:'Tên, mã, hương vị',
+      isDense:compact?true:null,contentPadding:compact?const EdgeInsets.symmetric(horizontal:10,vertical:14):null,
+      counterText:'', prefixIcon:compact?null:const Icon(Icons.search), border:const OutlineInputBorder(),
       suffixIcon:controller.text.isEmpty ? null : IconButton(tooltip:'Xóa tìm kiếm',
         onPressed:enabled ? () { controller.clear(); onChanged(''); onSubmit(); } : null,
         icon:const Icon(Icons.close))),
