@@ -360,7 +360,9 @@ export function startConnectorLoop(run:(signal:AbortSignal)=>Promise<void>,{
         return false;
       }).finally(()=>{
         active=undefined;
-        nextAt=now()+pollIntervalMs*2**failures;
+        // Preserve the proven recovery cadence within Control's 90s
+        // freshness window, even after a committed ACK/report failure.
+        nextAt=now()+(failures===0?pollIntervalMs:Math.min(45000,15000*2**failures));
         plan();
       });
     return active;
