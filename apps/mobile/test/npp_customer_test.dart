@@ -38,8 +38,12 @@ class GateApi implements AuthApi{
 class Memory extends NppRouteMemory{
   String? selection,link;
   bool failClear=false;
-  String? get code=>selection==null||selection!.startsWith('cleanup:')?null:(selection!.startsWith('[')
-    ?(jsonDecode(selection!) as List).first as String:selection);
+  String? get code{
+    final value=selection;
+    if(value==null||value.startsWith('cleanup:'))return null;
+    final raw=value.startsWith('binding:v2:')?value.substring('binding:v2:'.length):value;
+    return raw.startsWith('[')?(jsonDecode(raw) as List).first as String:raw;
+  }
   @override Future<String?> read()async=>selection;
   @override Future<void> write(String value)async{
     if(value.startsWith('cleanup:')&&failClear)throw StateError('selection storage unavailable');
@@ -114,7 +118,50 @@ void main(){
     await expectLater(replaced.call('/api/v1/me/cart',token:'a'),throwsA(isA<AuthFailure>()));
     expect(transport.calls,['a']);
   });
-  testWidgets('cold start restores previously confirmed NPP without asking again',(tester)async{
+  test('confirmed binding continues with NPP authorization after invitation expiry',()async{
+    var now=DateTime.utc(2026,12,8);
+    final a=fixture('a',now),transport=Api('a');
+    var lookups=0;
+    final bound=NppBoundApi(a,transport,clock:()=>now,confirmedBinding:true,resolver:(_)async{
+      lookups++;throw const AuthFailure('npp_route_unavailable',503);
+    });
+    now=now.add(const Duration(days:7));
+    expect((await bound.call('/api/v1/me/cart',token:'a')).data['instance'],'a');
+    expect(lookups,0);
+    expect(transport.calls,['a']);
+    bound.close();
+  });
+  testWidgets('sealed binding restores without resolver even with a new incoming invite',(tester)async{
+    final previous=fixture('a',DateTime.utc(2026,1,1));
+    final memory=Memory()..selection=previous.sealedSelection..link='NPP-B';
+    final stores=<String,Store>{};
+    var lookups=0;
+    await tester.pumpWidget(NppCustomerApp(memory:memory,
+      resolver:(_)async{lookups++;throw const AuthFailure('npp_route_unavailable',503);},
+      storeFactory:(route)=>stores.putIfAbsent(route.id,Store.new),
+      apiFactory:(route)=>Api(route.id)));
+    await tester.pumpAndSettle();
+    expect(stores.keys,['npp-a']);
+    expect(memory.code,'NPP-A');
+    expect(lookups,0);
+    expect(find.text('Xác nhận'),findsNothing);
+    expect(find.byTooltip('Đổi nơi đặt hàng'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('malformed sealed binding fails closed without transport or resolver',(tester)async{
+    final memory=Memory()..selection='binding:v2:'+jsonEncode(['NPP-A','npp-a','A',
+      'https://evil.example.com','https://auth-a.example.com','https://wrong.example.com/auth',
+      'https://images-a.example.com',null,1]);
+    var lookups=0,transports=0;
+    await tester.pumpWidget(NppCustomerApp(memory:memory,
+      resolver:(_)async{lookups++;return fixture('a',DateTime.now());},
+      apiFactory:(route){transports++;return Api(route.id);}));
+    await tester.pumpAndSettle();
+    expect(lookups,0);expect(transports,0);
+    expect(find.text('Thử lại'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('legacy cold start requires a fresh route before secure migration',(tester)async{
     final memory=Memory()..selection=fixture('a',DateTime.now()).confirmedSelection;
     final stores=<String,Store>{};
     var offline=true;
@@ -135,6 +182,7 @@ void main(){
     expect(stores.keys,['npp-a']);
     expect(stores['npp-a']!.clears,0);
     expect(memory.code,'NPP-A');
+    expect(memory.selection,startsWith('binding:v2:'));
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('a new invitation cannot auto-confirm a different NPP',(tester)async{

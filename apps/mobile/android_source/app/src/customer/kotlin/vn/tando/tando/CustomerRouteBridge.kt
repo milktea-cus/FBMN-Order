@@ -1,6 +1,8 @@
 package vn.tando.tando
 
 import android.content.Intent
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -9,21 +11,57 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileNotFoundException
 import org.json.JSONArray
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
-/** Saves only public confirmed-route comparison metadata; never tokens or user data. */
+/** Authenticated, per-install confirmed binding. Legacy plaintext is comparison-only.
+ * A v2 binding is never accepted from plaintext storage, a QR or an incoming intent. */
 internal class CustomerRouteBridge(private val activity: MainActivity, private val channel: MethodChannel) {
     private val file = AtomicFile(File(activity.noBackupFilesDir, "fbmn-npp-code-v1"))
     private val valid = Regex("^[A-Z0-9][A-Z0-9_-]{2,47}$")
+    private val prefix = "binding:v2:"
+    private val alias = "fbmn-confirmed-route-v2"
+    private val aad get() = ("${activity.packageName}|confirmed-npp|v2").toByteArray(Charsets.UTF_8)
+    private fun key(create: Boolean): SecretKey {
+        require(activity.packageName == "vn.fbmn.order")
+        val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = keys.getKey(alias, null)
+        if (existing is SecretKey) return existing
+        check(create && existing == null)
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(KeyGenParameterSpec.Builder(alias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true).build())
+        return generator.generateKey()
+    }
     private fun readSelection(): String? {
         val bytes = try { file.readFully() } catch (_: FileNotFoundException) { return null }
         if (bytes.isEmpty()) return null
+        require(bytes.size <= 4125)
+        if (bytes[0] == 2.toByte()) {
+            require(bytes.size >= 29)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, bytes.copyOfRange(1,13)))
+            cipher.updateAAD(aad)
+            val value = cipher.doFinal(bytes.copyOfRange(13,bytes.size)).toString(Charsets.UTF_8)
+            if (value.isEmpty()) return null
+            require(validBinding(value) || validCleanup(value))
+            return value
+        }
         require(bytes.size <= 4096)
         val value = bytes.toString(Charsets.UTF_8)
-        // Invalid nonempty persisted records fail closed, rather than allowing
-        // a new selection to overwrite a possibly outstanding cleanup intent.
+        // Old code/JSON/cleanup records are never returned with the trusted
+        // prefix. Dart must re-resolve an old selection before migrating it.
         require(valid.matches(value) || validSelection(value) || validCleanup(value))
         return value
     }
+    private fun validBinding(value: String): Boolean =
+        value.startsWith(prefix) && validSelection(value.removePrefix(prefix))
     private fun validCleanup(value: String): Boolean {
         if (!value.startsWith("cleanup:")) return false
         val scope = value.removePrefix("cleanup:")
@@ -42,7 +80,14 @@ internal class CustomerRouteBridge(private val activity: MainActivity, private v
         } catch (_: Exception) { false }
     }
     private fun persist(value: String) {
-        val bytes = value.toByteArray(Charsets.UTF_8)
+        val plain = value.toByteArray(Charsets.UTF_8)
+        require(plain.size <= 4096)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key(true))
+        cipher.updateAAD(aad)
+        val iv = cipher.iv
+        require(iv.size == 12)
+        val bytes = byteArrayOf(2) + iv + cipher.doFinal(plain)
         val out = file.startWrite()
         try {
             out.write(bytes)
@@ -78,7 +123,7 @@ internal class CustomerRouteBridge(private val activity: MainActivity, private v
                     "readSelection" -> result.success(readSelection())
                     "writeSelection" -> {
                         val selection = call.arguments as? String ?: error("Invalid selection")
-                        require(validSelection(selection) || validCleanup(selection))
+                        require(validBinding(selection) || validCleanup(selection))
                         persist(selection)
                         result.success(null)
                     }
