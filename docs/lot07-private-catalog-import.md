@@ -5,10 +5,20 @@ deployment, schema migration, or APK release. It never runs the legacy Tân Đô
 seed. No real catalog payload, unit prices, promotional data, or credentials
 are committed or uploaded as Actions artifacts.
 
-The private input is gzip+base64 JSON with exactly format=1, effectiveDate
-(YYYY-MM-DD, Vietnam time) and rows using the LOT 03 catalog CSV columns.
-The first batch is notebook-only, carton-only, no image references; each pack
-price must equal its base/variant price times its confirmed carton quantity.
+The private input is gzip+base64 JSON with exactly format, effectiveDate
+(YYYY-MM-DD, Vietnam time) and rows using the 23 LOT 03 catalog CSV columns.
+Format 1 remains the original notebook-only, carton-only, no-image contract.
+Format 2 supports independent source SKUs (no theme inference), NOTEBOOK
+carton-only and STATIONERY retail/pack/both, including Thùng/Cây/Bao/Hộp.
+A product sold as one whole Hộp may have no secondary pack. Every linked pack
+price equals the approved base price times its confirmed quantity. Format 2
+requires real UUIDv4 JPG/PNG image keys already uploaded to the existing Order
+catalog image bucket; the script verifies their MIME and availability at the
+pinned Order image origin before provider access and again before writes.
+Keep image assignments and payload private; never use external image URLs
+as keys or publish catalog pricing in GitHub. Inactive packs require a valid
+retail selling unit. Verify client compatibility before activating Hộp packs;
+do not roll back to a runtime that cannot quote already accepted Hộp SKUs.
 The operator provides the SHA-256 of the **uncompressed** JSON in the command.
 The payload can be supplied privately via protected environment secret
 `FBMN_CATALOG_PAYLOAD`, or the exact-run OIDC input service. Deploy only reviewed
