@@ -294,7 +294,7 @@ void main() {
     await mount(tester, HomeFixture(clock(tester), campaign:false, featured:true,
       featuredItems:[book]));
     final card=find.byKey(const ValueKey('featured-product-p1'));
-    expect(find.descendant(of:card,matching:find.text('9.800đ / Quyển\nThùng: 980.000đ')),findsOneWidget);
+    expect(find.descendant(of:card,matching:find.text('Tham khảo: 9.800đ / Quyển\nThùng: 980.000đ')),findsOneWidget);
     expect(tester.takeException(),isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await mount(tester,HomeFixture(clock(tester),campaign:false,featured:true,featuredItems:[

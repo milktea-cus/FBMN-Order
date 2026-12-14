@@ -184,7 +184,7 @@ function parsePackChanges(raw:unknown){
       const code=sku(p),key="sku:"+code;
       if(seen.has(key))throw new ApiError(400,"duplicate_sku");
       seen.add(key);
-      const baseVariantSku=p.baseVariantSku===null?null:sku({sku:p.baseVariantSku});
+      const baseVariantSku=p.baseVariantSku===null?null:canonicalSku(field(p,"baseVariantSku",65536,0,false));
       const priceVnd=integer(p.priceVnd,0,1_000_000_000_000),isActive=active(p);
       if(isActive&&priceVnd===0)throw new ApiError(400,"pack_price_required");
       return {kind:"create" as const,sku:code,baseVariantSku,unit:field(p,"unit",40),
@@ -219,7 +219,7 @@ function parseProduct(body:Record<string,unknown>, editing:boolean) {
     const value1=field(v,"value1",60);
     const value2=optionName2?field(v,"value2",60):field(v,"value2",60,0);
     if(!optionName2 && value2) throw new ApiError(400,"invalid_variants");
-    return {id:v.id===undefined?undefined:id(v,"id"),sku:sku(v),value1,value2,active:active(v),
+    return {id:v.id===undefined?undefined:id(v,"id"),sku:v.id===undefined?sku(v):field(v,"sku",65536,0,false),value1,value2,active:active(v),
       sortOrder:index,imageKey:imageKey(v),galleryKeys:gallery(v),priceVnd:v.priceOverrideVnd===null?null:price(v.priceOverrideVnd)};
   });
   // The original schema allowed arbitrary SKU spelling. Updates must echo
@@ -307,7 +307,7 @@ async function saveProduct(db:PrismaClient, productId:string|undefined, body:Rec
         const variant=product.variants.find(v=>canonicalSku(v.sku)===change.baseVariantSku);
         if(change.baseVariantSku!==null&&!variant)throw new ApiError(400,"invalid_pack_base");
         const staged=await stagePack(tx,saved.id,{sku:change.sku,baseVariantId:variant?.id??null,
-          unit:change.unit,unitsPerCarton:change.unitsPerCarton,priceVnd:change.priceVnd});
+          unit:change.unit,unitsPerCarton:change.unitsPerCarton,priceVnd:change.priceVnd},{requireNew:true});
         if(change.active)await editPack(tx,saved.id,staged.productId,{
           priceVnd:change.priceVnd,expectedPriceVnd:change.priceVnd,active:true,expectedActive:false,
           unitsPerCarton:change.unitsPerCarton,expectedUnitsPerCarton:change.unitsPerCarton});

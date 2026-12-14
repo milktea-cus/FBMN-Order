@@ -712,12 +712,12 @@ class _VariantDraft {
   void dispose() { sku.dispose(); first.dispose(); second.dispose(); price.dispose(); }
   Map<String, Object?> data(bool two) {
     final override = price.text.trim().isEmpty ? null : int.tryParse(price.text.trim());
-    if (sku.text.trim().isEmpty || first.text.trim().isEmpty ||
+    if ((id==null&&sku.text.trim().isEmpty) || first.text.trim().isEmpty ||
         (two && second.text.trim().isEmpty) ||
         (price.text.trim().isNotEmpty && (override == null || override < 0))) {
       throw const FormatException('variant');
     }
-    return {if (id != null) 'id': id, 'sku': sku.text.trim(), 'value1': first.text.trim(),
+    return {if (id != null) 'id': id, 'sku': id==null?sku.text.trim():sku.text, 'value1': first.text.trim(),
       'value2': two ? second.text.trim() : '', 'priceOverrideVnd': override, 'active': active,
       'imageKey': imageKey,'galleryKeys':galleryKeys};
   }
@@ -759,7 +759,7 @@ class _SalePackDraft {
     if(!RegExp(r'^[A-Z0-9][A-Z0-9._-]{0,63}$').hasMatch(code)||active&&amount==0){
       throw const FormatException('pack');
     }
-    return {'kind':'create','sku':code,'baseVariantSku':base?.sku.text.trim(),
+    return {'kind':'create','sku':code,'baseVariantSku':base?.sku.text,
       'unit':unit,'priceVnd':amount,'unitsPerCarton':count,'active':active};
   }
 }

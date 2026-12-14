@@ -447,10 +447,37 @@ test("catalog enforces roles, independent variant pricing, stable SKUs and custo
     const both=(await (await call("/catalog/products/"+atomicSaved.id,"customer")).json()).product;
     assert.equal(both.retailOrderable,true);assert.equal(both.packs[0].priceVnd,430000);
     assert.equal(both.packs[0].unitsPerCarton,8);
+    // A create-and-activate request cannot adopt a matching inactive SKU.
+    // This preserves another admin's explicit pack-level stop-sale.
+    const beforePackStop=(await (await call(atomicPath,"admin")).json()).product;
+    await db.product.update({where:{id:independent.productId},data:{active:false}});
+    const staleCreate={...editAtomic,showUnitPrice:undefined,retailEnabled:true,
+      expectedPriceRevision:beforePackStop.priceRevision,name:"Must not reopen",
+      packChanges:[{...atomicPack,priceVnd:430000,unitsPerCarton:8}]};
+    const duplicatePack=await call(atomicPath,"admin","PUT",staleCreate);
+    assert.equal(duplicatePack.status,400);
+    assert.deepEqual(await duplicatePack.json(),{error:"duplicate_sku"});
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:independent.productId}})).active,false);
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:atomicSaved.id}})).name,atomic.name);
+    // Existing mixed-case variant identities must be echoed, not normalized
+    // while editing independent pack prices; new SKUs still normalize.
+    const legacyVariantSku=prefix+"-atomic-a";
+    await db.productVariant.update({where:{id:atomicSaved.variants[0].id},data:{sku:legacyVariantSku}});
+    const legacyDetail=(await (await call(atomicPath,"admin")).json()).product;
+    const legacyEdit={...editAtomic,showUnitPrice:undefined,retailEnabled:true,
+      expectedPriceRevision:legacyDetail.priceRevision,
+      variants:[{...editAtomic.variants[0]!,sku:legacyVariantSku}],
+      packChanges:[{...editChange,expectedActive:false,expectedPriceVnd:430000,expectedUnitsPerCarton:8}]};
+    const badSpelling=await call(atomicPath,"admin","PUT",{...legacyEdit,
+      variants:[{...legacyEdit.variants[0]!,sku:legacyVariantSku.toUpperCase()}]});
+    assert.equal(badSpelling.status,400);
+    assert.deepEqual(await badSpelling.json(),{error:"variant_identity_immutable"});
+    assert.equal((await call(atomicPath,"admin","PUT",legacyEdit)).status,200);
+    assert.equal((await db.productVariant.findUniqueOrThrow({where:{id:atomicSaved.variants[0].id}})).sku,legacyVariantSku);
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:independent.productId}})).active,true);
     const beforeStop=(await (await call(atomicPath,"admin")).json()).product;
     const freshPack={...editChange,expectedPriceVnd:430000,expectedUnitsPerCarton:8};
-    const staleBody={...editAtomic,showUnitPrice:undefined,retailEnabled:true,
-      expectedPriceRevision:beforeStop.priceRevision,packChanges:[freshPack]};
+    const staleBody={...legacyEdit,expectedPriceRevision:beforeStop.priceRevision,packChanges:[freshPack]};
     assert.equal((await call(atomicPath,"admin","PUT",{...staleBody,expectedPriceRevision:undefined})).status,400);
     // Another admin stops just the theme, then the product itself. A stale
     // pack edit must not restore either selling flag or modify the pack.
