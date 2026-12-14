@@ -201,3 +201,37 @@ test("provider pins host and backup source and refuses mismatched target",async(
  const bad=await provider("mock",async()=>new Response(JSON.stringify({database:{Name:"fbmn-order",Hostname:"wrong",group:"primary"}})));
  await assert.rejects(bad.info("fbmn-order"),/provider_target_mismatch/);
 });
+
+import {VPP_MAP} from "./fbmn-vpp-regroup-map.mjs";
+import {readState,checkRegroup,applyRegroup,planRegroup,fingerprint,regroupDigest} from "./fbmn-vpp-regroup.mjs";
+test("VPP reviewed mapping has 136 unique source SKUs in 52 cards",()=>{
+ const skus=VPP_MAP.flatMap(f=>f[2].map(row=>row[0]));
+ assert.equal(VPP_MAP.length,52);assert.equal(skus.length,136);assert.equal(new Set(skus).size,136);
+ assert.match(regroupDigest,/^[a-f0-9]{64}$/);
+});
+test("regroup reuses native variants, preserves photos, prices, pack identity and inactive state, rejects stale and repeated writes",async()=>{
+ const {db,close}=await local();
+ try{
+  const fixture={...vppPayload,rows:vppPayload.rows.map(r=>r.sku==="SYNTH-2"?{...r,priceVnd:"7000",packPriceVnd:"84000",imageKey:galleryKey,galleryKeys:mediaKey}:r)};
+  await operate(db,fixture,"publish",plan,{expectedCatalogDigest:catalogDigest(await readCatalog(db,plan)),now});
+  const map=[["VPPTEST","Synthetic family",[["SYNTH-1","One"],["SYNTH-2","Two"]]],["VPPTEST","",[["SYNTH-WHOLE",""]]]];
+  const before=await readState(db,plan);
+  assert.equal((await checkRegroup(db,plan,map)).report.variants,2);
+  await assert.rejects(applyRegroup(db,plan,"0".repeat(64),map),/regroup_changed_since_backup/);
+  assert.deepEqual(await readState(db,plan),before);
+  const expected=planRegroup(before,map,now.toISOString());
+  const report=await applyRegroup(db,plan,fingerprint(before),map,now.toISOString());
+  assert.equal(report.families,2);assert.deepEqual(await readState(db,plan),expected.after);
+  const after=await readState(db,plan),family=after.products.find(p=>p.name==="Synthetic family");
+  for(const sku of ["SYNTH-1","SYNTH-2"]){
+   const old=before.products.find(p=>p.sku===sku),v=after.product_variants.find(p=>p.sku===sku);
+   for(const key of ["sku","priceVnd","imageKey","galleryJson","active"])assert.equal(v[key],old[key]);
+   assert.equal(v.id,old.id);assert.equal(v.productId,family.id);
+   const link=before.product_packs.find(p=>p.baseProductId===old.id),newLink=after.product_packs.find(p=>p.cartonProductId===link.cartonProductId);
+   assert.equal(newLink.baseVariantId,v.id);assert.equal(newLink.unitsPerCarton,link.unitsPerCarton);
+   assert.deepEqual(after.products.find(p=>p.id===link.cartonProductId),before.products.find(p=>p.id===link.cartonProductId));
+  }
+  await assert.rejects(applyRegroup(db,plan,fingerprint(after),map),/regroup_already_or_partial/);
+  assert.deepEqual(await readState(db,plan),after);
+ }finally{close();}
+});

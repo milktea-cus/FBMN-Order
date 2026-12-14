@@ -5,6 +5,7 @@ import {gunzipSync} from "node:zlib";
 import {pathToFileURL} from "node:url";
 import {spawnSync} from "node:child_process";
 import {baselinePlan,inspectBaseline} from "./fbmn-baseline.mjs";
+import {regroupDigest,runRegroup} from "./fbmn-vpp-regroup.mjs";
 
 const HOST="fbmn-order-milktea.aws-ap-southeast-1.turso.io";
 const URL="libsql://"+HOST, ORG="milktea", DB="fbmn-order";
@@ -329,6 +330,8 @@ async function privatePayload(env){
 }
 async function main(env){
  const command=recheck(env);
+ // The owner command digest may authorize this exact reviewed data-only mapping.
+ if(command.digest===regroupDigest)return runRegroup(env,command,{provider,platform,readToken,recheck,baselinePlan});
  const payload=decodePayload(await privatePayload(env),command.digest);
  if(command.mode==="publish")need(Date.now()>=Date.parse(payload.effectiveDate+"T00:00:00+07:00"),"before_effective_date");
  // Validate shape before requesting any provider credential.
@@ -376,5 +379,5 @@ async function main(env){
  }finally{rw.close();}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- main(process.env).catch(e=>{console.error("FBMN catalog stopped: "+(safeCodes.has(e?.message)?e.message:"provider_or_database_error"));process.exitCode=1;});
+ main(process.env).catch(e=>{console.error("FBMN catalog stopped: "+((safeCodes.has(e?.message)||/^regroup_[a-z_]+$/.test(e?.message??""))?e.message:"provider_or_database_error"));process.exitCode=1;});
 }
