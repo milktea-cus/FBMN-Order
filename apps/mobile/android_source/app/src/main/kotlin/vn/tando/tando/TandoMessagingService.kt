@@ -74,6 +74,12 @@ internal object PushState {
         val value = read(context)
         return mapOf("installationId" to value.getString("installationId"),"generation" to value.getString("generation"))
     }
+    // Serialize the recovery reset with display(), including the actual
+    // notification post, not merely the Relay generation check.
+    @Synchronized fun resetCustomerForRecovery(context: Context) {
+        require(context.packageName == "vn.fbmn.order")
+        CustomerRelayState.resetForRecovery(context)
+    }
     @Synchronized fun invalidate(context: Context) {
         if(context.packageName=="vn.fbmn.order") { CustomerRelayState.invalidate(context); return }
         val state = read(context)
