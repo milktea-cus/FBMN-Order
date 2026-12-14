@@ -1,4 +1,4 @@
-import {createCipheriv,createDecipheriv,randomBytes,randomUUID} from "node:crypto";
+import {createHash,createCipheriv,createDecipheriv,randomBytes,randomUUID} from "node:crypto";
 import type {PrismaClient,ControlConnectorState} from "@prisma/client";
 import {parseImageOrigin,readDatabaseUrl} from "./config";
 import {applyControlCommand,exact,integer,object,identifier} from "./control-commands";
@@ -246,6 +246,13 @@ async function ack(db:PrismaClient,c:ConnectorConfig,a:Auth,transport:typeof fet
   await call(c,"ack",a,{commandId:pending.commandId,revision:pending.revision,status:pending.status,errorCode:pending.errorCode},transport,signal);
   await db.controlCommandReceipt.updateMany({where:{commandId:pending.commandId,fingerprint:pending.fingerprint,acked:false},data:{acked:true}});
 }
+// Match the Control inventoryFor canonicalization before attesting to
+// the full validated snapshot on every sync, including lightweight polls.
+export function inventoryDigest(inventory:Metadata){
+  return createHash("sha256").update(JSON.stringify(Object.keys(inventory).sort().map(key=>[
+    key,key==="neonAuthUrl"?String(inventory[key]).replace(/\/$/,""):inventory[key]
+  ]))).digest("hex");
+}
 // Per-process scheduling metadata only. Restart always sends a full heartbeat.
 export type ConnectorSyncState={lastFullAt:number;lastFullSnapshot:string|null;legacyUntil:number};
 export function connectorSyncState():ConnectorSyncState{return {lastFullAt:0,lastFullSnapshot:null,legacyUntil:0};}
@@ -280,13 +287,14 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
   const snapshot=await readSnapshot();
   const fullPayload={schemaVersion:1,inventory:c.inventory,buildSha:c.buildSha,apiVersion:1,...snapshot};
   const fingerprint=JSON.stringify(fullPayload);
+  const syncPayload={...fullPayload,inventoryDigest:inventoryDigest(c.inventory)};
   let result:Record<string,unknown>|undefined,usedSync=false;
   if(sync&&Date.now()>=sync.legacyUntil){
     phase="sync";
     const now=Date.now();
     let full=sync.lastFullSnapshot!==fingerprint||now<sync.lastFullAt||now-sync.lastFullAt>=fullHeartbeatMs;
     try{
-      result=await call(c,"sync",a,{...fullPayload,inventory:full?c.inventory:null},transport,signal);
+      result=await call(c,"sync",a,{...syncPayload,inventory:full?c.inventory:null},transport,signal);
     }catch(error){
       // Older Control rejects an unknown endpoint. Only explicit 400/404
       // responses may fall back; never retry an uncertain transport failure.
@@ -296,7 +304,7 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
     if(result){
       if(result.needsHeartbeat){
         if(full)throw invalid();
-        result=await call(c,"sync",a,fullPayload,transport,signal);
+        result=await call(c,"sync",a,syncPayload,transport,signal);
         if(result.needsHeartbeat)throw invalid();
         full=true;
       }

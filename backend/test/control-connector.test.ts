@@ -11,7 +11,7 @@ import {customerInviteRoutes} from "../src/customer-invite-routes";
 import {NeonAuth} from "../src/neon-auth";
 import {spawnSync} from "node:child_process";
 import {createDb} from "../src/db";
-import {readConnectorConfig,prepareConnector,runConnectorOnce,connectorSyncState,getCustomerInvitation,customerLinkOrigin,type ConnectorConfig} from "../src/control-connector";
+import {readConnectorConfig,prepareConnector,runConnectorOnce,connectorSyncState,inventoryDigest,getCustomerInvitation,customerLinkOrigin,type ConnectorConfig} from "../src/control-connector";
 import {applyControlCommand,claimControlOwner} from "../src/control-commands";
 
 test("Invitation origin agrees with shared Customer build pin",()=>{
@@ -96,6 +96,7 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
       if(oldControl)return new Response(null,{status:400});
       assert.equal(body.inventory===null||body.inventory.repoId===(instanceId===ca.instanceId?1:2),true);
       const full=body.inventory!==null;syncCalls.push(full);
+      assert.equal(body.inventoryDigest,inventoryDigest(instanceId===ca.instanceId?ca.inventory:cb.inventory));
       if(!full&&forceFull){forceFull=false;return json({needsHeartbeat:true,command:null});}
       return json({needsHeartbeat:false,command:queued.get(instanceId)??null});
     }
@@ -144,6 +145,9 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
     assert.equal((await a.controlCommandReceipt.findUniqueOrThrow({where:{commandId:resume.commandId}})).acked,false);
     await runConnectorOnce(a,ca,transport);
     assert.deepEqual(await getCustomerInvitation(a,ca,owner,transport),invitation);
+    const reordered=Object.fromEntries(Object.entries(ca.inventory).reverse());
+    assert.equal(inventoryDigest({...reordered,neonAuthUrl:String(ca.inventory.neonAuthUrl).replace(/\/$/,"")+"/"}),inventoryDigest(ca.inventory));
+    assert.notEqual(inventoryDigest({...ca.inventory,apiOrigin:"https://different-target.example.com"}),inventoryDigest(ca.inventory));
     const sync=connectorSyncState();
     await runConnectorOnce(a,ca,transport,undefined,sync);
     await runConnectorOnce(a,ca,transport,undefined,sync);
