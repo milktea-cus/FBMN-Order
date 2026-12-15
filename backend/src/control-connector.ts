@@ -181,11 +181,12 @@ async function call(c:ConnectorConfig,endpoint:Endpoint,a:Auth,payload:Record<st
     });
   }catch{throw new ControlTransportFailure();}
   const result=await responseObject(response);
-  exact(result,[...Object.keys(header),"ok",...(endpoint==="poll"?["command"]:endpoint==="sync-v2"?["needsHeartbeat","command","invitationSnapshot"]:endpoint==="sync"?["needsHeartbeat","command"]:endpoint==="rotate"?["nextCredentialId"]:endpoint==="customer-invite"?["invite"]:[])]);
+  exact(result,[...Object.keys(header),"ok",...(endpoint==="poll"?["command"]:endpoint==="sync-v2"?["needsHeartbeat","command",...(Object.hasOwn(result,"invitationSnapshot")?["invitationSnapshot"]:[])]:endpoint==="sync"?["needsHeartbeat","command"]:endpoint==="rotate"?["nextCredentialId"]:endpoint==="customer-invite"?["invite"]:[])]);
   if(result.ok!==true||Object.entries(header).some(([k,v])=>result[k]!==v))throw invalid();
   if(endpoint==="rotate"&&result.nextCredentialId!==payload.nextCredentialId)throw invalid();
   if((endpoint==="sync"||endpoint==="sync-v2")&&(typeof result.needsHeartbeat!=="boolean"||result.needsHeartbeat&&result.command!==null))throw invalid();
-  if(endpoint==="sync-v2"&&result.needsHeartbeat&&result.invitationSnapshot!==null)throw invalid();
+  // The optional projection is not part of management-command authority.
+  // Never consume it on a needsHeartbeat response; the full sync supplies its own.
   return result;
 }
 // Compatibility only, for the exact pre-invitation database schema.
@@ -340,7 +341,7 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
         if(result.needsHeartbeat)throw invalid();
         full=true;
       }
-      if(endpoint==="sync-v2")invitationSnapshot={raw:result.invitationSnapshot};
+      if(endpoint==="sync-v2"&&Object.hasOwn(result,"invitationSnapshot"))invitationSnapshot={raw:result.invitationSnapshot};
       if(full){sync.lastFullAt=Date.now();sync.lastFullSnapshot=fingerprint;}
       usedSync=true;
     }

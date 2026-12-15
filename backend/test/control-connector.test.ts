@@ -79,7 +79,7 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
   const queued=new Map<string,ReturnType<typeof cmd>>();
   const receipts=new Map<string,string>();
   let dropEnroll=true,dropRotate=true,dropAck=false,outage=false;
-  let oldControl=false,forceFull=false,invitationVersion=1,malformedProjection=false;
+  let oldControl=false,forceFull=false,invitationVersion=1,malformedProjection=false,omitProjection=false;
   const syncCalls:boolean[]=[];
   const endpoints:string[]=[];
   let invitation:unknown={code:"ABC-123",revision:1,link:customerLinkOrigin+"/npp/ABC-123"};
@@ -114,7 +114,7 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
       const v2=endpoint==="sync-v2";
       if(!full&&forceFull){forceFull=false;return json({needsHeartbeat:true,command:null,...(v2?{invitationSnapshot:null}:{})});}
       const command=queued.get(instanceId)??null;
-      return json({needsHeartbeat:false,command,...(v2?{invitationSnapshot:malformedProjection?{version:"invalid"}:{version:invitationVersion,ownerId:body.owner?.id??null,
+      return json({needsHeartbeat:false,command,...(v2&&!omitProjection?{invitationSnapshot:malformedProjection?{version:"invalid"}:{version:invitationVersion,ownerId:body.owner?.id??null,
         invite:body.owner?.active&&!body.paused&&!body.pendingOwner&&!command?invitation:null}}:{})});
     }
     if(endpoint==="heartbeat"){
@@ -280,11 +280,15 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
     queued.set(ca.instanceId,cmd(ca.instanceId,3,"OWNER_REPLACE",{expectedOwnerId:owner,email:incomingEmail,
       subject:"neon-owner-next",claimUntil:new Date(Date.now()+3600000).toISOString()}));
     const beforeCommand=endpoints.length;
-    // Malformed invitation must not delay the independently valid Owner change.
+    // A missing projection must not invalidate the authenticated command.
+    omitProjection=true;
+    await runConnectorOnce(a,ca,transport,undefined,sync);
+    omitProjection=false;
+    assert.deepEqual(endpoints.slice(beforeCommand),["sync-v2","ack","heartbeat"]);
+    // Invalid projections never overwrite the cache, even on a command-free sync.
     malformedProjection=true;
     await assert.rejects(runConnectorOnce(a,ca,transport,undefined,sync),{phase:"invitation"});
     malformedProjection=false;
-    assert.deepEqual(endpoints.slice(beforeCommand),["sync-v2","ack","heartbeat"]);
     assert.equal((await a.controlCommandReceipt.findUniqueOrThrow({where:{revision:3}})).acked,true);
     assert.equal(await a.controlOwnerInvite.count(),1);
     const customer=await a.customer.create({data:{name:"Manual customer"}});
