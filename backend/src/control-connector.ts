@@ -292,7 +292,7 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
   const fingerprint=JSON.stringify(fullPayload);
   const syncPayload={...fullPayload,inventoryDigest:inventoryDigest(c.inventory)};
   let result:Record<string,unknown>|undefined,usedSync=false;
-  let projectionFailure:{error:unknown}|undefined;
+  let projectionFailure:{error:unknown}|undefined,invitationSnapshot:{raw:unknown}|undefined;
   if(sync&&Date.now()>=sync.legacyUntil){
     phase="sync";
     const now=Date.now();
@@ -325,12 +325,7 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
         if(result.needsHeartbeat)throw invalid();
         full=true;
       }
-      if(endpoint==="sync-v2"){
-        // The response envelope and command remain independently authenticated.
-        // Never make a restrictive management command depend on a QR projection.
-        try{await persistInvitationSnapshot(db,c.instanceId,snapshot,result.invitationSnapshot);}
-        catch(error){projectionFailure={error};}
-      }
+      if(endpoint==="sync-v2")invitationSnapshot={raw:result.invitationSnapshot};
       if(full){sync.lastFullAt=Date.now();sync.lastFullSnapshot=fingerprint;}
       usedSync=true;
     }
@@ -358,6 +353,13 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
       await call(c,"heartbeat",a,updated,transport,signal);
       sync.lastFullAt=Date.now();sync.lastFullSnapshot=JSON.stringify(updated);
     }
+  }
+  // Persist only after the command has been applied, ACKed and reported.
+  // The original binding is rechecked transactionally; a command that changed
+  // it makes this pre-command snapshot ineligible. The next sync refreshes it.
+  if(invitationSnapshot){
+    try{await persistInvitationSnapshot(db,c.instanceId,snapshot,invitationSnapshot.raw);}
+    catch(error){projectionFailure={error};}
   }
   // Preserve the failure signal and normal retry/backoff after processing
   // the valid command and its durable ACK. Do not log snapshot contents.

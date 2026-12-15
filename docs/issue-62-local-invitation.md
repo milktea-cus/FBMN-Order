@@ -11,3 +11,5 @@ After applying the schema, the existing Order rollout wakes the serialized conne
 For recovery after this migration, use the existing owner-authorized `/deploy fbmn order <current-main-sha>` command on Issue #2. It resumes the exact accepted compatible deployment using the retained rollout receipt; do not use the historical `/resume fbmn order ... cpv_bshfnqdwe3vafvfu2owdkga7` command or start the old 14-receipt artifact against the 15-receipt database. The old command's ancestry gate already refuses backend changes; no legacy workflow expansion is needed.
 
 A malformed or failed invitation projection is reported through the existing connector failure/backoff path only after any independently valid command is applied and acknowledged; it never authorizes a replacement invitation or blocks a valid management command.
+
+Command application and durable ACK/reporting precede invitation persistence even when the projection is merely slow, not just malformed. The observation ignores expired pending Owner claims using the runtime expiry rule.

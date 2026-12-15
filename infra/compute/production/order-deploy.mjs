@@ -246,7 +246,7 @@ export async function invitationReadiness(db){
   LEFT JOIN control_connector_state c ON c.id='local' AND c.enrolled=1
   LEFT JOIN admin_grants g ON g.ownerSlot='OWNER'
   LEFT JOIN users u ON u.id=g.userId
-  LEFT JOIN control_owner_invites p ON p.id='local'
+  LEFT JOIN control_owner_invites p ON p.id='local' AND (CASE WHEN typeof(p.expiresAt) IN ('integer','real') THEN p.expiresAt > (julianday('now')-2440587.5)*86400000 ELSE julianday(p.expiresAt)>julianday('now') END)
   LEFT JOIN control_customer_invitation i ON i.id='local'
   WHERE a.id='local'`);
  return result.rows.length===1&&['synced','denied','pending'].includes(result.rows[0].status)?result.rows[0].status:'unverified';
