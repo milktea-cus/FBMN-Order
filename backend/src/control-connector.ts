@@ -159,7 +159,9 @@ async function responseObject(response:Response):Promise<Record<string,unknown>>
   const reader=response.body.getReader();const chunks:Buffer[]=[];let size=0;
   try{
     for(;;){
-      const {done,value}=await reader.read();if(done)break;
+      let chunk:ReadableStreamReadResult<Uint8Array>;
+      try{chunk=await reader.read();}catch{throw new ControlTransportFailure();}
+      const {done,value}=chunk;if(done)break;
       size+=value.byteLength;
       if(size>65536){await reader.cancel();throw invalid();}
       chunks.push(Buffer.from(value));
@@ -318,14 +320,16 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
     // Both lightweight and full sync use the same compatibility path.
     // Sync only reports state and fetches a command; it does not apply or
     // ACK it. A fresh request ID is safe even if a previous sync committed.
+    let fallbackUsed=false;
     const performSync=async(body:Record<string,unknown>)=>{
       try{return await call(c,endpoint,a,body,transport,signal);}
       catch(error){
         const unavailable=error instanceof ControlTransportFailure||
           error instanceof ControlHttpFailure&&([400,404].includes(error.status)||error.status>=500);
         if(endpoint!=="sync-v2"||!unavailable||signal?.aborted)throw error;
-        sync.v2LegacyUntil=now+fullHeartbeatMs;endpoint="sync";
-        return call(c,endpoint,a,body,transport,signal);
+        endpoint="sync";
+        const reply=await call(c,endpoint,a,body,transport,signal);
+        fallbackUsed=true;return reply;
       }
     };
     try{
@@ -347,6 +351,8 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
       result=undefined;sync.legacyUntil=now+fullHeartbeatMs;sync.lastFullSnapshot=null;
     }
     if(result){
+      // Do not suppress v2 after a total outage or an unsuccessful full sync.
+      if(fallbackUsed)sync.v2LegacyUntil=now+fullHeartbeatMs;
       if(endpoint==="sync-v2"&&Object.hasOwn(result,"invitationSnapshot"))invitationSnapshot={raw:result.invitationSnapshot};
       if(full){sync.lastFullAt=Date.now();sync.lastFullSnapshot=fingerprint;}
       usedSync=true;
