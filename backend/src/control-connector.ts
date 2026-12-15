@@ -260,7 +260,22 @@ export type ConnectorSyncState={lastFullAt:number;lastFullSnapshot:string|null;l
 export function connectorSyncState():ConnectorSyncState{return {lastFullAt:0,lastFullSnapshot:null,legacyUntil:0,v2LegacyUntil:0};}
 const fullHeartbeatMs=300000;
 const pollIntervalMs=45000;
-export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transport:typeof fetch=fetch,signal?:AbortSignal,sync?:ConnectorSyncState){
+// One independent bounded-concurrency invitation writer. A busy writer does
+// not hold the command polling flight, and no unbounded queue accumulates.
+// Each future sync supplies a fresh snapshot; never replay a stale grant.
+export function invitationWriter(onError:(error:unknown)=>void=()=>{}){
+  let active:Promise<void>|undefined,stopped=false;
+  return {
+    submit(write:()=>Promise<void>){
+      if(active||stopped)return false;
+      active=Promise.resolve().then(write).catch(error=>{if(!stopped)try{onError(error);}catch{}}).finally(()=>{active=undefined;});
+      return true;
+    },
+    stop(){stopped=true;},
+    drain(){return active??Promise.resolve();}
+  };
+}
+export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transport:typeof fetch=fetch,signal?:AbortSignal,sync?:ConnectorSyncState,writer?:ReturnType<typeof invitationWriter>){
   let phase="load";
   try{
   let state=await db.controlConnectorState.findUniqueOrThrow({where:{id:local}});
@@ -358,8 +373,10 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
   // The original binding is rechecked transactionally; a command that changed
   // it makes this pre-command snapshot ineligible. The next sync refreshes it.
   if(invitationSnapshot){
-    try{await persistInvitationSnapshot(db,c.instanceId,snapshot,invitationSnapshot.raw);}
-    catch(error){projectionFailure={error};}
+    const raw=invitationSnapshot.raw;
+    const write=()=>persistInvitationSnapshot(db,c.instanceId,snapshot,raw);
+    if(writer)writer.submit(write);
+    else try{await write();}catch(error){projectionFailure={error};}
   }
   // Preserve the failure signal and normal retry/backoff after processing
   // the valid command and its durable ACK. Do not log snapshot contents.
@@ -409,14 +426,17 @@ export function startConnectorLoop(run:(signal:AbortSignal)=>Promise<void>,{
 }
 export function startControlConnector(db:PrismaClient,c:ConnectorConfig){
   const sync=connectorSyncState();
-  return startConnectorLoop(signal=>runConnectorOnce(db,c,fetch,signal,sync),{
-    onError:error=>{
-      // Fixed stage, classification and status only. Never provider body,
-      // raw exception, credential, command payload or owner identity.
-      const detail=error instanceof ConnectorCycleFailure?{
-        phase:error.phase,kind:error.kind,...(error.status?{status:error.status}:{}),...(error.code?{code:error.code}:{})
-      }:{phase:"cycle",kind:"operation"};
-      console.warn("Control Connector unavailable; persistent NPP state retained",JSON.stringify(detail));
-    }
-  });
+  const onError=(error:unknown)=>{
+    // Fixed stage, classification and status only. Never provider body,
+    // raw exception, credential, command payload or owner identity.
+    const detail=error instanceof ConnectorCycleFailure?{
+      phase:error.phase,kind:error.kind,...(error.status?{status:error.status}:{}),...(error.code?{code:error.code}:{})
+    }:{phase:"cycle",kind:"operation"};
+    console.warn("Control Connector unavailable; persistent NPP state retained",JSON.stringify(detail));
+  };
+  const writer=invitationWriter(error=>onError(cycleFailure("invitation",error)));
+  const loop=startConnectorLoop(signal=>runConnectorOnce(db,c,fetch,signal,sync,writer),{onError});
+  // Prevent new writes during shutdown. Existing database transactions are
+  // not retried; the database connection is closed by the runtime.
+  return {runNow:loop.runNow,stop:async()=>{writer.stop();await loop.stop();}};
 }

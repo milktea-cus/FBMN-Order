@@ -23,7 +23,7 @@ async function currentBinding(tx:Tx,instanceId:string){
     ownerLockRevision:grant?.lockRevision??null,
     pendingOwner:pending&&pending.expiresAt.getTime()>Date.now()?{commandId:pending.commandId,expiresAt:pending.expiresAt.toISOString()}:null};
 }
-function normalized(b:InvitationBinding){return {cursor:b.cursor,paused:b.paused,accessRevision:b.accessRevision,
+function normalized(b:InvitationBinding,denial=false){return {...(denial?{}:{cursor:b.cursor}),paused:b.paused,accessRevision:b.accessRevision,
   owner:b.owner?{id:b.owner.id,active:b.owner.active}:null,ownerLockRevision:b.ownerLockRevision,pendingOwner:b.pendingOwner};}
 function parse(raw:unknown){
   const s=object(raw);exact(s,["version","ownerId","invite"]);
@@ -42,7 +42,10 @@ export async function persistInvitationSnapshot(db:PrismaClient,instanceId:strin
   if(incoming.code&&(!expected.owner?.active||expected.paused||expected.pendingOwner))throw invalid();
   await db.$transaction(async tx=>{
     const binding=await currentBinding(tx,instanceId);
-    if(!binding||JSON.stringify(normalized(expected))!==JSON.stringify(normalized(binding)))return;
+    // A newer authenticated denial remains valid after a command that only
+    // advanced the cursor. Never relax Owner, lock, access or pending checks.
+    const denial=incoming.code===null;
+    if(!binding||binding.cursor<expected.cursor||JSON.stringify(normalized(expected,denial))!==JSON.stringify(normalized(binding,denial)))return;
     const prior=await tx.controlCustomerInvitation.findUnique({where:{id:local}});
     if(prior&&prior.instanceId!==instanceId)throw invalid();
     if(prior&&prior.version>incoming.version)return;
@@ -59,7 +62,7 @@ export async function persistInvitationSnapshot(db:PrismaClient,instanceId:strin
       const changed=await tx.controlCustomerInvitation.updateMany({where:{id:local,instanceId,version:prior.version},data});
       if(changed.count!==1)throw invalid();
     }
-  });
+  },{maxWait:2000,timeout:5000});
 }
 // Run inside the same transaction as Admin authentication/access checks.
 // No network calls or expiration based on Control heartbeat age.

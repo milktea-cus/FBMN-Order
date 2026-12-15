@@ -11,9 +11,23 @@ import {customerInviteRoutes} from "../src/customer-invite-routes";
 import {NeonAuth} from "../src/neon-auth";
 import {spawnSync} from "node:child_process";
 import {createDb} from "../src/db";
-import {readConnectorConfig,prepareConnector,runConnectorOnce,connectorSyncState,inventoryDigest,getCustomerInvitation,customerLinkOrigin,type ConnectorConfig} from "../src/control-connector";
+import {readConnectorConfig,prepareConnector,runConnectorOnce,connectorSyncState,invitationWriter,inventoryDigest,getCustomerInvitation,customerLinkOrigin,type ConnectorConfig} from "../src/control-connector";
 import {applyControlCommand,claimControlOwner} from "../src/control-commands";
+import {persistInvitationSnapshot} from "../src/customer-invitation-store";
 
+test("Invitation writer does not hold command polling or queue writes",async()=>{
+  const errors:unknown[]=[];const writer=invitationWriter(error=>errors.push(error));
+  let release!:()=>void;
+  const stalled=new Promise<void>(resolve=>{release=resolve;});
+  assert.equal(writer.submit(()=>stalled),true);
+  assert.equal(writer.submit(async()=>{throw Error("not queued");}),false);
+  // A command flight may complete while the independent projection stalls.
+  let commandApplied=false;await Promise.resolve().then(()=>{commandApplied=true;});
+  assert.equal(commandApplied,true);release();await writer.drain();
+  assert.equal(writer.submit(async()=>{throw Error("projection failed");}),true);
+  await writer.drain();assert.equal(errors.length,1);
+  writer.stop();assert.equal(writer.submit(async()=>{}),false);
+});
 test("Invitation origin agrees with shared Customer build pin",()=>{
   const platform=JSON.parse(readFileSync(join(__dirname,"../../../config/platform.json"),"utf8"));
   assert.equal(customerLinkOrigin,platform.customer.resolverOrigin);
@@ -218,6 +232,18 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
         await runConnectorOnce(a,ca,transport,undefined,sync);
         assert.deepEqual(await request("staff.signed"),{status:200,data:{invite:null,nppName:ca.inventory.displayName}});
         invitation={code:"DEF-456",revision:2,link:customerLinkOrigin+"/npp/DEF-456"};invitationVersion=3;
+        await runConnectorOnce(a,ca,transport,undefined,sync);
+        assert.deepEqual(await request("staff.signed"),{status:200,data:{invite:invitation,nppName:ca.inventory.displayName}});
+        // Cursor-only changes do not invalidate an authenticated denial.
+        const state=await a.controlConnectorState.findUniqueOrThrow({where:{id:"local"}});
+        const grant=await a.adminGrant.findUniqueOrThrow({where:{userId:owner}});
+        const access=await a.nppAccessState.findUniqueOrThrow({where:{id:"local"}});
+        const priorBinding={cursor:state.cursor-1,paused:access.paused,accessRevision:access.revision,
+          owner:{id:owner,active:true},ownerLockRevision:grant.lockRevision,pendingOwner:null};
+        await persistInvitationSnapshot(a,ca.instanceId,priorBinding,{version:4,ownerId:owner,invite:null});
+        assert.deepEqual(await request("staff.signed"),{status:200,data:{invite:null,nppName:ca.inventory.displayName}});
+        // Restore a newer grant only from the current binding for subsequent checks.
+        invitationVersion=5;
         await runConnectorOnce(a,ca,transport,undefined,sync);
         assert.deepEqual(await request("staff.signed"),{status:200,data:{invite:invitation,nppName:ca.inventory.displayName}});
         await a.adminGrant.update({where:{userId:owner},data:{lockRevision:randomUUID()}});
