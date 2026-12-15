@@ -79,7 +79,7 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
   const queued=new Map<string,ReturnType<typeof cmd>>();
   const receipts=new Map<string,string>();
   let dropEnroll=true,dropRotate=true,dropAck=false,outage=false;
-  let oldControl=false,forceFull=false,invitationVersion=1,malformedProjection=false,omitProjection=false;
+  let oldControl=false,forceFull=false,invitationVersion=1,malformedProjection=false,omitProjection=false,failFullV2=false;
   const syncCalls:boolean[]=[];
   const endpoints:string[]=[];
   let invitation:unknown={code:"ABC-123",revision:1,link:customerLinkOrigin+"/npp/ABC-123"};
@@ -112,6 +112,7 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
       const full=body.inventory!==null;syncCalls.push(full);
       assert.equal(body.inventoryDigest,inventoryDigest(instanceId===ca.instanceId?ca.inventory:cb.inventory));
       const v2=endpoint==="sync-v2";
+      if(v2&&full&&failFullV2)return new Response(null,{status:503});
       if(!full&&forceFull){forceFull=false;return json({needsHeartbeat:true,command:null,...(v2?{invitationSnapshot:null}:{})});}
       const command=queued.get(instanceId)??null;
       return json({needsHeartbeat:false,command,...(v2&&!omitProjection?{invitationSnapshot:malformedProjection?{version:"invalid"}:{version:invitationVersion,ownerId:body.owner?.id??null,
@@ -179,6 +180,13 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
     await runConnectorOnce(a,ca,transport,undefined,legacy);
     assert.deepEqual(endpoints.slice(beforeLegacy),["sync-v2","sync","heartbeat","poll","heartbeat","poll"]);
     oldControl=false;
+    const fallback=connectorSyncState();
+    await runConnectorOnce(a,ca,transport,undefined,fallback);
+    const beforeFullFallback=endpoints.length;
+    forceFull=true;failFullV2=true;
+    await runConnectorOnce(a,ca,transport,undefined,fallback);
+    assert.deepEqual(endpoints.slice(beforeFullFallback),["sync-v2","sync-v2","sync"]);
+    assert.ok(fallback.v2LegacyUntil>Date.now());failFullV2=false;
     // The public invitation is shared by active local Owner and STAFF,
     // not by Customer, a locked employee, or a browser/foreign account.
     {

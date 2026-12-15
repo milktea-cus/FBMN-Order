@@ -315,32 +315,38 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
     let full=sync.lastFullSnapshot!==fingerprint||now<sync.lastFullAt||now-sync.lastFullAt>=fullHeartbeatMs;
     let endpoint:Endpoint="sync";
     const payload={...syncPayload,inventory:full?c.inventory:null};
+    // Both lightweight and full sync use the same compatibility path.
+    // Sync only reports state and fetches a command; it does not apply or
+    // ACK it. A fresh request ID is safe even if a previous sync committed.
+    const performSync=async(body:Record<string,unknown>)=>{
+      try{return await call(c,endpoint,a,body,transport,signal);}
+      catch(error){
+        const unavailable=error instanceof ControlTransportFailure||
+          error instanceof ControlHttpFailure&&([400,404].includes(error.status)||error.status>=500);
+        if(endpoint!=="sync-v2"||!unavailable||signal?.aborted)throw error;
+        sync.v2LegacyUntil=now+fullHeartbeatMs;endpoint="sync";
+        return call(c,endpoint,a,body,transport,signal);
+      }
+    };
     try{
       let storeReady=false;
       if(now>=sync.v2LegacyUntil)try{storeReady=await invitationStoreReady(db);}
       catch(error){projectionFailure={error};}
-      if(storeReady){
-        endpoint="sync-v2";
-        try{result=await call(c,endpoint,a,payload,transport,signal);}
-        catch(error){
-          if(!(error instanceof ControlHttpFailure)||![400,404].includes(error.status))throw error;
-          sync.v2LegacyUntil=now+fullHeartbeatMs;endpoint="sync";
-        }
-      }
-      if(!result)result=await call(c,endpoint,a,payload,transport,signal);
-    }catch(error){
-      // Older Control rejects an unknown endpoint. Only explicit 400/404
-      // responses may fall back; never retry an uncertain transport failure.
-      if(!(error instanceof ControlHttpFailure)||![400,404].includes(error.status))throw error;
-      sync.legacyUntil=now+fullHeartbeatMs;sync.lastFullSnapshot=null;
-    }
-    if(result){
+      if(storeReady)endpoint="sync-v2";
+      result=await performSync(payload);
       if(result.needsHeartbeat){
         if(full)throw invalid();
-        result=await call(c,endpoint,a,syncPayload,transport,signal);
+        result=await performSync(syncPayload);
         if(result.needsHeartbeat)throw invalid();
         full=true;
       }
+    }catch(error){
+      // The legacy endpoint itself may be unsupported. Keep the existing
+      // heartbeat/poll fallback, never bypass authentication or invalid framing.
+      if(!(error instanceof ControlHttpFailure)||![400,404].includes(error.status))throw error;
+      result=undefined;sync.legacyUntil=now+fullHeartbeatMs;sync.lastFullSnapshot=null;
+    }
+    if(result){
       if(endpoint==="sync-v2"&&Object.hasOwn(result,"invitationSnapshot"))invitationSnapshot={raw:result.invitationSnapshot};
       if(full){sync.lastFullAt=Date.now();sync.lastFullSnapshot=fingerprint;}
       usedSync=true;
