@@ -156,7 +156,7 @@ export async function settleReceipt(sdk,record,{mode,source,recheck,ancestry,pro
  }
  await inspectLive(sdk,chosen);
 }
-export async function rollout(sdk,{source,mode,recheck,revision,ancestry,probe,inspectSchema,deploy,migrate,saveReceipt=async(_,entry)=>entry,authorizeCleanup=async()=>{},stop=stopOwnedVersion,emit=()=>{}}){
+export async function rollout(sdk,{source,mode,recheck,revision,ancestry,probe,inspectSchema,deploy,migrate,observeInvitation,saveReceipt=async(_,entry)=>entry,authorizeCleanup=async()=>{},stop=stopOwnedVersion,emit=()=>{}}){
  need(sha(source)&&['check','deploy'].includes(mode),'order_command');
  await recheck();
  let live=await inspectLive(sdk);
@@ -223,8 +223,33 @@ export async function rollout(sdk,{source,mode,recheck,revision,ancestry,probe,i
  }
  need(state==='current','order_schema_not_current');
  await exactLive();
- const receipt={version:live,sourceSha:source,schema:state,checkOnly:false};
+ // Report independently of schema/business availability. A Control outage
+ // must not roll back the NPP backend. Never expose the invitation itself.
+ let invitation;
+ if(observeInvitation){
+  try{invitation=await observeInvitation();}catch{invitation='unverified';}
+  if(!['synced','denied','pending','unverified'].includes(invitation))invitation='unverified';
+ }
+ const receipt={version:live,sourceSha:source,schema:state,checkOnly:false,...(invitation?{invitation}: {})};
  emit({stage:'complete',...receipt});return receipt;
+}
+
+// Return only a fixed readiness classification, no Owner IDs, codes or links.
+// A matching local row proves persistence, not that a revoked QR is redeemable.
+export async function invitationReadiness(db){
+ const result=await db.execute(`SELECT CASE
+  WHEN a.paused=1 OR g.userId IS NULL OR g.role<>'OWNER' OR u.role<>'ADMIN' OR u.active<>1 OR p.id IS NOT NULL THEN 'denied'
+  WHEN c.id IS NULL OR i.id IS NULL OR i.instanceId<>c.instanceId OR i.ownerId IS NOT g.userId OR i.ownerLockRevision IS NOT g.lockRevision OR i.accessRevision<>a.revision THEN 'pending'
+  WHEN i.code IS NULL THEN 'denied'
+  ELSE 'synced' END AS status
+  FROM npp_access_state a
+  LEFT JOIN control_connector_state c ON c.id='local' AND c.enrolled=1
+  LEFT JOIN admin_grants g ON g.ownerSlot='OWNER'
+  LEFT JOIN users u ON u.id=g.userId
+  LEFT JOIN control_owner_invites p ON p.id='local'
+  LEFT JOIN control_customer_invitation i ON i.id='local'
+  WHERE a.id='local'`);
+ return result.rows.length===1&&['synced','denied','pending'].includes(result.rows[0].status)?result.rows[0].status:'unverified';
 }
 
 async function readSmall(url,init={},request=fetch){
@@ -358,6 +383,13 @@ async function main(env){
   }
   const receipt=await rollout(sdk,{source:proof.sha,mode:proof.mode,recheck,revision,ancestry,probe,inspectSchema,deploy,authorizeCleanup,saveReceipt:store.save,
    migrate:exactLive=>ensureCustomerInvitationSchema(plan,{provider,connect,runId:env.GITHUB_RUN_ID,recheck:exactLive}),
+   observeInvitation:async()=>{
+    // Reuse the existing serialized connector wake; no new endpoint or secret.
+    // A cooldown or offline Control may leave the snapshot pending for the next pulse.
+    try{const r=await fetch(target.origin+'/maintenance/tick',{method:'POST',redirect:'error',signal:AbortSignal.timeout(45000)});await r.body?.cancel();}catch{}
+    const db=connect({url:pins.database,authToken:await provider.jwt('fbmn-order',true)});
+    try{return await invitationReadiness(db);}finally{db.close();}
+   },
    emit:x=>console.log('FBMN Order deployment '+JSON.stringify(x))});
   console.log('FBMN Order '+(receipt.checkOnly?'read-only preflight passed ':'production rollout complete ')+JSON.stringify(receipt));
  }finally{rmSync(temp,{recursive:true,force:true});}

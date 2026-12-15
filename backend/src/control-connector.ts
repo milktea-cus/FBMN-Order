@@ -292,6 +292,7 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
   const fingerprint=JSON.stringify(fullPayload);
   const syncPayload={...fullPayload,inventoryDigest:inventoryDigest(c.inventory)};
   let result:Record<string,unknown>|undefined,usedSync=false;
+  let projectionFailure:{error:unknown}|undefined;
   if(sync&&Date.now()>=sync.legacyUntil){
     phase="sync";
     const now=Date.now();
@@ -299,7 +300,10 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
     let endpoint:Endpoint="sync";
     const payload={...syncPayload,inventory:full?c.inventory:null};
     try{
-      if(now>=sync.v2LegacyUntil&&await invitationStoreReady(db)){
+      let storeReady=false;
+      if(now>=sync.v2LegacyUntil)try{storeReady=await invitationStoreReady(db);}
+      catch(error){projectionFailure={error};}
+      if(storeReady){
         endpoint="sync-v2";
         try{result=await call(c,endpoint,a,payload,transport,signal);}
         catch(error){
@@ -321,7 +325,12 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
         if(result.needsHeartbeat)throw invalid();
         full=true;
       }
-      if(endpoint==="sync-v2")await persistInvitationSnapshot(db,c.instanceId,snapshot,result.invitationSnapshot);
+      if(endpoint==="sync-v2"){
+        // The response envelope and command remain independently authenticated.
+        // Never make a restrictive management command depend on a QR projection.
+        try{await persistInvitationSnapshot(db,c.instanceId,snapshot,result.invitationSnapshot);}
+        catch(error){projectionFailure={error};}
+      }
       if(full){sync.lastFullAt=Date.now();sync.lastFullSnapshot=fingerprint;}
       usedSync=true;
     }
@@ -350,6 +359,9 @@ export async function runConnectorOnce(db:PrismaClient,c:ConnectorConfig,transpo
       sync.lastFullAt=Date.now();sync.lastFullSnapshot=JSON.stringify(updated);
     }
   }
+  // Preserve the failure signal and normal retry/backoff after processing
+  // the valid command and its durable ACK. Do not log snapshot contents.
+  if(projectionFailure){phase="invitation";throw projectionFailure.error;}
   }catch(error){throw cycleFailure(phase,error);}
 }
 type Cancel=()=>void;
