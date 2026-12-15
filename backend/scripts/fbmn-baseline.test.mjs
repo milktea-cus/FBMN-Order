@@ -10,7 +10,7 @@ test("reviewed full FBMN baseline includes access and catalog constraints; atomi
  const db=createClient({url:"file:"+join(tmp,"fresh.db")}),bad=createClient({url:"file:"+join(tmp,"legacy.db")});
  try{
   const plan=baselinePlan();
-  assert.equal(plan.receipts.length,migrations.length);assert.equal(migrations.length,14);
+  assert.equal(plan.receipts.length,migrations.length);assert.equal(migrations.length,15);
   assert.ok(plan.schema.some(x=>x.name==="orders_sales_staff_immutable"&&x.type==="trigger"));
   assert.ok(plan.schema.some(x=>x.name==="order_items_fbmn_snapshot_immutable"&&x.type==="trigger"));
   assert.equal((await inspectBaseline(db,plan)).state,"EMPTY");

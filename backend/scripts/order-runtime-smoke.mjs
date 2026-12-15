@@ -6,7 +6,7 @@ import {randomBytes,generateKeyPairSync} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {EventEmitter} from 'node:events';
 import {createClient} from '@libsql/client';
-import {initializeFresh,previousOrderPricePlan,orderPriceMigration,orderPriceSql} from './first-schema-core.mjs';
+import {initializeFresh,previousOrderPricePlan,orderPriceMigration,orderPriceSql,previousOrderInvitationPlan,orderInvitationMigration,orderInvitationSql} from './first-schema-core.mjs';
 import {verifyExistingOrderSchema,checkedConfig,recoveryServer,listenRecovery,reportRuntimeFailure} from './order-runtime-boot.mjs';
 const require=createRequire(import.meta.url);
 const {createDb}=require('./dist/src/db.js');
@@ -68,7 +68,7 @@ try{
  await assert.rejects(()=>verifyExistingOrderSchema(db,plan));
  // The exact production artifact must actually operate on the old schema
  // before migration, then continue on the new schema with existing rows.
- await initializeFresh(db,previousOrderPricePlan(plan));
+ await initializeFresh(db,previousOrderPricePlan(previousOrderInvitationPlan(plan)));
  assert.deepEqual(await verifyExistingOrderSchema(db,plan),{paused:true,revision:1});
  const compatibility=createDb({port:8080,url});
  const {unitPriceVisibility,setUnitPriceVisibility}=require('./dist/src/catalog-unit-price.js');
@@ -89,6 +89,15 @@ try{
   await setUnitPriceVisibility(compatibility,product.id,false,true);
   assert.equal((await unitPriceVisibility(compatibility,[product.id])).get(product.id),false);
   await assert.rejects(()=>setUnitPriceVisibility(compatibility,product.id,true,true));
+  assert.equal((await compatibility.product.findUniqueOrThrow({where:{id:product.id}})).priceVnd,9800n);
+  const inviteTx=await db.transaction('write');
+  try{
+   await inviteTx.execute(orderInvitationSql);
+   await inviteTx.execute({sql:'INSERT INTO "fbmn_schema_receipts" (migration,sha256) VALUES (?,?)',args:[orderInvitationMigration.migration,orderInvitationMigration.sha256]});
+   await inviteTx.commit();
+  }finally{inviteTx.close();}
+  assert.deepEqual(await verifyExistingOrderSchema(db,plan),{paused:true,revision:1});
+  assert.equal((await unitPriceVisibility(compatibility,[product.id])).get(product.id),false);
   assert.equal((await compatibility.product.findUniqueOrThrow({where:{id:product.id}})).priceVnd,9800n);
   await compatibility.product.delete({where:{id:product.id}});
   await compatibility.productGroup.delete({where:{id:group.id}});

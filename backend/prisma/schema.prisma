@@ -493,3 +493,16 @@ model ControlOwnerInvite {
   createdAt DateTime @default(now())
   @@map("control_owner_invites")
 }
+
+// Version watermark is retained even when a route is revoked or the Owner changes.
+model ControlCustomerInvitation {
+  id String @id
+  instanceId String
+  version Int
+  ownerId String?
+  ownerLockRevision String?
+  accessRevision Int
+  code String?
+  routeRevision Int?
+  @@map("control_customer_invitation")
+}

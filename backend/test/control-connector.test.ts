@@ -11,9 +11,23 @@ import {customerInviteRoutes} from "../src/customer-invite-routes";
 import {NeonAuth} from "../src/neon-auth";
 import {spawnSync} from "node:child_process";
 import {createDb} from "../src/db";
-import {readConnectorConfig,prepareConnector,runConnectorOnce,connectorSyncState,inventoryDigest,getCustomerInvitation,customerLinkOrigin,type ConnectorConfig} from "../src/control-connector";
+import {readConnectorConfig,prepareConnector,runConnectorOnce,connectorSyncState,invitationWriter,inventoryDigest,getCustomerInvitation,customerLinkOrigin,type ConnectorConfig} from "../src/control-connector";
 import {applyControlCommand,claimControlOwner} from "../src/control-commands";
+import {persistInvitationSnapshot} from "../src/customer-invitation-store";
 
+test("Invitation writer does not hold command polling or queue writes",async()=>{
+  const errors:unknown[]=[];const writer=invitationWriter(error=>errors.push(error));
+  let release!:()=>void;
+  const stalled=new Promise<void>(resolve=>{release=resolve;});
+  assert.equal(writer.submit(()=>stalled),true);
+  assert.equal(writer.submit(async()=>{throw Error("not queued");}),false);
+  // A command flight may complete while the independent projection stalls.
+  let commandApplied=false;await Promise.resolve().then(()=>{commandApplied=true;});
+  assert.equal(commandApplied,true);release();await writer.drain();
+  assert.equal(writer.submit(async()=>{throw Error("projection failed");}),true);
+  await writer.drain();assert.equal(errors.length,1);
+  writer.stop();assert.equal(writer.submit(async()=>{}),false);
+});
 test("Invitation origin agrees with shared Customer build pin",()=>{
   const platform=JSON.parse(readFileSync(join(__dirname,"../../../config/platform.json"),"utf8"));
   assert.equal(customerLinkOrigin,platform.customer.resolverOrigin);
@@ -65,7 +79,7 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
   const queued=new Map<string,ReturnType<typeof cmd>>();
   const receipts=new Map<string,string>();
   let dropEnroll=true,dropRotate=true,dropAck=false,outage=false;
-  let oldControl=false,forceFull=false;
+  let oldControl=false,forceFull=false,invitationVersion=1,malformedProjection=false,omitProjection=false,failFullV2=false,failV2Body=false;
   const syncCalls:boolean[]=[];
   const endpoints:string[]=[];
   let invitation:unknown={code:"ABC-123",revision:1,link:customerLinkOrigin+"/npp/ABC-123"};
@@ -92,13 +106,18 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
       if(dropRotate){dropRotate=false;throw Error("response lost");}
       return json({nextCredentialId:body.nextCredentialId});
     }
-    if(endpoint==="sync"){
+    if(endpoint==="sync"||endpoint==="sync-v2"){
       if(oldControl)return new Response(null,{status:400});
       assert.equal(body.inventory===null||body.inventory.repoId===(instanceId===ca.instanceId?1:2),true);
       const full=body.inventory!==null;syncCalls.push(full);
       assert.equal(body.inventoryDigest,inventoryDigest(instanceId===ca.instanceId?ca.inventory:cb.inventory));
-      if(!full&&forceFull){forceFull=false;return json({needsHeartbeat:true,command:null});}
-      return json({needsHeartbeat:false,command:queued.get(instanceId)??null});
+      const v2=endpoint==="sync-v2";
+      if(v2&&full&&failFullV2)return new Response(null,{status:503});
+      if(v2&&failV2Body)return new Response(new ReadableStream<Uint8Array>({start(controller){controller.error(new TypeError("terminated"));}}),{headers:{"content-type":"application/json"}});
+      if(!full&&forceFull){forceFull=false;return json({needsHeartbeat:true,command:null,...(v2?{invitationSnapshot:null}:{})});}
+      const command=queued.get(instanceId)??null;
+      return json({needsHeartbeat:false,command,...(v2&&!omitProjection?{invitationSnapshot:malformedProjection?{version:"invalid"}:{version:invitationVersion,ownerId:body.owner?.id??null,
+        invite:body.owner?.active&&!body.paused&&!body.pendingOwner&&!command?invitation:null}}:{})});
     }
     if(endpoint==="heartbeat"){
       assert.equal(body.inventory.repoId,instanceId===ca.instanceId?1:2);
@@ -160,8 +179,21 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
     oldControl=true;const legacy=connectorSyncState();const beforeLegacy=endpoints.length;
     await runConnectorOnce(a,ca,transport,undefined,legacy);
     await runConnectorOnce(a,ca,transport,undefined,legacy);
-    assert.deepEqual(endpoints.slice(beforeLegacy),["sync","heartbeat","poll","heartbeat","poll"]);
+    assert.deepEqual(endpoints.slice(beforeLegacy),["sync-v2","sync","heartbeat","poll","heartbeat","poll"]);
     oldControl=false;
+    const fallback=connectorSyncState();
+    await runConnectorOnce(a,ca,transport,undefined,fallback);
+    const beforeFullFallback=endpoints.length;
+    forceFull=true;failFullV2=true;
+    await runConnectorOnce(a,ca,transport,undefined,fallback);
+    assert.deepEqual(endpoints.slice(beforeFullFallback),["sync-v2","sync-v2","sync"]);
+    assert.ok(fallback.v2LegacyUntil>Date.now());failFullV2=false;
+    const bodyFallback=connectorSyncState();
+    const beforeBodyFallback=endpoints.length;
+    failV2Body=true;
+    await runConnectorOnce(a,ca,transport,undefined,bodyFallback);
+    assert.deepEqual(endpoints.slice(beforeBodyFallback),["sync-v2","sync"]);
+    assert.ok(bodyFallback.v2LegacyUntil>Date.now());failV2Body=false;
     // The public invitation is shared by active local Owner and STAFF,
     // not by Customer, a locked employee, or a browser/foreign account.
     {
@@ -179,16 +211,8 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
         return Response.json({user:{id:user.authSubject,email:user.email,name:"Fixture",emailVerified:true},
           session:{userId:user.authSubject,createdAt:createdAt.toISOString(),expiresAt:new Date(Date.now()+60000).toISOString()}});
       });
-      let calls=0,changeOwner=false,lockStaff=false;
-      const invitationTransport:typeof fetch=async(input,init)=>{
-        calls++;
-        const body=JSON.parse(String(init?.body));
-        assert.equal(body.instanceId,ca.instanceId);
-        assert.equal(body.ownerId,owner);
-        if(changeOwner)await a.adminGrant.update({where:{userId:owner},data:{lockRevision:randomUUID()}});
-        if(lockStaff)await a.user.update({where:{id:staff.id},data:{active:false}});
-        return transport(input,init);
-      };
+      let calls=0;
+      const invitationTransport:typeof fetch=async()=>{calls++;throw Error("Control offline");};
       const server=createApi(async()=>{},customerInviteRoutes(a,neon,ca,invitationTransport));
       server.listen(0,"127.0.0.1");await once(server,"listening");
       const addr=server.address();assert.ok(addr&&typeof addr!=="string");
@@ -205,21 +229,52 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
         assert.equal((await request("customer.signed")).status,403);
         assert.equal((await request("staff.signed","web")).status,403);
         assert.equal((await request("staff.signed","android","?ownerId=other")).status,400);
-        assert.equal(calls,3);
-        changeOwner=true;
+        assert.equal(calls,0);
+        outage=true;
+        await assert.rejects(runConnectorOnce(a,ca,transport,undefined,sync));
+        assert.ok(sync.v2LegacyUntil<=Date.now());
+        assert.deepEqual(await request("staff.signed"),expected);
+        const reopened=createDb({port:8080,url:"file:"+join(dir,"a.db")});
+        try{assert.equal((await reopened.controlCustomerInvitation.findUniqueOrThrow({where:{id:"local"}})).code,"ABC-123");}
+        finally{await reopened.$disconnect();}
+        assert.equal(await b.controlCustomerInvitation.count(),0);
+        outage=false;
+        // Revocation wins over delayed snapshots even after a restart.
+        const original=invitation;
+        invitation=null;invitationVersion=2;
+        await runConnectorOnce(a,ca,transport,undefined,sync);
         assert.deepEqual(await request("staff.signed"),{status:200,data:{invite:null,nppName:ca.inventory.displayName}});
-        changeOwner=false;
+        invitation=original;invitationVersion=1;
+        await runConnectorOnce(a,ca,transport,undefined,sync);
+        assert.deepEqual(await request("staff.signed"),{status:200,data:{invite:null,nppName:ca.inventory.displayName}});
+        invitation={code:"DEF-456",revision:2,link:customerLinkOrigin+"/npp/DEF-456"};invitationVersion=3;
+        await runConnectorOnce(a,ca,transport,undefined,sync);
+        assert.deepEqual(await request("staff.signed"),{status:200,data:{invite:invitation,nppName:ca.inventory.displayName}});
+        // Cursor-only changes do not invalidate an authenticated denial.
+        const state=await a.controlConnectorState.findUniqueOrThrow({where:{id:"local"}});
+        const grant=await a.adminGrant.findUniqueOrThrow({where:{userId:owner}});
+        const access=await a.nppAccessState.findUniqueOrThrow({where:{id:"local"}});
+        const priorBinding={cursor:state.cursor-1,paused:access.paused,accessRevision:access.revision,
+          owner:{id:owner,active:true},ownerLockRevision:grant.lockRevision,pendingOwner:null};
+        await persistInvitationSnapshot(a,ca.instanceId,priorBinding,{version:4,ownerId:owner,invite:null});
+        assert.deepEqual(await request("staff.signed"),{status:200,data:{invite:null,nppName:ca.inventory.displayName}});
+        // Restore a newer grant only from the current binding for subsequent checks.
+        invitationVersion=5;
+        await runConnectorOnce(a,ca,transport,undefined,sync);
+        assert.deepEqual(await request("staff.signed"),{status:200,data:{invite:invitation,nppName:ca.inventory.displayName}});
+        await a.adminGrant.update({where:{userId:owner},data:{lockRevision:randomUUID()}});
+        assert.deepEqual(await request("staff.signed"),{status:200,data:{invite:null,nppName:ca.inventory.displayName}});
         await a.user.update({where:{id:owner},data:{active:false}});
         assert.deepEqual(await request("staff.signed"),{status:200,data:{invite:null,nppName:ca.inventory.displayName}});
-        assert.equal(calls,4);
+        assert.equal(calls,0);
         await a.user.update({where:{id:owner},data:{active:true}});
         await a.nppAccessState.update({where:{id:"local"},data:{paused:true}});
         assert.equal((await request("staff.signed")).status,503);
         await a.nppAccessState.update({where:{id:"local"},data:{paused:false}});
-        lockStaff=true;
+        await a.user.update({where:{id:staff.id},data:{active:false}});
         assert.equal((await request("staff.signed")).status,403);
         assert.equal((await request("staff.signed")).status,403);
-        assert.equal(calls,5);
+        assert.equal(calls,0);
       }finally{
         server.close();await once(server,"close");
         await a.adminGrant.delete({where:{userId:staff.id}});
@@ -241,8 +296,17 @@ test("two independent NPPs: enrollment/rotation lost response, command ordering,
     queued.set(ca.instanceId,cmd(ca.instanceId,3,"OWNER_REPLACE",{expectedOwnerId:owner,email:incomingEmail,
       subject:"neon-owner-next",claimUntil:new Date(Date.now()+3600000).toISOString()}));
     const beforeCommand=endpoints.length;
+    // A missing projection must not invalidate the authenticated command.
+    omitProjection=true;
     await runConnectorOnce(a,ca,transport,undefined,sync);
-    assert.deepEqual(endpoints.slice(beforeCommand),["sync","ack","heartbeat"]);
+    omitProjection=false;
+    assert.deepEqual(endpoints.slice(beforeCommand),["sync-v2","ack","heartbeat"]);
+    // Invalid projections never overwrite the cache, even on a command-free sync.
+    malformedProjection=true;
+    await assert.rejects(runConnectorOnce(a,ca,transport,undefined,sync),{phase:"invitation"});
+    malformedProjection=false;
+    assert.equal((await a.controlCommandReceipt.findUniqueOrThrow({where:{revision:3}})).acked,true);
+    assert.equal(await a.controlOwnerInvite.count(),1);
     const customer=await a.customer.create({data:{name:"Manual customer"}});
     // Preserve the actual issuance time for each session and use a controllable
     // clock so the strict post-transfer session fence is deterministic.

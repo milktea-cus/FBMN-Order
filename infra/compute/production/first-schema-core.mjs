@@ -31,14 +31,25 @@ export function previousOrderPricePlan(plan){
  if(matched!==1||sha256!==legacyOrderSchema)throw fail();
  return {...plan,schema,receipts,sha256};
 }
+export const orderInvitationMigration=Object.freeze({migration:'20261215000000_control_customer_invitation',sha256:'c635fc7a1b0dda34a95b2be7b8a8a68c1dcf7a0462e329222f9eed96c1b15fcb'});
+export const orderInvitationSql="CREATE TABLE \"control_customer_invitation\" (\"id\" TEXT NOT NULL PRIMARY KEY CHECK (\"id\"='local'), \"instanceId\" TEXT NOT NULL, \"version\" INTEGER NOT NULL CHECK (\"version\">=1), \"ownerId\" TEXT, \"ownerLockRevision\" TEXT, \"accessRevision\" INTEGER NOT NULL CHECK (\"accessRevision\">=1), \"code\" TEXT, \"routeRevision\" INTEGER, CHECK ((\"ownerId\" IS NULL)=(\"ownerLockRevision\" IS NULL)), CHECK ((\"code\" IS NULL)=(\"routeRevision\" IS NULL)), CHECK (\"code\" IS NULL OR (\"ownerId\" IS NOT NULL AND \"routeRevision\">=1)));";
+export function previousOrderInvitationPlan(plan){
+ if(plan?.instance!=='fbmn-order'||plan.receipts?.length!==15||!equal(plan.receipts[14],orderInvitationMigration))throw fail();
+ const name='control_customer_invitation',rows=plan.schema.filter(r=>r.name===name);
+ if(rows.length!==1||!equal(rows[0],{type:'table',name,tbl_name:name,sql:orderInvitationSql.slice(0,-1)}))throw fail();
+ const schema=plan.schema.filter(r=>r.name!==name),receipts=plan.receipts.slice(0,14);
+ const prior={...plan,schema,receipts,sha256:hash(JSON.stringify({schema,receipts}))};
+ previousOrderPricePlan(prior);return prior;
+}
 export function validatePlan(plan){
  if(!plan||!Object.hasOwn(targets,plan.instance)||! /^[a-f0-9]{40}$/.test(plan.sourceSha??'')||
-  !Array.isArray(plan.schema)||!Array.isArray(plan.receipts)||!(plan.instance==='fbmn-order'?[13,14]:[1]).includes(plan.receipts.length)||
+  !Array.isArray(plan.schema)||!Array.isArray(plan.receipts)||!(plan.instance==='fbmn-order'?[13,14,15]:[1]).includes(plan.receipts.length)||
   plan.sha256!==hash(JSON.stringify({schema:plan.schema,receipts:plan.receipts}))||
   plan.schema.some(x=>!['table','index','trigger'].includes(x.type)||typeof x.sql!=='string')||
   !plan.schema.some(x=>x.name==='fbmn_schema_receipts'&&x.type==='table'&&x.sql===receiptSql)||
   plan.receipts.some(x=>typeof x.migration!=='string'||! /^[a-f0-9]{64}$/.test(x.sha256)))throw fail();
  if(plan.instance==='fbmn-order'&&plan.receipts.length===14)previousOrderPricePlan(plan);
+ if(plan.instance==='fbmn-order'&&plan.receipts.length===15)previousOrderInvitationPlan(plan);
  return plan;
 }
 export function runtimeConfig(env,plan){

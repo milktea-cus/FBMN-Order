@@ -1,6 +1,7 @@
 import test from 'node:test';
+import {DatabaseSync} from 'node:sqlite';
 import assert from 'node:assert/strict';
-import {target,rollout,candidateOrigin,settleReceipt} from './order-deploy.mjs';
+import {target,rollout,candidateOrigin,settleReceipt,invitationReadiness} from './order-deploy.mjs';
 const prior='a'.repeat(40),source='b'.repeat(40),result=value=>({value,isOk:()=>true,isErr:()=>false});
 function fixture({schema='current',candidateFail=false,unknown=false}={}){
  let live='cpv_old',current=prior,state=schema;const versions={cpv_old:'running'},calls=[];
@@ -27,6 +28,41 @@ test('read-only preflight never deploys, promotes, stops or migrates',async()=>{
 test('deploy exact candidate, verify live, retire only old version and migrate',async()=>{
  const f=fixture({schema:'previous'});const r=await rollout(f.sdk,f.opts);
  assert.equal(r.sourceSha,source);assert.deepEqual(f.calls,['deploy','promote','stop:cpv_old','migrate']);
+});
+test('invitation readiness is reported separately and cannot roll back a successful NPP rollout',async()=>{
+ const f=fixture({schema:'previous'});
+ const r=await rollout(f.sdk,{...f.opts,observeInvitation:async()=>{f.calls.push('invitation');throw Error('offline');}});
+ assert.equal(r.schema,'current');assert.equal(r.invitation,'unverified');
+ assert.deepEqual(f.calls,['deploy','promote','stop:cpv_old','migrate','invitation']);
+ const check=fixture();
+ const preflight=await rollout(check.sdk,{...check.opts,mode:'check',observeInvitation:async()=>{throw Error('must not wake');}});
+ assert.equal(preflight.invitation,undefined);
+ for(const status of ['synced','denied','pending','unexpected']){
+  assert.equal(await invitationReadiness({execute:async()=>({rows:[{status}]})}),status==='unexpected'?'unverified':status);
+ }
+});
+test('readiness ignores expired owner reservations but denies live ones',async()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec(`CREATE TABLE npp_access_state(id,paused,revision); INSERT INTO npp_access_state VALUES('local',0,1);
+  CREATE TABLE control_connector_state(id,enrolled,instanceId); INSERT INTO control_connector_state VALUES('local',1,'npp-a');
+  CREATE TABLE admin_grants(ownerSlot,userId,role,lockRevision); INSERT INTO admin_grants VALUES('OWNER','owner','OWNER','rev');
+  CREATE TABLE users(id,role,active); INSERT INTO users VALUES('owner','ADMIN',1);
+  CREATE TABLE control_owner_invites(id,expiresAt);
+  CREATE TABLE control_customer_invitation(id,instanceId,ownerId,ownerLockRevision,accessRevision,code);
+  INSERT INTO control_customer_invitation VALUES('local','npp-a','owner','rev',1,'ABC');`);
+  const local={execute:async sql=>({rows:db.prepare(sql).all()})};
+  assert.equal(await invitationReadiness(local),'synced');
+  const insert=db.prepare("INSERT INTO control_owner_invites VALUES('local',?)");
+  insert.run(new Date(Date.now()-60000).toISOString());
+  assert.equal(await invitationReadiness(local),'synced');
+  db.exec('DELETE FROM control_owner_invites');insert.run(new Date(Date.now()+60000).toISOString());
+  assert.equal(await invitationReadiness(local),'denied');
+  db.exec('DELETE FROM control_owner_invites');insert.run(Date.now()-60000);
+  assert.equal(await invitationReadiness(local),'synced');
+  db.exec('DELETE FROM control_owner_invites');insert.run(Date.now()+60000);
+  assert.equal(await invitationReadiness(local),'denied');
+ }finally{db.close();}
 });
 test('same live source and current schema do not mutate',async()=>{
  const f=fixture();const r=await rollout(f.sdk,{...f.opts,source:prior});

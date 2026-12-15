@@ -4,7 +4,7 @@
 // runtime is already live. Recovery retries this additive DDL on the live DB;
 // the backup is for disaster recovery, never an automatic database rollback.
 import {isDeepStrictEqual as equal} from 'node:util';
-import {schemaQuery,canonical,validatePlan,previousOrderPricePlan,orderPriceMigration,orderPriceSql,targets} from './first-schema-core.mjs';
+import {schemaQuery,canonical,validatePlan,previousOrderPricePlan,orderPriceMigration,orderPriceSql,previousOrderInvitationPlan,orderInvitationMigration,orderInvitationSql,targets} from './first-schema-core.mjs';
 const need=(value,code='rollout_price_schema')=>{if(!value)throw Error(code);};
 export async function schemaState(db,oldPlan,newPlan){
  const schema=canonical((await db.execute(schemaQuery)).rows);
@@ -23,21 +23,28 @@ async function inspect(db,oldPlan,newPlan){
  try{const state=await schemaState(tx,oldPlan,newPlan);await tx.commit();return state;}
  finally{tx.close();}
 }
-export async function applyPriceSchema(db,oldPlan,newPlan){
+async function applySchema(db,oldPlan,newPlan,sql,migration){
  const tx=await db.transaction('write');
  try{
   const state=await schemaState(tx,oldPlan,newPlan);
   if(state==='previous'){
-   await tx.execute(orderPriceSql);
-   await tx.execute({sql:'INSERT INTO "fbmn_schema_receipts" (migration,sha256) VALUES (?,?)',args:[orderPriceMigration.migration,orderPriceMigration.sha256]});
+   await tx.execute(sql);
+   await tx.execute({sql:'INSERT INTO "fbmn_schema_receipts" (migration,sha256) VALUES (?,?)',args:[migration.migration,migration.sha256]});
   }
   need(await schemaState(tx,oldPlan,newPlan)==='current');
   await tx.commit();
  }catch(e){try{await tx.rollback();}catch{}throw e;}finally{tx.close();}
  need(await inspect(db,oldPlan,newPlan)==='current');
 }
-export async function ensureCatalogUnitPriceSchema(plan,{provider,connect,runId,recheck,emit=console.log}){
- validatePlan(plan);const old=previousOrderPricePlan(plan);
+export const applyPriceSchema=(db,oldPlan,newPlan)=>applySchema(db,oldPlan,newPlan,orderPriceSql,orderPriceMigration);
+export const applyInvitationSchema=(db,oldPlan,newPlan)=>applySchema(db,oldPlan,newPlan,orderInvitationSql,orderInvitationMigration);
+export async function ensureCatalogUnitPriceSchema(plan,options){
+ validatePlan(plan);return ensureSchema(plan,previousOrderPricePlan(plan),applyPriceSchema,'cat',options);
+}
+export async function ensureCustomerInvitationSchema(plan,options){
+ validatePlan(plan);return ensureSchema(plan,previousOrderInvitationPlan(plan),applyInvitationSchema,'invite',options);
+}
+async function ensureSchema(plan,old,apply,kind,{provider,connect,runId,recheck,emit=console.log}){
  need(/^[0-9]{1,20}$/.test(runId??''));
  const target=targets['fbmn-order'],source=await provider.info('fbmn-order');
  need('libsql://'+source.hostname===target);
@@ -45,16 +52,16 @@ export async function ensureCatalogUnitPriceSchema(plan,{provider,connect,runId,
  const live=await open('fbmn-order',target,true);
  let state;
  try{state=await inspect(live,old,plan);}finally{live.close();}
- if(state==='current'){emit('FBMN catalog price schema already verified');return;}
+ if(state==='current'){emit('FBMN Order additive schema already verified');return;}
  await recheck();
- const backupName='fbmn-order-cat-backup-'+runId;
+ const backupName='fbmn-order-'+kind+'-backup-'+runId;
  const backup=await provider.backup(backupName,source);
- emit('FBMN catalog price recovery copy created: '+backupName);
+ emit('FBMN Order additive recovery copy created: '+backupName);
  const copy=await open(backup.name,'libsql://'+backup.hostname,true);
  try{need(await inspect(copy,old,plan)==='previous','rollout_price_backup');}finally{copy.close();}
- emit('FBMN catalog price recovery copy verified: '+backupName);
+ emit('FBMN Order additive recovery copy verified: '+backupName);
  await recheck();
  const db=await open('fbmn-order',target,false);
- try{await applyPriceSchema(db,old,plan);}finally{db.close();}
- emit('FBMN catalog price schema applied and read back');
+ try{await apply(db,old,plan);}finally{db.close();}
+ emit('FBMN Order additive schema applied and read back');
 }
