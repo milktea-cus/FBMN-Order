@@ -40,7 +40,7 @@ export function validPolicy(p){
  const active=['bootstrap','prepare','publish'].includes(p.mode);
  if(active?(typeof p.authorizedRunId!=='string'||!(/^[1-9][0-9]{0,19}$/).test(p.authorizedRunId)):p.authorizedRunId!==null)return false;
  return exact(p,fields)&&p.schemaVersion===1&&p.accountId===accountId&&p.environment==='fbmn-instance-production'&&
- /^[a-f0-9]{40}$/.test(p.sourceSha??'')&&(p.channel==='admin'?['disabled','bootstrap','prepare','publish','serve']:p.channel==='customer-app'?['disabled','publish','serve']:['disabled','bootstrap','prepare']).includes(p.mode)&&
+ /^[a-f0-9]{40}$/.test(p.sourceSha??'')&&(p.channel==='admin'?['disabled','bootstrap','prepare','publish','serve']:p.channel==='customer-app'?['disabled','prepare','publish','serve']:['disabled','bootstrap','prepare']).includes(p.mode)&&
  exact(p.repository,Object.keys(repo))&&Object.entries(repo).every(([k,v])=>p.repository[k]===v)&&
  Object.entries(t).every(([k,v])=>p[k]===v);
 }

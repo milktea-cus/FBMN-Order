@@ -68,3 +68,26 @@ a fresh invitation and login; it does not delete server-side business data.
 Verify recovery on a real Customer device before publishing. An already
 confirmed backend/issuer is not reassigned: retire or disable its original
 endpoint if necessary, never transfer that HTTPS origin to another NPP.
+
+### Temporary Customer APK handoff before Google Play (Issue #62)
+
+Owner decision: use `/apk prepare customer-app <exact-main-sha>` on the open
+master issue for temporary device acceptance, rather than publishing a new
+Customer APK to R2. The existing workflow builds the Play-compatible release
+APK using its even versionCode and the existing permanent app-signing identity
+(not the upload key). The Customer signer Worker must authorize only the exact
+first-attempt owner-command run in **prepare** mode, with the separate
+prepare OIDC audience and candidate-bound signing request. Both encrypted
+key replicas must already match; no key regeneration or repair in prepare.
+The workflow verifies package, version, signature and digest and retains only
+the signed APK and non-secret receipt as a seven-day GitHub Actions artifact.
+No APK staging, manifest write or latest promotion in R2; prior public R2
+downloads remain unchanged. Restore the existing Worker to serve/null
+immediately after the run, without changing keys or bindings.
+Actions artifact access follows repository permissions (public repository
+artifacts are not confidential); download requires GitHub access and is a ZIP.
+Use this temporary artifact for in-place real-device upgrade/recovery testing.
+The subsequent Play AAB uses the separate upload signer and a higher
+versionCode (43 for APK 42); retain the permanent app-signing certificate.
+Do not reuse a distributed APK version for different code. Play publication
+and real-device Play upgrade are not implied by this handoff.

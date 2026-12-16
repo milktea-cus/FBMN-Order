@@ -96,7 +96,7 @@ export function handler(config,auth=authorize){
   if(!policy)return error(503,'not_configured');
   const u=new URL(req.url),bucket=env.RELEASES,backup=env.SIGNING_BACKUP,ch=policy.channel;
   const apkChannel=ch==='admin'||ch==='customer-app';
-  const publicRead=apkChannel&&['publish','serve'].includes(policy.mode)&&['GET','HEAD'].includes(req.method)&&new RegExp('^/v1/apps/'+ch+'/(?:latest|install\\.apk|download/\\d+\\.apk)$').test(u.pathname);
+  const publicRead=apkChannel&&(['publish','serve'].includes(policy.mode)||ch==='customer-app'&&policy.mode==='prepare')&&['GET','HEAD'].includes(req.method)&&new RegExp('^/v1/apps/'+ch+'/(?:latest|install\\.apk|download/\\d+\\.apk)$').test(u.pathname);
   if(u.origin!==policy.origin||(!publicRead&&u.search))return error(403,'wrong_origin');
   if(!await verifyBinding(bucket,policy,'release'))return error(503,'wrong_binding');
   if(req.method==='GET'&&u.pathname==='/health')return json({ok:true});
@@ -105,7 +105,7 @@ export function handler(config,auth=authorize){
   if(!await verifyBinding(backup,policy,'backup'))return error(503,'wrong_backup_binding');
   const verify=u.pathname==='/internal/v1/verify'&&req.method==='GET';
   const signing=u.pathname==='/internal/v1/'+ch+'/signing';
-  const customerSigning=ch==='customer-app'&&policy.mode==='publish'&&/^\/internal\/v1\/customer-app\/releases\/([1-9][0-9]*)\/signing$/.exec(u.pathname);
+  const customerSigning=ch==='customer-app'&&['prepare','publish'].includes(policy.mode)&&/^\/internal\/v1\/customer-app\/releases\/([1-9][0-9]*)\/signing$/.exec(u.pathname);
   const publishing=apkChannel&&policy.mode==='publish'&&new RegExp('^/internal/v1/'+ch+'/releases/\\d+/(?:apk|promote|state)$').test(u.pathname);
   const bundle=ch==='customer-upload'&&policy.mode==='prepare'&&/^\/internal\/v1\/customer-upload\/bundles\/\d+\/(?:aab|state)$/.test(u.pathname);
   if(!verify&&!signing&&!customerSigning&&!publishing&&!bundle)return error(404,'not_found');
@@ -115,9 +115,10 @@ export function handler(config,auth=authorize){
   if(verify){
    await wrappingKey(env,policy);
    // A pinned Customer signer may repair one absent replica on authorized
-   // publish readiness only. It can never bootstrap a replacement key.
-   if(ch==='customer-app'&&policy.mode==='publish'){
-    const restored=await loadSigning(bucket,env,ch,policy,true);
+   // publish readiness only. Prepare requires both existing copies, without
+   // repair; neither mode can bootstrap a replacement key.
+   if(ch==='customer-app'&&['prepare','publish'].includes(policy.mode)){
+    const restored=await loadSigning(bucket,env,ch,policy,policy.mode==='publish');
     if(!restored)return error(503,'signing_missing');
    }
    return json({ok:true,channel:ch,sourceSha:policy.sourceSha,mode:policy.mode,wrapKeysReady:true,

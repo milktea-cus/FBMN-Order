@@ -15,3 +15,12 @@ Admin and Customer upload bootstrap were originally owner commands `/apk bootstr
 Customer app-signing has already been initialized and pinned. Its bootstrap mode is permanently rejected by the updated Worker. During an exact authorized Customer publication, readiness can restore a missing replica from the authenticated surviving envelope matching the pinned certificate. Reject both missing records, conflicting envelopes or a mismatched signer. Do not regenerate, overwrite or return the key in readiness. After preparation set disabled with authorizedRunId null and close the stable route; after APK publication use serve with authorizedRunId null and stable downloads enabled. Keep both encrypted copies and the matching wrapping secret recoverable. Never log or download private signer values outside the protected temporary signing job.
 
 Signing alone does not enable NPP business, publish an APK or enable Play. See [real Android release](lot06e-real-android-release.md).
+
+### Temporary Customer APK handoff (Issue #62)
+For the existing Customer app signer only, `prepare` now authorizes the
+candidate-scoped GET signing operation with a separate prepare audience and
+exact run ID. Both existing replicas must verify; no bootstrap or repair.
+It cannot stage APKs or promote manifests. Existing public R2 downloads
+continue during prepare; restore serve/null after the run. The signed APK
+and receipt are retained by GitHub Actions for seven days, not uploaded to R2.
+Admin and Customer upload modes, keys and bindings remain unchanged.

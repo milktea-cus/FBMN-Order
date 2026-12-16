@@ -165,7 +165,7 @@ async function promote(req,bucket,ch,v,claims,policy) {
 
 export async function publicAdminRelease(req,bucket,policy){
  const m=/^\/v1\/apps\/(admin|customer-app)\/(latest|install\.apk|download\/(\d+)\.apk)$/.exec(new URL(req.url).pathname);
- if(!m||!['GET','HEAD'].includes(req.method)||m[1]!==policy.channel||!['publish','serve'].includes(policy.mode))return error(404,'not_found');
+ if(!m||!['GET','HEAD'].includes(req.method)||m[1]!==policy.channel||!(['publish','serve'].includes(policy.mode)||policy.channel==='customer-app'&&policy.mode==='prepare'))return error(404,'not_found');
  const [,ch,op,ver]=m,current=await readLatest(bucket,ch,policy);
  if(!current)return error(404,'no_release');
  const latest=current.value;

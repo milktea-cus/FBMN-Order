@@ -1,6 +1,8 @@
 import copy
 import pathlib
 import unittest
+import tempfile
+import json
 from unittest.mock import patch
 import android_release as release
 
@@ -182,5 +184,31 @@ class AndroidReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):release.artifact_identity({**run,"head_sha":"c"*40},jobs,artifacts,sha,"admin",123)
         with self.assertRaises(ValueError):release.artifact_identity(run,{**jobs,"jobs":[{**j,"conclusion":"failure"}]},artifacts,sha,"admin",123)
         with self.assertRaises(ValueError):release.artifact_identity(run,jobs,{"total_count":2,"artifacts":[a,a]},sha,"admin",123)
+
+
+    def test_customer_app_prepare_only_retains_signed_handoff(self):
+        signer=release.CONTRACT["signerFingerprints"]["customer-app"]
+        with tempfile.TemporaryDirectory() as d:
+            root=pathlib.Path(d);work=root/"work";work.mkdir()
+            candidate=work/"candidate.apk";candidate.write_bytes(b"unsigned")
+            signed=work/"fbmn-order.apk";signed.write_bytes(b"signed")
+            with patch.multiple(release,CHANNEL="customer-app",PACKAGE="vn.fbmn.order",EXPECTED_SIGNER=signer), \
+                 patch.dict(release.os.environ,{"RUNNER_TEMP":str(root),"GITHUB_SHA":"a"*40}), \
+                 patch.object(release,"readiness") as readiness, \
+                 patch.object(release,"verify_candidate",return_value=("0.1.27",42)), \
+                 patch.object(release,"request",return_value=(200,{"fixture":True})) as request, \
+                 patch.object(release,"restore",return_value=("key","password",signer)), \
+                 patch.object(release,"sign",return_value=signed), \
+                 patch.object(release,"verify_signed") as verify,patch.object(release,"recheck"):
+                release.prepare(work,candidate)
+                request.assert_called_once_with("GET","/internal/v1/customer-app/releases/42/signing","prepare",headers={"X-Candidate-SHA256":release.digest(candidate)})
+                verify.assert_called_once_with(signed,signer)
+                self.assertEqual(readiness.call_count,2)
+                artifact=root/"fbmn-signed-output"
+                self.assertEqual((artifact/"fbmn-order.apk").read_bytes(),b"signed")
+                receipt=json.loads((artifact/"receipt.json").read_text())
+                self.assertEqual(receipt["published"],False)
+                self.assertEqual(receipt["versionCode"],42)
+                self.assertEqual(receipt["signerSha256"],signer)
 
 if __name__=="__main__":unittest.main()

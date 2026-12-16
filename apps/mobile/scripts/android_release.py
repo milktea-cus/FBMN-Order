@@ -121,7 +121,7 @@ def plan_for(env,event,get=release_api,*,inspect_only=False):
          repo.get("default_branch")=="main" and issue.get("number")==2 and issue.get("state")=="open" and
          "pull_request" not in issue and all(u.get("id")==301684921 and u.get("type")=="User" and u.get("login")==actor
          for u in (event.get("sender") or {},comment.get("user") or {})),"untrusted_context")
-    commands=(("publish","admin"),("prepare","admin"),("prepare","customer-upload"),("publish","customer-app"))
+    commands=(("publish","admin"),("prepare","admin"),("prepare","customer-upload"),("publish","customer-app"),("prepare","customer-app"))
     if inspect_only:
         found=("publish","customer-app") if comment.get("body")=="/apk check customer-app "+sha else None
     else:
@@ -549,7 +549,7 @@ def publish(directory,candidate):
 
 def prepare(directory,candidate):
     readiness("prepare");name,code=verify_candidate(candidate)
-    output=directory/("fbmn-sales.apk" if CHANNEL=="admin" else "fbmn-order.aab")
+    output=directory/("fbmn-sales.apk" if CHANNEL=="admin" else "fbmn-order.apk" if CHANNEL=="customer-app" else "fbmn-order.aab")
     candidate_hash=digest(candidate);headers={"X-Candidate-SHA256":candidate_hash}
     prefix="/internal/v1/customer-upload/bundles/"+str(code)
     phase="missing"
@@ -557,9 +557,14 @@ def prepare(directory,candidate):
         _,observed=request("GET",prefix+"/state","prepare",headers=headers)
         phase=observed.get("status");need(phase in ("missing","staged"),"bundle_state")
     if phase=="missing":
-        _,data=request("GET","/internal/v1/"+CHANNEL+"/signing","prepare")
+        # Customer app handoff uses only the candidate-bound signing endpoint.
+        # No Customer APK or manifest is written to R2 in prepare mode.
+        if CHANNEL=="customer-app":
+            _,data=request("GET","/internal/v1/customer-app/releases/"+str(code)+"/signing","prepare",headers=headers)
+        else:
+            _,data=request("GET","/internal/v1/"+CHANNEL+"/signing","prepare")
         key,password,signer=restore(data,directory)
-        if CHANNEL=="admin":
+        if CHANNEL in ("admin","customer-app"):
             output=sign(candidate,key,password,signer,directory)
         else:
             with zipfile.ZipFile(candidate) as z:
@@ -586,6 +591,8 @@ def prepare(directory,candidate):
         need(count==output.stat().st_size and digest(recovered)==digest(output),"bundle_readback")
         run(["java",MOBILE/"scripts/VerifyBundleSigner.java",recovered,EXPECTED_SIGNER])
     else:verify_signed(output,EXPECTED_SIGNER)
+    if CHANNEL=="customer-app":
+        recheck();readiness("prepare")
     # Only the final binary and public receipt leave this temporary directory.
     dest=pathlib.Path(os.environ["RUNNER_TEMP"])/"fbmn-signed-output";dest.mkdir(exist_ok=False)
     shutil.copyfile(output,dest/output.name)

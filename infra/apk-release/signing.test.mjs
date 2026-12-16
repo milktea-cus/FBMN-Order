@@ -51,7 +51,8 @@ test('Customer app signer is isolated from upload signer and uses its own publis
  assert.equal(claimsAllowed({...claims(b),aud:audience(a,'issue_comment')},a),false);
  assert.equal(claimsAllowed({...claims(a),aud:audience(b,'issue_comment')},b),false);
  assert.equal(validPolicy({...a,authorizedRunId:null}),false);
- assert.equal(validPolicy({...a,mode:'prepare'}),false);
+ assert.ok(validPolicy({...a,mode:'prepare'}));
+ assert.equal(claimsAllowed(claims(a),{...a,mode:'prepare'}),false);
  assert.equal(validPolicy({...a,mode:'bootstrap'}),false);
  assert.ok(validPolicy({...a,mode:'publish'})&&validPolicy({...a,mode:'serve',authorizedRunId:null}));
  assert.notEqual(signerFingerprints['customer-app'],signerFingerprints['customer-upload']);
@@ -168,4 +169,37 @@ test('direct Customer APK publishes only the pinned app signer, exact channel an
  const res=await pub(req(serve,'/v1/apps/customer-app/latest'),e);
  assert.equal(res.status,200);
  assert.equal((await res.json()).downloadUrl,'/v1/apps/customer-app/download/28.apk');
+ const prep={...p,mode:'prepare',authorizedRunId:'789'};
+ const oldPublic=handler(prep,async()=>null);
+ assert.equal((await oldPublic(req(prep,'/v1/apps/customer-app/latest'),e)).status,200);
+ assert.equal((await oldPublic(req(prep,'/v1/apps/customer-app/download/28.apk'),e)).status,200);
+});
+
+test('Customer prepare signs one exact candidate without any APK/manifest writes or public pointer change',async()=>{
+ const pub=policy('customer-app'),p={...pub,mode:'prepare'},e=await env(p);
+ const envelope=await customerEnvelope(p,e);
+ await e.RELEASES.put(customerKey,envelope);await e.SIGNING_BACKUP.put(customerKey,envelope);
+ const h=handler(p,async()=>claims(p)),prefix='/internal/v1/customer-app/releases/42',verify='/internal/v1/verify';
+ const candidate='a'.repeat(64);
+ const keyReq=(digest,version=42)=>new Request(p.origin+'/internal/v1/customer-app/releases/'+version+'/signing',{headers:{'x-candidate-sha256':digest}});
+ // Distinct audience and exact run, pinned app signer, no generic key retrieval.
+ assert.equal((await handler(p,async()=>claims(pub))(keyReq(candidate),e)).status,401);
+ assert.equal((await handler(p,async()=>({...claims(p),run_id:'999'}))(keyReq(candidate),e)).status,401);
+ assert.equal((await h(req(p,verify),e)).status,200);
+ assert.equal((await h(req(p,'/internal/v1/customer-app/signing'),e)).status,403);
+ assert.equal((await h(req(p,'/internal/v1/customer-app/signing','PUT',customerFixture),e)).status,403);
+ assert.equal((await h(keyReq(candidate,43),e)).status,400);
+ assert.deepEqual(await (await h(keyReq(candidate),e)).json(),customerFixture);
+ assert.equal((await h(keyReq('b'.repeat(64)),e)).status,409);
+ assert.equal((await h(keyReq(candidate,44),e)).status,409);
+ for(const [method,suffix] of [['GET','state'],['GET','apk'],['PUT','apk'],['POST','promote']]){
+  assert.equal((await h(req(p,prefix+'/'+suffix,method,method==='GET'?undefined:{}),e)).status,404);
+ }
+ assert.equal(await e.RELEASES.head('customer-app/latest.json'),null);
+ assert.equal(await e.RELEASES.head('customer-app/releases/42/fbmn-customer-app.apk'),null);
+ assert.equal(await e.RELEASES.head('customer-app/releases/42/manifest.json'),null);
+ // Prepare refuses a missing replica; it does not regenerate or repair it.
+ e.SIGNING_BACKUP.rows.delete(customerKey);
+ assert.equal((await h(req(p,verify),e)).status,500);
+ assert.equal(await e.SIGNING_BACKUP.head(customerKey),null);
 });

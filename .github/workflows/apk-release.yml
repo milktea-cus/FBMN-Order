@@ -55,7 +55,7 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
           python3 apps/mobile/scripts/signer_bootstrap.py production
   build:
-    if: github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.repository_id == '1487165614' && github.repository_owner_id == '301684921' && github.actor_id == '301684921' && github.event.issue.number == 2 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && (github.event.comment.body == format('/apk publish admin {0}', github.sha) || github.event.comment.body == format('/apk prepare admin {0}', github.sha) || github.event.comment.body == format('/apk prepare customer-upload {0}', github.sha) || github.event.comment.body == format('/apk publish customer-app {0}', github.sha))
+    if: github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.repository_id == '1487165614' && github.repository_owner_id == '301684921' && github.actor_id == '301684921' && github.event.issue.number == 2 && github.event.issue.pull_request == null && github.event.issue.state == 'open' && (github.event.comment.body == format('/apk publish admin {0}', github.sha) || github.event.comment.body == format('/apk prepare admin {0}', github.sha) || github.event.comment.body == format('/apk prepare customer-upload {0}', github.sha) || github.event.comment.body == format('/apk publish customer-app {0}', github.sha) || github.event.comment.body == format('/apk prepare customer-app {0}', github.sha))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -79,10 +79,10 @@ jobs:
           channel: stable
           cache: true
       - name: Prepare production Admin scaffold
-        if: "!startsWith(github.event.comment.body, '/apk prepare customer-upload ') && !startsWith(github.event.comment.body, '/apk publish customer-app ')"
+        if: "!startsWith(github.event.comment.body, '/apk prepare customer-upload ') && !startsWith(github.event.comment.body, '/apk publish customer-app ') && !startsWith(github.event.comment.body, '/apk prepare customer-app ')"
         run: bash apps/mobile/scripts/bootstrap_android.sh
       - name: Prepare shared Customer Play-compatible scaffold
-        if: startsWith(github.event.comment.body, '/apk prepare customer-upload ') || startsWith(github.event.comment.body, '/apk publish customer-app ')
+        if: startsWith(github.event.comment.body, '/apk prepare customer-upload ') || startsWith(github.event.comment.body, '/apk publish customer-app ') || startsWith(github.event.comment.body, '/apk prepare customer-app ')
         run: bash apps/mobile/scripts/bootstrap_android.sh --play
       - name: Verify exact target and read public Firebase configuration
         env:
@@ -158,5 +158,5 @@ jobs:
           name: fbmn-signed-${{ github.sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/fbmn-signed-output/
           if-no-files-found: error
-          retention-days: 90
+          retention-days: ${{ startsWith(github.event.comment.body, '/apk prepare customer-app ') && 7 || 90 }}
           compression-level: 0
